@@ -17,6 +17,7 @@ IMAGES="${1:?images.env}"; VERSION="${2:?version}"
 ROOT="$(pwd)"; T="$ROOT/tests/release"
 WORK=/opt/cloudy-ci; INST="$WORK/cloudy-server"; OUT="$WORK/out"; mkdir -p "$OUT"
 export CLOUDY_URL=https://cloudy.test
+export CLOUDY_SKIP_PULL=1   # the images under test are built locally on this runner; every cloudy call uses them
 step() { printf '\n\033[1m### %s\033[0m\n' "$*"; }
 mask() { sed -E 's/(token=)[A-Za-z0-9_-]+/\1[masked]/g'; }
 
@@ -31,7 +32,7 @@ fresh_install() { # writes $OUT/install.log; prints the invitation link to $OUT/
 	rm -rf "$INST"; mkdir -p "$WORK"
 	tar -C "$WORK" -xzf "$OUT/pkg/cloudy-server-v$VERSION.tar.gz"
 	install -m 0600 "$INST/.env.example" "$INST/.env"; echo "CLOUDY_TLS=internal" >> "$INST/.env"
-	( cd "$INST" && CLOUDY_YES=1 CLOUDY_SKIP_PULL=1 CLOUDY_PUBLIC_URL=$CLOUDY_URL CLOUDY_HTTPS=caddy \
+	( cd "$INST" && CLOUDY_YES=1 CLOUDY_PUBLIC_URL=$CLOUDY_URL CLOUDY_HTTPS=caddy \
 		CLOUDY_DATA_DIR=/srv/cloudy CLOUDY_STORAGE_DIR=/srv/cloudy-storage/data CLOUDY_BACKUP_DIR=/srv/cloudy-backups \
 		CLOUDY_TIMEZONE=Europe/Zurich CLOUDY_ADMIN_EMAIL="${1:-}" ./cloudy install ) > "$OUT/install.log" 2>&1 \
 		|| { mask < "$OUT/install.log"; exit 1; }
