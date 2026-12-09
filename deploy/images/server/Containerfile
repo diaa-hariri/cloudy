@@ -24,7 +24,7 @@ COPY --chown=frappe:frappe server/apps/cloudy_drive apps/cloudy_drive
 RUN env/bin/pip install --no-cache-dir -e apps/cloudy_core -e apps/cloudy_lens -e apps/cloudy_drive \
 	&& env/bin/pip install --no-cache-dir opentelemetry-api==1.45.0 \
 	&& printf '%s\n' frappe cloudy_core cloudy_lens cloudy_drive > sites/apps.txt \
-	&& echo '{}' > sites/common_site_config.json \
+	&& echo '{"socketio_port": 9000}' > sites/common_site_config.json \
 	&& bench build --production \
 	&& mv sites/assets built-assets && ln -s ../built-assets sites/assets \
 	&& env/bin/pip freeze --exclude-editable > /home/frappe/pip-freeze.txt \
