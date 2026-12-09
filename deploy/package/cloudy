@@ -312,7 +312,7 @@ cmd_doctor() {
 	local fail=0 ids
 	# shellcheck disable=SC2329  # chk is called below
 	chk() { if eval "$2" >/dev/null 2>&1; then printf '  ok    %s\n' "$1"; else printf '  FAIL  %s\n' "$1"; fail=1; fi; }
-	ids="$(compose ps -q)"
+	ids="$(compose ps -q | tr "\n" " ")"   # one line: the checks below are eval-ed
 	say "doctor"
 	chk "health/ready answers 200" "[ \"\$(curl -s -o /dev/null -w %{http_code} $(edge_url)/api/cloudy/v1/health/ready)\" = 200 ]"
 	chk "internal API not reachable through the edge" "[ \"\$(curl -s -o /dev/null -w %{http_code} $(edge_url)/api/cloudy/v1/internal/media/claim)\" = 404 ]"

@@ -32,12 +32,16 @@ runs:
         set -euo pipefail
         commit="$(git rev-parse HEAD)"
         args=(--build-arg "CLOUDY_VERSION=$VERSION" --build-arg "CLOUDY_SOURCE_COMMIT=$commit")
-        docker build "${args[@]}" -f deploy/images/server/Containerfile -t "$PREFIX/cloudy-server:$VERSION" .
-        docker build "${args[@]}" -f deploy/images/edge/Containerfile -t "$PREFIX/cloudy-edge:$VERSION" .
-        docker build -t "$PREFIX/cloudy-transfer:$VERSION" transfer
-        docker build -f transfer/Dockerfile.media -t "$PREFIX/cloudy-media:$VERSION" transfer
-        docker build -f transfer/Dockerfile.office -t "$PREFIX/cloudy-office:$VERSION" transfer
-        docker build -t "$PREFIX/cloudy-ml:$VERSION" tools/faces
+        # OCI labels on every image: GHCR links the packages to this repository; anyone can trace an image.
+        labels=(--label "org.opencontainers.image.source=https://github.com/diaa-hariri/cloudy"
+          --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$commit"
+          --label "org.opencontainers.image.licenses=AGPL-3.0-only" --label "org.opencontainers.image.vendor=Cloudy")
+        docker build "${args[@]}" "${labels[@]}" -f deploy/images/server/Containerfile -t "$PREFIX/cloudy-server:$VERSION" .
+        docker build "${args[@]}" "${labels[@]}" -f deploy/images/edge/Containerfile -t "$PREFIX/cloudy-edge:$VERSION" .
+        docker build "${labels[@]}" -t "$PREFIX/cloudy-transfer:$VERSION" transfer
+        docker build "${labels[@]}" -f transfer/Dockerfile.media -t "$PREFIX/cloudy-media:$VERSION" transfer
+        docker build "${labels[@]}" -f transfer/Dockerfile.office -t "$PREFIX/cloudy-office:$VERSION" transfer
+        docker build "${labels[@]}" -t "$PREFIX/cloudy-ml:$VERSION" tools/faces
         f="$RUNNER_TEMP/images.env"
         for n in SERVER EDGE TRANSFER MEDIA OFFICE ML; do
           echo "CLOUDY_IMAGE_$n=$PREFIX/cloudy-${n,,}:$VERSION"
