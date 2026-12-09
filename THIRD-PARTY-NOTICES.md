@@ -62,5 +62,7 @@ redistribution (for example OpenCV Zoo's YuNet and SFace) is planned; until then
 
 ## Code not used
 
-Cloudy contains no code from Immich, Nextcloud or Frappe Drive (all AGPL-licensed projects it was compared with);
-its features were implemented independently.
+Cloudy contains no source files from Immich, Nextcloud or Frappe Drive (all AGPL-licensed projects it was compared with);
+its features were implemented independently. The optional face worker (`tools/faces/cloudy_faces.py`, no model
+shipped) follows the same published model pipeline as Immich's machine-learning service and uses InsightFace's
+published face-alignment reference points (InsightFace code: MIT).
