@@ -1,0 +1,326 @@
+{
+ "actions": [],
+ "autoname": "UUID",
+ "creation": "2026-12-05 03:00:00.000000",
+ "description": "Metadata and derived images of one stored photo or video (named by its Blob).",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "object_key",
+  "kind",
+  "content_type",
+  "state",
+  "attempts",
+  "leased_until",
+  "error",
+  "width",
+  "height",
+  "duration",
+  "taken_at",
+  "taken_offset",
+  "camera_make",
+  "camera_model",
+  "lens_model",
+  "latitude",
+  "longitude",
+  "phash",
+  "variants",
+  "processed_at",
+  "playback",
+  "play_attempts",
+  "play_leased_until",
+  "priority",
+  "place_name",
+  "place_region",
+  "place_country",
+  "place_checked",
+  "motion",
+  "motion_attempts",
+  "motion_leased_until",
+  "meta",
+  "meta_attempts",
+  "meta_leased_until",
+  "exif",
+  "tile",
+  "tile_attempts",
+  "tile_leased_until",
+  "thumbhash"
+ ],
+ "fields": [
+  {
+   "fieldname": "object_key",
+   "fieldtype": "Data",
+   "label": "Object key",
+   "length": 36,
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "image\nvideo\ndocument",
+   "reqd": 1,
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "content_type",
+   "fieldtype": "Data",
+   "label": "Content type",
+   "length": 127,
+   "read_only": 1
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "options": "pending\nprocessing\nready\nfailed",
+   "reqd": 1,
+   "search_index": 1,
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "attempts",
+   "fieldtype": "Int",
+   "label": "Attempts",
+   "read_only": 1
+  },
+  {
+   "fieldname": "leased_until",
+   "fieldtype": "Datetime",
+   "label": "Leased until",
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "error",
+   "fieldtype": "Data",
+   "label": "Last error",
+   "length": 200,
+   "read_only": 1
+  },
+  {
+   "fieldname": "width",
+   "fieldtype": "Int",
+   "label": "Width",
+   "read_only": 1
+  },
+  {
+   "fieldname": "height",
+   "fieldtype": "Int",
+   "label": "Height",
+   "read_only": 1
+  },
+  {
+   "fieldname": "duration",
+   "fieldtype": "Float",
+   "label": "Duration (s)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "taken_at",
+   "fieldtype": "Datetime",
+   "label": "Taken at (site time)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "taken_offset",
+   "fieldtype": "Data",
+   "label": "Original UTC offset",
+   "length": 8,
+   "read_only": 1
+  },
+  {
+   "fieldname": "camera_make",
+   "fieldtype": "Data",
+   "label": "Camera make",
+   "length": 80,
+   "read_only": 1
+  },
+  {
+   "fieldname": "camera_model",
+   "fieldtype": "Data",
+   "label": "Camera model",
+   "length": 80,
+   "read_only": 1
+  },
+  {
+   "fieldname": "lens_model",
+   "fieldtype": "Data",
+   "label": "Lens",
+   "length": 120,
+   "read_only": 1
+  },
+  {
+   "fieldname": "latitude",
+   "fieldtype": "Float",
+   "label": "Latitude",
+   "precision": "7",
+   "read_only": 1
+  },
+  {
+   "fieldname": "longitude",
+   "fieldtype": "Float",
+   "label": "Longitude",
+   "precision": "7",
+   "read_only": 1
+  },
+  {
+   "fieldname": "phash",
+   "fieldtype": "Data",
+   "label": "Perceptual hash",
+   "length": 16,
+   "read_only": 1
+  },
+  {
+   "fieldname": "variants",
+   "fieldtype": "Data",
+   "label": "Derived images",
+   "length": 60,
+   "read_only": 1
+  },
+  {
+   "fieldname": "processed_at",
+   "fieldtype": "Datetime",
+   "label": "Processed at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "playback",
+   "fieldtype": "Select",
+   "label": "Playback",
+   "options": "\noriginal\npending\nprocessing\nready\nfailed\nskipped",
+   "description": "Browser playback of a video: the original plays, or a converted copy (play.mp4)"
+  },
+  {
+   "fieldname": "play_attempts",
+   "fieldtype": "Int",
+   "label": "Playback Attempts",
+   "default": "0"
+  },
+  {
+   "fieldname": "play_leased_until",
+   "fieldtype": "Datetime",
+   "label": "Playback Leased Until"
+  },
+  {
+   "fieldname": "priority",
+   "fieldtype": "Int",
+   "label": "Priority",
+   "default": "0",
+   "description": "0 = interactive uploads, first; higher = bulk work such as library imports, after them"
+  },
+  {
+   "fieldname": "place_name",
+   "fieldtype": "Data",
+   "label": "Place"
+  },
+  {
+   "fieldname": "place_region",
+   "fieldtype": "Data",
+   "label": "Region"
+  },
+  {
+   "fieldname": "place_country",
+   "fieldtype": "Data",
+   "label": "Country code",
+   "length": 2
+  },
+  {
+   "fieldname": "place_checked",
+   "fieldtype": "Check",
+   "label": "Place checked",
+   "default": "0"
+  },
+  {
+   "fieldname": "motion",
+   "fieldtype": "Select",
+   "label": "Hover preview",
+   "options": "\npending\nprocessing\nready\nfailed\nskipped"
+  },
+  {
+   "fieldname": "motion_attempts",
+   "fieldtype": "Int",
+   "label": "Hover preview attempts",
+   "default": "0"
+  },
+  {
+   "fieldname": "motion_leased_until",
+   "fieldtype": "Datetime",
+   "label": "Hover preview lease"
+  },
+  {
+   "fieldname": "meta",
+   "fieldtype": "Select",
+   "label": "Full metadata",
+   "options": "\npending\nprocessing\nready\nfailed",
+   "description": "Embedded tags and streams for comparing copies (media worker task \"meta\")"
+  },
+  {
+   "fieldname": "meta_attempts",
+   "fieldtype": "Int",
+   "label": "Metadata attempts",
+   "default": "0"
+  },
+  {
+   "fieldname": "meta_leased_until",
+   "fieldtype": "Datetime",
+   "label": "Metadata lease until"
+  },
+  {
+   "fieldname": "exif",
+   "fieldtype": "Long Text",
+   "label": "Metadata (JSON)"
+  },
+  {
+   "fieldname": "tile",
+   "fieldtype": "Select",
+   "label": "Gallery tile",
+   "options": "\npending\nprocessing\nready\nfailed",
+   "description": "tile.webp: the gallery thumbnail in the picture's own proportions (media worker task \"tile\")"
+  },
+  {
+   "fieldname": "tile_attempts",
+   "fieldtype": "Int",
+   "label": "Tile attempts",
+   "default": "0"
+  },
+  {
+   "fieldname": "tile_leased_until",
+   "fieldtype": "Datetime",
+   "label": "Tile lease until"
+  },
+  {
+   "fieldname": "thumbhash",
+   "fieldtype": "Data",
+   "label": "Placeholder (ThumbHash, base64)",
+   "length": 48,
+   "read_only": 1,
+   "description": "Made with the gallery tile; painted by galleries until the tile arrives"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-06 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cloudy Core",
+ "name": "Cloudy Media Item",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 0
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

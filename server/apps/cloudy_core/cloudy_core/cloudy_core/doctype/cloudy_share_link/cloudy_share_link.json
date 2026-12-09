@@ -1,0 +1,125 @@
+{
+ "actions": [],
+ "autoname": "UUID",
+ "creation": "2026-12-05 18:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "description": "Links that open a Drive item or a Lens photo or album without a Cloudy account. Only a hash of the token is used for lookup.",
+ "field_order": [
+  "owner_user",
+  "app",
+  "target_type",
+  "target_id",
+  "title",
+  "token_hash",
+  "token",
+  "expires_at",
+  "password_hash",
+  "allow_download",
+  "revoked_at",
+  "last_access_at",
+  "access_count"
+ ],
+ "fields": [
+  {
+   "fieldname": "owner_user",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Owner",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "app",
+   "fieldtype": "Select",
+   "options": "drive\nlens",
+   "label": "App",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "target_type",
+   "fieldtype": "Data",
+   "label": "Target type",
+   "reqd": 1
+  },
+  {
+   "fieldname": "target_id",
+   "fieldtype": "Data",
+   "label": "Target",
+   "reqd": 1
+  },
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "label": "Title"
+  },
+  {
+   "fieldname": "token_hash",
+   "fieldtype": "Data",
+   "label": "Token hash",
+   "unique": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "token",
+   "fieldtype": "Password",
+   "label": "Token",
+   "description": "Encrypted, so the owner can copy the link again"
+  },
+  {
+   "fieldname": "expires_at",
+   "fieldtype": "Datetime",
+   "label": "Expires at"
+  },
+  {
+   "fieldname": "password_hash",
+   "fieldtype": "Small Text",
+   "label": "Password hash"
+  },
+  {
+   "fieldname": "allow_download",
+   "fieldtype": "Check",
+   "label": "Allow download",
+   "default": "1"
+  },
+  {
+   "fieldname": "revoked_at",
+   "fieldtype": "Datetime",
+   "label": "Revoked at"
+  },
+  {
+   "fieldname": "last_access_at",
+   "fieldtype": "Datetime",
+   "label": "Last access"
+  },
+  {
+   "fieldname": "access_count",
+   "fieldtype": "Int",
+   "label": "Visits",
+   "default": "0"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-05 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cloudy Core",
+ "name": "Cloudy Share Link",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 0
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

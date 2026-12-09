@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to Cloudy Server. Versions follow [Semantic Versioning](https://semver.org); during the
+0.x preview a minor version may contain breaking changes, always stated here and in the release notes.
+
+## [0.1.0] - 2026-12-09
+
+First public release (preview).
+
+### Added
+- Cloudy Core: accounts by invitation or created by administrators, two-factor authentication (TOTP, required
+  for administrators), devices and sessions, quotas, audit log, OAuth 2.0 + PKCE sign-in for native apps,
+  discovery document (`/.well-known/cloudy`), versioned API `/api/cloudy/v1` with OpenAPI description.
+- Cloudy Lens: resumable uploads, timeline, albums, favourites, archive, locked folder, places, sharing links,
+  duplicate review, trash; optional smart search and text recognition (Apache-2.0 models, downloaded on request).
+- Cloudy Drive: folders, uploads and downloads of any size, previews (images, video, PDF, office documents),
+  search, sharing links with expiry, trash.
+- Web app in English, French and Arabic.
+- Self-hosted distribution: Docker Compose package with the `cloudy` administration script (install, update,
+  backup, restore, doctor), pinned images on GitHub Container Registry (amd64), optional automatic HTTPS (Caddy),
+  hourly database dumps.
+- Release verification on clean GitHub-hosted runners: fresh installation, first administrator, functional and
+  security suite, container recreation, backup and restore after a complete loss, update, downgrade refusal.
+
+### Known limitations
+- Face recognition is not available (no face model with redistribution rights).
+- No e-mail delivery: invitation, activation and recovery links are shown to administrators.
+- Storage must be on ext4; a fixed reserve of max(20 GiB, 5 %) is kept free.
+- amd64 only; native mobile apps not released yet.
+
+[0.1.0]: https://github.com/diaa-hariri/cloudy/releases/tag/v0.1.0

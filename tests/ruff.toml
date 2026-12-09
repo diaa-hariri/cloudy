@@ -1,0 +1,14 @@
+# Same style as the Frappe apps (server/apps/*/pyproject.toml).
+line-length = 110
+target-version = "py314"
+
+[lint]
+select = ["F", "E", "W", "I", "UP", "B", "RUF"]
+ignore = ["E501", "W191", "E101", "B017"]
+
+[lint.isort]
+known-first-party = ["support"]
+
+[format]
+quote-style = "double"
+indent-style = "tab"

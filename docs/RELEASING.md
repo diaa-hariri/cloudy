@@ -1,0 +1,13 @@
+# Releasing (maintainer)
+
+1. Update `VERSION`, `CHANGELOG.md`, `docs/releases/vX.Y.Z.md`, `deploy/package/UPGRADE-FROM` if older versions
+   can no longer update directly, and the version in the documentation.
+2. Merge to `main` with CI green (secret scan, publication guard, full installation scenario).
+3. Tag and push: `git tag -s vX.Y.Z -m "Cloudy Server X.Y.Z" && git push origin vX.Y.Z`.
+4. The Release workflow builds the images, runs the full scenario with them, publishes them to
+   `ghcr.io/diaa-hariri/cloudy-*` only if it passes, and creates a **draft** release with the package, source
+   archive, SBOMs, vulnerability reports, manifest and `SHA256SUMS`.
+5. Review the draft (assets, notes, scan reports), check that the images can be pulled anonymously, publish it.
+6. Update the website's download page and the installed demonstration server separately (never automatic).
+
+Images are never rebuilt for an existing tag. A fix is a new version.

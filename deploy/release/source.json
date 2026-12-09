@@ -1,0 +1,22 @@
+{
+  "private_repository_commit": "57996e031601b9cf33ff0a89c32069a767c6205b",
+  "version": "0.1.0",
+  "paths": [
+    "server",
+    "web",
+    "transfer",
+    "tools/faces",
+    "tools/geo",
+    "tests/integration",
+    "tests/ruff.toml",
+    "docs/api/openapi.json",
+    ".editorconfig",
+    "deploy/dev/edge/{nginx.conf,proxy-headers.conf,pages} -> deploy/edge/",
+    "deploy/dev/backup/db_backup.sh -> deploy/backup/db_backup.sh"
+  ],
+  "modifications": [
+    "server/apps/*/*/__init__.py: __version__ 0.1.0.dev0 -> 0.1.0",
+    "server/apps/*/license.txt: private notice replaced by the AGPL-3.0 notice",
+    "transfer/Dockerfile: one comment no longer names a private host"
+  ]
+}

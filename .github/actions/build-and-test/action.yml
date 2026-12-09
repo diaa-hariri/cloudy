@@ -1,0 +1,55 @@
+name: Build images and run the release scenario
+description: >
+  Builds the six Cloudy images on this runner, then installs Cloudy from the release package and runs
+  tests/release/install-scenario.sh (fresh install, first owner, functional suite, recreation, backup and
+  restore after a complete loss, update, doctor). Images stay local; publishing is a separate step.
+inputs:
+  version:
+    description: Release version (without v)
+    required: true
+  tag-prefix:
+    description: Local image name prefix
+    default: cloudy-local
+outputs:
+  images-env:
+    description: Path of the images.env that names the tested local images
+    value: ${{ steps.build.outputs.images-env }}
+runs:
+  using: composite
+  steps:
+    - name: Free disk space (preinstalled toolchains Cloudy does not use)
+      shell: bash
+      run: |
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+        df -h / /mnt
+    - name: Build images
+      id: build
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        PREFIX: ${{ inputs.tag-prefix }}
+      run: |
+        set -euo pipefail
+        commit="$(git rev-parse HEAD)"
+        args=(--build-arg "CLOUDY_VERSION=$VERSION" --build-arg "CLOUDY_SOURCE_COMMIT=$commit")
+        docker build "${args[@]}" -f deploy/images/server/Containerfile -t "$PREFIX/cloudy-server:$VERSION" .
+        docker build "${args[@]}" -f deploy/images/edge/Containerfile -t "$PREFIX/cloudy-edge:$VERSION" .
+        docker build -t "$PREFIX/cloudy-transfer:$VERSION" transfer
+        docker build -f transfer/Dockerfile.media -t "$PREFIX/cloudy-media:$VERSION" transfer
+        docker build -f transfer/Dockerfile.office -t "$PREFIX/cloudy-office:$VERSION" transfer
+        docker build -t "$PREFIX/cloudy-ml:$VERSION" tools/faces
+        f="$RUNNER_TEMP/images.env"
+        for n in SERVER EDGE TRANSFER MEDIA OFFICE ML; do
+          echo "CLOUDY_IMAGE_$n=$PREFIX/cloudy-${n,,}:$VERSION"
+        done > "$f"
+        docker image ls "$PREFIX/*"
+        echo "images-env=$f" >> "$GITHUB_OUTPUT"
+    - name: Release scenario (fresh install, backup/restore, update)
+      shell: bash
+      run: sudo -E env "PATH=$PATH" bash tests/release/install-scenario.sh "${{ steps.build.outputs.images-env }}" "${{ inputs.version }}"
+    - name: Service logs (on failure)
+      if: failure()
+      shell: bash
+      run: |
+        cd /opt/cloudy-ci/cloudy-server 2>/dev/null && sudo docker compose --project-directory . --env-file images.env --env-file .env --profile https logs --tail 300 \
+          | sed -E 's/(token=)[A-Za-z0-9_-]+/\1[masked]/g' || true

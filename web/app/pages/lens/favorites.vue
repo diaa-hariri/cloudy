@@ -1,0 +1,9 @@
+<script setup lang="ts">
+definePageMeta({ layout: 'app' })
+const { t } = useI18n()
+useHead({ title: () => `${t('lens.nav.favorites')} · Lens` })
+</script>
+
+<template>
+  <LensGate><LensLibrary view="favorites" :title="$t('lens.nav.favorites')" /></LensGate>
+</template>

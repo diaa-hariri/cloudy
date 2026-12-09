@@ -1,0 +1,91 @@
+{
+ "actions": [],
+ "autoname": "UUID",
+ "creation": "2026-12-05 03:00:00.000000",
+ "description": "Where a Drive upload lands once its bytes are committed (named by upload id).",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "user",
+  "space_user",
+  "parent_node",
+  "target_node",
+  "title",
+  "on_conflict",
+  "result_node"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "Uploader",
+   "options": "User",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "space_user",
+   "fieldtype": "Link",
+   "label": "Space owner",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "parent_node",
+   "fieldtype": "Link",
+   "label": "Folder",
+   "options": "Drive Node",
+   "read_only": 1
+  },
+  {
+   "fieldname": "target_node",
+   "fieldtype": "Link",
+   "label": "Replaces content of",
+   "options": "Drive Node",
+   "read_only": 1
+  },
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "label": "Name",
+   "length": 255,
+   "read_only": 1
+  },
+  {
+   "fieldname": "on_conflict",
+   "fieldtype": "Select",
+   "label": "On name conflict",
+   "options": "rename\nversion",
+   "read_only": 1
+  },
+  {
+   "fieldname": "result_node",
+   "fieldtype": "Link",
+   "label": "Resulting item",
+   "options": "Drive Node",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-05 03:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cloudy Drive",
+ "name": "Drive Upload",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 0
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

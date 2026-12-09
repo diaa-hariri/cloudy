@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Emergency administration · Cloudy</title>
+<link rel="stylesheet" href="/edge/assets/pages.css">
+<script src="/edge/assets/emergency.js" defer></script>
+</head>
+<body>
+<main>
+<div class="brand">Cloudy</div>
+<h1>Emergency administration</h1>
+<p>For the server's System Manager only. Opens Frappe Desk after signing in with the same rules as Cloudy (two-factor authentication included).</p>
+<form id="password-step" autocomplete="on">
+<label for="email">E-mail address or "Administrator"</label>
+<input id="email" name="email" autocomplete="username" required>
+<label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required>
+<button type="submit">Sign in</button>
+</form>
+<form id="code-step" hidden autocomplete="off">
+<label for="code">Code from your authenticator app</label>
+<input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>
+<button type="submit">Verify</button>
+</form>
+<p class="error" id="error" role="alert"></p>
+</main>
+</body>
+</html>

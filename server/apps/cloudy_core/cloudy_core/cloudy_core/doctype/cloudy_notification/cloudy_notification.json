@@ -1,0 +1,114 @@
+{
+ "actions": [],
+ "autoname": "UUID",
+ "creation": "2026-12-07 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "description": "In-app notifications of one user (cloudy_core.notifications). Texts are rendered by the clients from kind and parameters; title and body are English fallbacks.",
+ "field_order": [
+  "user",
+  "category",
+  "kind",
+  "app",
+  "title",
+  "body",
+  "params",
+  "link",
+  "group_key",
+  "count",
+  "read_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "User",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "category",
+   "fieldtype": "Select",
+   "options": "transfers\nsharing\nmemories\nprocessing\nstorage\nsecurity\nsystem",
+   "label": "Category",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Data",
+   "label": "Kind",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "app",
+   "fieldtype": "Select",
+   "options": "cloudy\nlens\ndrive",
+   "label": "App",
+   "default": "cloudy"
+  },
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "label": "Title (English fallback)",
+   "length": 200
+  },
+  {
+   "fieldname": "body",
+   "fieldtype": "Small Text",
+   "label": "Text (English fallback)"
+  },
+  {
+   "fieldname": "params",
+   "fieldtype": "Small Text",
+   "label": "Parameters (JSON)"
+  },
+  {
+   "fieldname": "link",
+   "fieldtype": "Data",
+   "label": "Link (app path)",
+   "length": 512
+  },
+  {
+   "fieldname": "group_key",
+   "fieldtype": "Data",
+   "label": "Group key",
+   "length": 200
+  },
+  {
+   "fieldname": "count",
+   "fieldtype": "Int",
+   "label": "Occurrences",
+   "default": "1"
+  },
+  {
+   "fieldname": "read_at",
+   "fieldtype": "Datetime",
+   "label": "Read at"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-07 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cloudy Core",
+ "name": "Cloudy Notification",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 0
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

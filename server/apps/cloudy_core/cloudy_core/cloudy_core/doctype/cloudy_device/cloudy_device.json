@@ -1,0 +1,138 @@
+{
+ "actions": [],
+ "autoname": "UUID",
+ "creation": "2026-12-04 12:00:00.000000",
+ "description": "A browser or app an account signed in from. Revoking it ends its session immediately.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "user",
+  "label",
+  "kind",
+  "platform",
+  "user_agent",
+  "status",
+  "last_seen_at",
+  "last_ip",
+  "revoked_at",
+  "revoked_reason",
+  "secret_hash",
+  "session_hash"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "User",
+   "options": "User",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "label",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Name",
+   "length": 80,
+   "read_only": 1
+  },
+  {
+   "default": "browser",
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "browser\nmobile\ndesktop\ncli",
+   "read_only": 1
+  },
+  {
+   "fieldname": "platform",
+   "fieldtype": "Data",
+   "label": "Platform",
+   "length": 40,
+   "read_only": 1
+  },
+  {
+   "fieldname": "user_agent",
+   "fieldtype": "Data",
+   "label": "User agent",
+   "length": 255,
+   "read_only": 1
+  },
+  {
+   "default": "active",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Status",
+   "options": "active\nrevoked",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "last_seen_at",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Last activity",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_ip",
+   "fieldtype": "Data",
+   "label": "Last IP address",
+   "length": 64,
+   "read_only": 1
+  },
+  {
+   "fieldname": "revoked_at",
+   "fieldtype": "Datetime",
+   "label": "Revoked at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "revoked_reason",
+   "fieldtype": "Data",
+   "label": "Revocation reason",
+   "length": 80,
+   "read_only": 1
+  },
+  {
+   "fieldname": "secret_hash",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Secret hash",
+   "read_only": 1
+  },
+  {
+   "fieldname": "session_hash",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Session hash",
+   "read_only": 1,
+   "search_index": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-04 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cloudy Core",
+ "name": "Cloudy Device",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 0
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

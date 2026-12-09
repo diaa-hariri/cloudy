@@ -1,0 +1,12 @@
+[pre_model_sync]
+# Patches added in this section run before DocTypes are synced.
+
+[post_model_sync]
+# Patches added in this section run after DocTypes are synced.
+cloudy_core.patches.v0_3.require_admin_two_factor
+cloudy_core.patches.v0_4.queue_document_previews
+cloudy_core.patches.v0_5.queue_motion_previews
+cloudy_core.patches.v0_5.load_places
+cloudy_core.patches.v0_6.queue_full_metadata
+cloudy_core.patches.v0_6.queue_gallery_tiles
+cloudy_core.patches.v0_7.queue_placeholders

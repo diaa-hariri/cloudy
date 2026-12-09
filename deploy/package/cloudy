@@ -1,0 +1,574 @@
+#!/usr/bin/env bash
+# Cloudy Server administration. Run from the installation directory, as root (sudo ./cloudy ...).
+#
+#   install                    first installation, or repair an existing one (never deletes data)
+#   start | stop | restart     services
+#   status                     services, health, versions, disk
+#   logs [SERVICE]             recent logs (all services, or one)
+#   invite EMAIL [--admin]     single-use invitation link for a new account
+#   backup [--storage]         database dump + configuration (+ stored files with --storage)
+#   restore BACKUP_DIR         restore a backup made by `backup` (stops Cloudy, replaces its data)
+#   update PACKAGE.tar.gz      update to a downloaded release package (backup first, then migrations)
+#   update --check             is a newer release published? (read-only; nothing is installed)
+#   ml enable | disable        optional smart search and text recognition (downloads verified models)
+#   places                     offline place names for Lens (GeoNames, CC BY 4.0)
+#   doctor                     security and health checks
+#   version                    installed versions
+#   bench ARGS...              Frappe bench command in the web service (advanced)
+#
+# Settings live in .env (yours), image versions in images.env (part of each release package),
+# generated secrets in secrets/ (root only). Documentation: https://cloudy.hariri.ch/en/docs/
+set -euo pipefail
+umask 022
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$HERE"
+REPO=diaa-hariri/cloudy
+SITE=cloudy.localhost
+STORAGE_AREAS=(staging objects derived tmp quarantine)
+APP_SERVICES=(web realtime worker scheduler transfer media office clip ocr edge caddy db-backup)
+
+say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[33mWARNING:\033[0m %s\n' "$*" >&2; }
+die() { printf '\033[31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
+need_root() { [ "$(id -u)" = 0 ] || die "run as root: sudo ./cloudy $*"; }
+version() { cat "$HERE/VERSION"; }
+
+# --- configuration ----------------------------------------------------------------------------------
+env_get() { # KEY [FILE]: value of KEY in .env (last assignment wins), empty if unset
+	local f="${2:-$HERE/.env}"; [ -f "$f" ] || return 0
+	sed -n "s/^$1=//p" "$f" | tail -n 1 | sed -e 's/[[:space:]][[:space:]]*#.*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
+}
+env_set() { # KEY VALUE: replace or append in .env
+	local tmp; tmp="$(mktemp "$HERE/.env.XXXXXX")"
+	if grep -q "^$1=" "$HERE/.env"; then
+		awk -v k="$1" -v v="$2" 'BEGIN { FS = OFS = "=" } $1 == k { print k "=" v; next } { print }' "$HERE/.env" > "$tmp"
+	else
+		cat "$HERE/.env" > "$tmp"; printf '%s=%s\n' "$1" "$2" >> "$tmp"
+	fi
+	chmod 0600 "$tmp"; mv "$tmp" "$HERE/.env"
+}
+load_env() {
+	[ -f "$HERE/.env" ] || die "not installed here (no .env): sudo ./cloudy install"
+	DATA_DIR="$(env_get CLOUDY_DATA_DIR)"; STORAGE_DIR="$(env_get CLOUDY_STORAGE_DIR)"
+	BACKUP_DIR="$(env_get CLOUDY_BACKUP_DIR)"; PUBLIC_URL="$(env_get CLOUDY_PUBLIC_URL)"
+	HTTP_BIND="$(env_get CLOUDY_HTTP_BIND)"; HTTP_BIND="${HTTP_BIND:-127.0.0.1:8080}"
+	SUBNET="$(env_get CLOUDY_SUBNET)"; SUBNET="${SUBNET:-10.247.71}"
+	[ -n "$DATA_DIR" ] && [ -n "$STORAGE_DIR" ] && [ -n "$BACKUP_DIR" ] && [ -n "$PUBLIC_URL" ] \
+		|| die ".env is incomplete (CLOUDY_DATA_DIR, CLOUDY_STORAGE_DIR, CLOUDY_BACKUP_DIR, CLOUDY_PUBLIC_URL)"
+}
+edge_url() { local hp="$HTTP_BIND"; [[ "$hp" == *:* ]] || hp="127.0.0.1:$hp"; case "$hp" in 0.0.0.0:*|:*) hp="127.0.0.1:${hp##*:}" ;; *:*:*) hp="127.0.0.1:${hp##*:}" ;; esac; echo "http://$hp"; }
+compose() { # docker compose with this package's files and the profiles enabled in .env (COMPOSE_PROFILES)
+	local p args=() IFS=,
+	for p in $(env_get COMPOSE_PROFILES); do [ -n "$p" ] && args+=(--profile "$p"); done
+	unset IFS
+	docker compose --project-directory "$HERE" -f "$HERE/compose.yaml" --env-file "$HERE/images.env" --env-file "$HERE/.env" "${args[@]}" "$@"
+}
+
+# --- checks ---------------------------------------------------------------------------------------------
+check_requirements() {
+	say "checking requirements"
+	[ "$(uname -s)" = Linux ] || die "Cloudy Server runs on Linux (64-bit)"
+	case "$(uname -m)" in
+		x86_64) ;;
+		aarch64|arm64) [ "${CLOUDY_ALLOW_ARM64:-0}" = 1 ] || die "release images are published for amd64 (x86_64) only; ARM64 is not supported yet" ;;
+		*) die "unsupported CPU architecture $(uname -m) (x86_64 required)" ;;
+	esac
+	local tool; for tool in docker python3 curl findmnt sha256sum tar awk; do
+		command -v "$tool" >/dev/null || die "$tool is required (Debian/Ubuntu: see docs/INSTALL.md, 'Prerequisites')"
+	done
+	docker info >/dev/null 2>&1 || die "Docker is installed but not running"
+	local dv cv; dv="$(docker version --format '{{.Server.Version}}')"; cv="$(docker compose version --short 2>/dev/null || true)"
+	[ -n "$cv" ] || die "Docker Compose v2 (docker compose) is required"
+	vercmp "${dv%%-*}" 24.0.0 || die "Docker Engine 24 or newer is required (found $dv)"
+	vercmp "${cv#v}" 2.24.0 || die "Docker Compose 2.24 or newer is required (found $cv)"
+	local mem cpus; mem="$(awk '/MemTotal/ { print int($2 / 1024) }' /proc/meminfo)"; cpus="$(nproc)"
+	[ "$mem" -ge 3500 ] || die "at least 4 GB of memory is required (found ${mem} MB)"
+	[ "$mem" -ge 7500 ] || warn "${mem} MB of memory: fine for a small installation; 8 GB recommended (docs/REQUIREMENTS.md)"
+	[ "$cpus" -ge 2 ] || die "at least 2 CPU cores are required (found $cpus)"
+}
+vercmp() { # A B: true when A >= B (dotted numbers)
+	[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]
+}
+check_storage() { # DIR: ext4, owned, enough free space; prints the filesystem UUID
+	local dir="$1" fstype uuid free_gib
+	fstype="$(findmnt -n -o FSTYPE --target "$dir")"; uuid="$(findmnt -n -o UUID --target "$dir")"
+	[ "$fstype" = ext4 ] || die "$dir is on $fstype: Cloudy's storage must be on an ext4 filesystem (docs/REQUIREMENTS.md, 'Storage')"
+	[ -n "$uuid" ] || die "cannot read the filesystem UUID of $dir (findmnt -o UUID)"
+	free_gib="$(df -B1G --output=avail "$dir" | tail -n1 | tr -d ' ')"
+	[ "$free_gib" -gt 21 ] || die "$dir has ${free_gib} GiB free: uploads need more than 21 GiB free (Cloudy keeps max(20 GiB, 5 %) in reserve)"
+	echo "$uuid"
+}
+check_subnet() {
+	local prefix="$1" taken
+	[[ "$prefix" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || die "CLOUDY_SUBNET must be the first three numbers of a /24, e.g. 10.247.71"
+	# Docker networks of other projects and host routes must not overlap Cloudy's /24.
+	# shellcheck disable=SC2046  # one argument per network id
+	taken="$(docker network inspect $(docker network ls -q) --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}' 2>/dev/null \
+		| grep -v '^cloudy_' | grep -F " $prefix." || true)"
+	[ -z "$taken" ] || die "CLOUDY_SUBNET $prefix.0/24 overlaps an existing Docker network ($taken); choose another in .env"
+	if command -v ip >/dev/null && ip -4 route | grep -v 'br-\|docker' | grep -qE "^$prefix\."; then
+		die "CLOUDY_SUBNET $prefix.0/24 overlaps a host route; choose another in .env"
+	fi
+}
+
+# --- installation -------------------------------------------------------------------------------------
+ask() { # KEY "question" DEFAULT: keep an existing .env value; otherwise environment, prompt or default
+	local key="$1" q="$2" def="$3" cur val
+	cur="$(env_get "$key")"; [ -n "$cur" ] && return 0
+	val="${!key:-}"
+	if [ -z "$val" ] && [ -t 0 ] && [ "${CLOUDY_YES:-0}" != 1 ]; then read -r -p "$q [$def]: " val; fi
+	env_set "$key" "${val:-$def}"
+}
+configure() {
+	if [ ! -f "$HERE/.env" ]; then
+		install -m 0600 "$HERE/.env.example" "$HERE/.env"
+	fi
+	ask CLOUDY_PUBLIC_URL "Public address of this Cloudy server (https://cloud.example.org)" "https://$(hostname -f 2>/dev/null || hostname)"
+	local url; url="$(env_get CLOUDY_PUBLIC_URL)"; url="${url%/}"; env_set CLOUDY_PUBLIC_URL "$url"
+	[[ "$url" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || die "CLOUDY_PUBLIC_URL must look like https://cloud.example.org (no path)"
+	ask CLOUDY_HTTPS "HTTPS: 'caddy' (automatic certificate, ports 80/443), 'proxy' (your own reverse proxy) or 'none' (local test only)" caddy
+	ask CLOUDY_DATA_DIR "Directory for the database and application data" /srv/cloudy
+	ask CLOUDY_STORAGE_DIR "Directory for photos and files (ext4, plenty of space)" "$(env_get CLOUDY_DATA_DIR)/storage"
+	ask CLOUDY_BACKUP_DIR "Directory for backups (ideally another disk)" "$(env_get CLOUDY_DATA_DIR)/backups"
+	ask CLOUDY_TIMEZONE "Time zone" "$(timedatectl show -p Timezone --value 2>/dev/null || echo UTC)"
+	local https domain profiles=""
+	https="$(env_get CLOUDY_HTTPS)"; domain="${url#*://}"; domain="${domain%%:*}"
+	case "$https" in
+		caddy) [[ "$url" == https://* ]] || die "CLOUDY_HTTPS=caddy needs an https:// public address"; profiles=https ;;
+		proxy) ;;
+		none) [[ "$url" == http://* ]] || warn "CLOUDY_HTTPS=none: nothing terminates TLS for $url" ;;
+		*) die "CLOUDY_HTTPS must be caddy, proxy or none" ;;
+	esac
+	[ "$(env_get CLOUDY_ML)" = 1 ] && profiles="${profiles:+$profiles,}ml"
+	env_set CLOUDY_DOMAIN "$domain"
+	env_set COMPOSE_PROFILES "$profiles"
+}
+init_dirs() {
+	load_env
+	say "directories"
+	install -d -m 0755 "$DATA_DIR" "$DATA_DIR/data" "$DATA_DIR/data/places" "$DATA_DIR/models" "$DATA_DIR/maps"
+	install -d -m 0700 -o 999 -g 999 "$DATA_DIR/database"
+	install -d -m 0700 -o 999 -g 1000 "$DATA_DIR/valkey"
+	install -d -m 0750 -o 1000 -g 1000 "$DATA_DIR/sites"
+	install -d -m 0700 -o 1000 -g 1000 "$STORAGE_DIR" "$BACKUP_DIR" "$BACKUP_DIR/db"
+	install -d -m 0700 "$BACKUP_DIR/snapshots"
+	local uuid a; uuid="$(check_storage "$STORAGE_DIR")"
+	for a in "${STORAGE_AREAS[@]}"; do install -d -m 0700 -o 1000 -g 1000 "$STORAGE_DIR/$a"; done
+	install -d -m 0700 -o 1000 -g 1000 "$STORAGE_DIR/derived/.work"
+	write_marker "$uuid"
+	env_set CLOUDY_STORAGE_FS_UUID "$uuid"
+	if [ "$(env_get CLOUDY_HTTPS)" = caddy ]; then
+		install -d -m 0700 "$DATA_DIR/caddy" "$DATA_DIR/caddy/data" "$DATA_DIR/caddy/config"
+		render_caddyfile
+	fi
+}
+write_marker() { # UUID: the storage guard proves which filesystem it writes to (kept when it already matches)
+	python3 -I - "$STORAGE_DIR/.cloudy-storage-id" "$1" <<'PY'
+import datetime, json, os, sys, uuid
+path, fs = sys.argv[1], sys.argv[2]
+m = {}
+if os.path.exists(path):
+    m = json.load(open(path))
+    if m.get("fs_uuid", "").lower() == fs.lower():
+        sys.exit(0)
+m.setdefault("storage_id", str(uuid.uuid4()))
+m.setdefault("created", datetime.datetime.now(datetime.timezone.utc).isoformat())
+m.update({"fs_uuid": fs, "purpose": "Cloudy storage"})
+tmp = path + ".tmp"
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+os.write(fd, json.dumps(m).encode()); os.close(fd); os.chown(tmp, 1000, 1000); os.replace(tmp, path)
+PY
+}
+render_caddyfile() {
+	local domain email tls
+	domain="$(env_get CLOUDY_DOMAIN)"; email="$(env_get CLOUDY_ACME_EMAIL)"; tls="$(env_get CLOUDY_TLS)"
+	{
+		echo "# Generated by ./cloudy from .env (CLOUDY_DOMAIN, CLOUDY_ACME_EMAIL, CLOUDY_TLS). Do not edit."
+		[ -n "$email" ] && printf '{\n\temail %s\n}\n\n' "$email"
+		printf '%s {\n' "$domain"
+		[ "$tls" = internal ] && printf '\ttls internal\n'
+		printf '\theader Strict-Transport-Security "max-age=31536000"\n'
+		printf '\treverse_proxy edge:8080 {\n\t\tflush_interval -1\n\t}\n}\n'
+	} > "$DATA_DIR/caddy/Caddyfile.new"
+	mv "$DATA_DIR/caddy/Caddyfile.new" "$DATA_DIR/caddy/Caddyfile"; chmod 0644 "$DATA_DIR/caddy/Caddyfile"
+}
+gen_secret() { # FILE OWNER: random secret, created once, never replaced
+	[ -s "$1" ] || { python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$1.tmp"; mv "$1.tmp" "$1"; }
+	chown "$2" "$1"; chmod 0400 "$1"
+}
+init_secrets() {
+	say "secrets (generated once; kept in secrets/, readable by root only)"
+	install -d -m 0700 "$HERE/secrets"
+	gen_secret "$HERE/secrets/db_root_password" 999:999
+	gen_secret "$HERE/secrets/db_backup_password" 1000:1000
+	if [ ! -s "$HERE/secrets/transfer.json" ] || [ ! -s "$HERE/secrets/core-transfer.json" ] || [ ! -s "$HERE/secrets/media.json" ]; then
+		say "transfer keys (generated offline by the transfer image)"
+		docker run --rm --network none "$(env_get CLOUDY_IMAGE_TRANSFER "$HERE/images.env")" keygen | python3 -I -c '
+import json, os, sys
+keys = json.load(sys.stdin); d = sys.argv[1]
+def w(name, obj):
+    p = os.path.join(d, name); fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o400)
+    os.write(fd, json.dumps(obj).encode()); os.close(fd); os.chown(p, 1000, 1000)
+w("transfer.json", keys["transfer"])
+w("core-transfer.json", {"cloudy_transfer_signing_key": keys["core"]["ticket_private_key"],
+                         "cloudy_transfer_service_secret": keys["transfer"]["service_secret"]})
+w("media.json", {"service_secret": keys["transfer"]["service_secret"]})
+' "$HERE/secrets"
+	fi
+}
+run_setup() { # site creation and migrations; the root password travels on stdin only
+	say "site setup and database migrations"
+	compose up -d --no-build db valkey-cache valkey-queue
+	wait_healthy db 180
+	cat "$HERE/secrets/db_root_password" | compose run --rm --no-deps -T setup
+	local db; db="$(cat "$DATA_DIR/sites/.cloudy/db_name")"
+	[[ "$db" =~ ^[A-Za-z0-9_]+$ ]] || die "setup did not record the database name"
+	env_set CLOUDY_DB_NAME "$db"
+}
+wait_healthy() { # SERVICE SECONDS
+	local id start; start=$(date +%s)
+	until id="$(compose ps -q "$1")" && [ -n "$id" ] && [ "$(docker inspect -f '{{.State.Health.Status}}' "$id")" = healthy ]; do
+		[ $(( $(date +%s) - start )) -lt "$2" ] || die "$1 is not healthy after $2 s (./cloudy logs $1)"
+		sleep 3
+	done
+}
+wait_ready() { # SECONDS
+	local start code; start=$(date +%s)
+	until code="$(curl -s -o /dev/null -w '%{http_code}' "$(edge_url)/api/cloudy/v1/health/ready")" && [ "$code" = 200 ]; do
+		[ $(( $(date +%s) - start )) -lt "$1" ] || die "Cloudy is not ready after $1 s (last answer $code; ./cloudy logs web)"
+		sleep 3
+	done
+	say "Cloudy is ready ($(( $(date +%s) - start )) s)"
+}
+pull_images() {
+	[ "${CLOUDY_SKIP_PULL:-0}" = 1 ] && { say "using local images (CLOUDY_SKIP_PULL=1)"; return; }
+	say "downloading images (Cloudy $(version))"
+	compose --profile setup pull --quiet
+}
+
+cmd_install() {
+	need_root install
+	check_requirements
+	[ -f "$HERE/images.env" ] || die "images.env is missing: use a complete release package"
+	configure
+	load_env
+	check_subnet "$SUBNET"
+	init_dirs
+	pull_images
+	init_secrets
+	run_setup
+	say "starting Cloudy"
+	compose up -d --no-build --remove-orphans
+	wait_ready 600
+	local first=0; [ -f "$DATA_DIR/sites/.cloudy/admin-invited" ] || first=1
+	if [ "$first" = 1 ]; then
+		local email="${CLOUDY_ADMIN_EMAIL:-}"
+		if [ -z "$email" ] && [ -t 0 ] && [ "${CLOUDY_YES:-0}" != 1 ]; then read -r -p "E-mail address of the first administrator: " email; fi
+		if [ -n "$email" ]; then
+			cmd_invite "$email" --admin
+			touch "$DATA_DIR/sites/.cloudy/admin-invited"
+		else
+			warn "no administrator invited yet: sudo ./cloudy invite you@example.org --admin"
+		fi
+	fi
+	cat <<EOF
+
+Cloudy $(version) is running.
+  Address:        $PUBLIC_URL
+  Settings:       $HERE/.env   (secrets in $HERE/secrets, root only)
+  Data:           $DATA_DIR    storage: $STORAGE_DIR    backups: $BACKUP_DIR
+  Next steps:     open the invitation link above, choose a password, then enrol two-factor
+                  authentication (required for administrators). Add users in Administration.
+  Mobile apps:    in development; they will connect to $PUBLIC_URL
+  Health check:   sudo ./cloudy doctor
+EOF
+}
+
+cmd_invite() {
+	need_root invite
+	load_env
+	local email="${1:?usage: invite EMAIL [--admin]}"; shift
+	[[ "$email" =~ ^[^[:space:]@]+@[^[:space:]@]+$ ]] || die "not an e-mail address: $email"
+	local args=(--site "$SITE" cloudy-invite "$email") a
+	for a in "$@"; do case "$a" in --admin|--no-lens|--no-drive) args+=("$a") ;; *) die "unknown option $a" ;; esac; done
+	say "invitation (single use; e-mail delivery is not built in: send the link yourself)"
+	compose exec -T web bench "${args[@]}"
+}
+
+# --- operations -------------------------------------------------------------------------------------------
+cmd_status() {
+	load_env
+	compose ps --format 'table {{.Service}}\t{{.State}}\t{{.Health}}'
+	printf '\nCloudy %s (package)   deployed: %s\n' "$(version)" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$DATA_DIR/sites/.cloudy/deployed-release.json" 2>/dev/null || echo unknown)"
+	printf 'storage %s free of %s   backups %s\n' "$(df -h --output=avail "$STORAGE_DIR" | tail -1 | tr -d ' ')" \
+		"$(df -h --output=size "$STORAGE_DIR" | tail -1 | tr -d ' ')" "$(du -sh "$BACKUP_DIR" 2>/dev/null | cut -f1)"
+	curl -s -o /dev/null -w 'health/ready: %{http_code}\n' "$(edge_url)/api/cloudy/v1/health/ready" || true
+}
+
+cmd_doctor() {
+	need_root doctor
+	load_env
+	local fail=0 ids
+	# shellcheck disable=SC2329  # chk is called below
+	chk() { if eval "$2" >/dev/null 2>&1; then printf '  ok    %s\n' "$1"; else printf '  FAIL  %s\n' "$1"; fail=1; fi; }
+	ids="$(compose ps -q)"
+	say "doctor"
+	chk "health/ready answers 200" "[ \"\$(curl -s -o /dev/null -w %{http_code} $(edge_url)/api/cloudy/v1/health/ready)\" = 200 ]"
+	chk "internal API not reachable through the edge" "[ \"\$(curl -s -o /dev/null -w %{http_code} $(edge_url)/api/cloudy/v1/internal/media/claim)\" = 404 ]"
+	chk "Frappe Desk refuses visitors" "[ \"\$(curl -s -o /dev/null -w %{http_code} $(edge_url)/app)\" != 200 ]"
+	chk "no privileged container" "! docker inspect $ids --format '{{.HostConfig.Privileged}}' | grep -q true"
+	chk "Docker socket not mounted" "! docker inspect $ids --format '{{range .Mounts}}{{.Source}} {{end}}' | grep -q docker.sock"
+	chk "only the edge (and Caddy) publish ports" "[ -z \"\$(docker ps --filter label=com.docker.compose.project=cloudy --format '{{.Names}} {{.Ports}}' | grep -- '->' | grep -vE '^cloudy-(edge|caddy)-')\" ]"
+	chk "secrets directory private" "[ \"\$(stat -c %a $HERE/secrets)\" = 700 ]"
+	chk ".env private" "[ \"\$(stat -c %a $HERE/.env)\" = 600 ]"
+	chk "developer mode off" "compose exec -T web grep -q '\"developer_mode\": 0' sites/common_site_config.json"
+	chk "production environment" "compose exec -T web grep -q '\"cloudy_environment\": \"production\"' sites/$SITE/site_config.json"
+	chk "storage on ext4 with more than 21 GiB free" "[ \"\$(findmnt -n -o FSTYPE --target $STORAGE_DIR)\" = ext4 ] && [ \"\$(df -B1G --output=avail $STORAGE_DIR | tail -1 | tr -d ' ')\" -gt 21 ]"
+	chk "a database dump from the last 2 hours" "find $BACKUP_DIR/db/hourly -name 'cloudy-*.sql.gz' -mmin -125 | grep -q ."
+	if [ "$fail" != 0 ]; then die "doctor found problems"; fi
+	say "all checks passed"
+}
+
+# --- backup and restore -------------------------------------------------------------------------------------
+cmd_backup() {
+	need_root backup
+	load_env
+	local with_storage=0 a; for a in "$@"; do case "$a" in --storage) with_storage=1 ;; *) die "unknown option $a" ;; esac; done
+	local stamp dir newest; stamp="$(date -u +%Y%m%dT%H%M%SZ)"; dir="$BACKUP_DIR/snapshots/cloudy-$stamp"
+	install -d -m 0700 "$dir"
+	say "database dump"
+	compose run --rm --no-deps -T db-backup once
+	newest="$(ls -1t "$BACKUP_DIR"/db/hourly/cloudy-*.sql.gz | head -n1)"
+	cp "$newest" "$dir/database.sql.gz"
+	say "configuration (settings, secrets, site configuration)"
+	tar -C "$HERE" -cf "$dir/config.tar" .env images.env VERSION secrets
+	tar -C "$DATA_DIR" -rf "$dir/config.tar" sites/common_site_config.json "sites/$SITE/site_config.json" sites/.cloudy
+	if [ "$with_storage" = 1 ]; then
+		say "stored files (this can take a while)"
+		tar -C "$STORAGE_DIR" --exclude=./tmp --exclude=./staging --exclude=./derived/.work -cf "$dir/storage.tar" .
+	fi
+	python3 -I - "$dir" "$(version)" "$(env_get CLOUDY_DB_NAME)" <<'PY'
+import hashlib, json, os, sys, datetime
+d, version, db = sys.argv[1:4]
+files = {}
+for name in sorted(os.listdir(d)):
+    h = hashlib.sha256()
+    with open(os.path.join(d, name), "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    files[name] = {"sha256": h.hexdigest(), "bytes": os.path.getsize(os.path.join(d, name))}
+json.dump({"cloudy_version": version, "database": db, "created": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+           "files": files}, open(os.path.join(d, "manifest.json"), "w"), indent=2)
+PY
+	chmod -R go-rwx "$dir"
+	say "backup written to $dir ($(du -sh "$dir" | cut -f1))"
+	[ "$with_storage" = 1 ] || warn "stored files are NOT in this backup (use --storage, or back up $STORAGE_DIR with your own tool)"
+	warn "a backup on the same disk does not protect against disk loss: copy $dir to another machine"
+}
+
+cmd_restore() {
+	need_root restore
+	load_env
+	local dir="${1:?usage: restore BACKUP_DIR}" yes="${2:-}"
+	dir="$(cd "$dir" && pwd)"
+	[ -f "$dir/manifest.json" ] && [ -f "$dir/database.sql.gz" ] && [ -f "$dir/config.tar" ] || die "$dir is not a Cloudy backup"
+	python3 -I - "$dir" <<'PY' || die "backup files do not match their checksums"
+import hashlib, json, os, sys
+d = sys.argv[1]; m = json.load(open(os.path.join(d, "manifest.json")))
+for name, meta in m["files"].items():
+    h = hashlib.sha256()
+    with open(os.path.join(d, name), "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    if h.hexdigest() != meta["sha256"]:
+        sys.exit(f"{name}: checksum mismatch")
+PY
+	local bver; bver="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["cloudy_version"])' "$dir/manifest.json")"
+	[ "$bver" = "$(version)" ] || die "backup made by Cloudy $bver; this package is $(version). Restore with the $bver package (GitHub release v$bver), then update."
+	if [ "$yes" != --yes ]; then
+		warn "restore REPLACES the current database, settings and secrets (and stored files if the backup has them)"
+		local answer; read -r -p "Type 'restore' to continue: " answer; [ "$answer" = restore ] || die "cancelled"
+	fi
+	say "stopping Cloudy"
+	compose stop "${APP_SERVICES[@]}" 2>/dev/null || true
+	say "configuration and secrets"
+	local t; t="$(mktemp -d)"; tar -C "$t" -xf "$dir/config.tar"
+	# The transfer keys belong to the restored site configuration; the database passwords stay those of this
+	# server's MariaDB (setup grants the accounts again).
+	local k; for k in transfer.json core-transfer.json media.json; do cp -a "$t/secrets/$k" "$HERE/secrets/$k"; done
+	install -d -o 1000 -g 1000 -m 0750 "$DATA_DIR/sites/$SITE"
+	cp -a "$t/sites/$SITE/site_config.json" "$DATA_DIR/sites/$SITE/site_config.json"
+	cp -a "$t/sites/common_site_config.json" "$DATA_DIR/sites/common_site_config.json"
+	rm -rf "$DATA_DIR/sites/.cloudy"; cp -a "$t/sites/.cloudy" "$DATA_DIR/sites/.cloudy"
+	chown -R 1000:1000 "$DATA_DIR/sites"
+	local db; db="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["db_name"])' "$DATA_DIR/sites/$SITE/site_config.json")"
+	[[ "$db" =~ ^[A-Za-z0-9_]+$ ]] || die "invalid database name in the backup"
+	rm -rf "$t"
+	say "database $db"
+	compose up -d --no-build db; wait_healthy db 180
+	local pw; pw="$(python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); print(c["db_password"])' "$DATA_DIR/sites/$SITE/site_config.json")"
+	local user; user="$(python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); print(c.get("db_user") or c["db_name"])' "$DATA_DIR/sites/$SITE/site_config.json")"
+	local scope="$SUBNET.16/255.255.255.240"
+	{
+		printf 'DROP DATABASE IF EXISTS `%s`;\nCREATE DATABASE `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n' "$db" "$db"
+		printf "CREATE USER IF NOT EXISTS '%s'@'%s' IDENTIFIED BY '%s';\nALTER USER '%s'@'%s' IDENTIFIED BY '%s';\n" "$user" "$scope" "$pw" "$user" "$scope" "$pw"
+		printf "GRANT ALL PRIVILEGES ON \`%s\`.* TO '%s'@'%s';\nFLUSH PRIVILEGES;\n" "$db" "$user" "$scope"
+	} | compose exec -T -e MYSQL_PWD="$(cat "$HERE/secrets/db_root_password")" db mariadb -uroot
+	gzip -dc "$dir/database.sql.gz" | compose exec -T -e MYSQL_PWD="$(cat "$HERE/secrets/db_root_password")" db mariadb -uroot "$db"
+	env_set CLOUDY_DB_NAME "$db"
+	if [ -f "$dir/storage.tar" ]; then
+		say "stored files"
+		tar -C "$STORAGE_DIR" --same-owner -xf "$dir/storage.tar"
+		local uuid; uuid="$(check_storage "$STORAGE_DIR")"; write_marker "$uuid"
+	fi
+	run_setup
+	compose up -d --no-build --remove-orphans
+	wait_ready 600
+	say "restore complete (backup of $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["created"])' "$dir/manifest.json"))"
+}
+
+# --- updates ---------------------------------------------------------------------------------------------------
+cmd_update() {
+	need_root update
+	[ "${1:-}" = --check ] && { cmd_update_check; return; }
+	load_env
+	local pkg="${1:?usage: update cloudy-server-vX.Y.Z.tar.gz [--no-backup] | update --check}"; shift
+	local backup=1 a; for a in "$@"; do case "$a" in --no-backup) backup=0 ;; *) die "unknown option $a" ;; esac; done
+	[ -f "$pkg" ] || die "$pkg not found"
+	if [ -f "$pkg.sha256" ]; then
+		(cd "$(dirname "$pkg")" && sha256sum -c --quiet "$(basename "$pkg").sha256") || die "$pkg does not match $pkg.sha256"
+		say "package checksum verified"
+	else
+		warn "no $pkg.sha256 beside the package: compare its SHA-256 with the release page yourself"
+	fi
+	local t new old min; t="$(mktemp -d)"; tar -C "$t" -xzf "$pkg"
+	[ -f "$t/cloudy-server/VERSION" ] && [ -f "$t/cloudy-server/images.env" ] || die "not a Cloudy Server package"
+	new="$(cat "$t/cloudy-server/VERSION")"; old="$(version)"; min="$(cat "$t/cloudy-server/UPGRADE-FROM" 2>/dev/null || echo 0.0.0)"
+	[ "$new" != "$old" ] || die "Cloudy $old is already installed"
+	vercmp "$new" "$old" || die "$new is older than the installed $old: downgrades are not supported (database migrations cannot be undone; restore a backup instead)"
+	vercmp "$old" "$min" || die "$new can be installed over $min or newer only; update to an intermediate release first (see its release notes)"
+	say "update $old -> $new"
+	[ "$backup" = 1 ] && cmd_backup || warn "no backup before the update (--no-backup)"
+	install -d -m 0700 "$HERE/releases/$old"
+	cp -a "$HERE"/{compose.yaml,images.env,cloudy,VERSION,lib,.env.example} "$HERE/releases/$old/" 2>/dev/null || true
+	cp -a "$t/cloudy-server/." "$HERE/"
+	rm -rf "$t"
+	# The new package's own script finishes the update (it knows its migrations).
+	exec "$HERE/cloudy" _post-update "$old"
+}
+cmd_post_update() {
+	load_env
+	init_dirs
+	pull_images
+	init_secrets
+	say "stopping the application (the database keeps running)"
+	compose stop web realtime worker scheduler transfer media office clip ocr edge db-backup 2>/dev/null || true
+	run_setup
+	compose up -d --no-build --remove-orphans
+	wait_ready 600
+	say "updated from $1 to $(version). Check: sudo ./cloudy doctor"
+}
+cmd_update_check() {
+	local latest; latest="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("v"))')" \
+		|| die "could not reach GitHub"
+	if [ "$latest" = "$(version)" ]; then say "Cloudy $(version) is the latest release"
+	elif vercmp "$latest" "$(version)"; then say "Cloudy $latest is available (installed: $(version)): https://github.com/$REPO/releases/tag/v$latest"
+	else say "installed $(version) is newer than the latest published release ($latest)"; fi
+}
+
+# --- optional features -----------------------------------------------------------------------------------------
+cmd_ml() {
+	need_root ml
+	load_env
+	case "${1:-}" in
+		enable)
+			local lock="$HERE/lib/models.lock" kind file src sum a b c base onnx
+			base="$(sed -n 's/^CLIP_BASE=//p' "$lock")"; onnx="$(sed -n 's/^ONNX_VERSION=//p' "$lock")"
+			local clipdir="$DATA_DIR/models/ViT-B-16-SigLIP2__webli" ocrdir="$DATA_DIR/models/ocr-ppocrv5" ocrbase
+			ocrbase="$(sed -n 's/^OCR_BASE=//p' "$lock")"
+			[ "${CLOUDY_SKIP_PULL:-0}" = 1 ] || compose --profile ml pull --quiet clip
+			say "downloading and verifying models (about 1 GB)"
+			while read -r kind a b c; do
+				case "$kind" in
+					clip) file="$a" sum="$b"; fetch_verified "$base/$file" "$clipdir/$file" "$sum" ;;
+					ocr) file="$a" src="$b" sum="$c"; fetch_verified "$ocrbase/$src" "$ocrdir/$file" "$sum" ;;
+				esac
+			done < <(grep -E '^(clip|ocr) ' "$lock")
+			if [ ! -s "$clipdir/textual/model.split.onnx" ]; then
+				say "preparing the smart-search text encoder (lib/clip_split.py)"
+				docker run --rm --user 0 --memory 4g --cap-drop ALL --security-opt no-new-privileges:true -e HOME=/tmp \
+					-v "$clipdir:/model" -v "$HERE/lib/clip_split.py:/opt/clip_split.py:ro" --entrypoint sh \
+					"$(env_get CLOUDY_IMAGE_ML "$HERE/images.env")" \
+					-c "pip install -q --no-cache-dir --target /tmp/onnx onnx==$onnx >/dev/null && PYTHONPATH=/tmp/onnx python3 /opt/clip_split.py /model"
+			fi
+			chmod -R a+rX "$DATA_DIR/models"
+			env_set CLOUDY_ML 1; configure_profiles
+			compose up -d --no-build clip ocr
+			ml_settings True
+			say "smart search and text recognition enabled; existing photos are indexed in the background" ;;
+		disable)
+			ml_settings False
+			compose stop clip ocr || true
+			env_set CLOUDY_ML 0; configure_profiles
+			say "disabled (models kept in $DATA_DIR/models)" ;;
+		*) die "usage: ml enable | disable" ;;
+	esac
+}
+configure_profiles() {
+	local p=""; [ "$(env_get CLOUDY_HTTPS)" = caddy ] && p=https
+	[ "$(env_get CLOUDY_ML)" = 1 ] && p="${p:+$p,}ml"
+	env_set COMPOSE_PROFILES "$p"
+}
+ml_settings() {
+	local m; for m in clip ocr; do
+		compose exec -T web bench --site "$SITE" execute "cloudy_lens.$m.save_settings" --kwargs "{'changes': {'enabled': $1}}" >/dev/null
+	done
+}
+fetch_verified() { # URL DEST SHA256
+	if [ -f "$2" ] && echo "$3  $2" | sha256sum -c --quiet 2>/dev/null; then return 0; fi
+	install -d -m 0755 "$(dirname "$2")"
+	curl -fsSL --retry 3 -o "$2.tmp" "$1"
+	echo "$3  $2.tmp" | sha256sum -c --quiet || { rm -f "$2.tmp"; die "$2: checksum mismatch"; }
+	mv "$2.tmp" "$2"
+}
+
+cmd_places() {
+	need_root places
+	load_env
+	local t dir="$DATA_DIR/data/places"; t="$(mktemp -d)"
+	say "downloading GeoNames cities1000 and admin1 codes (CC BY 4.0)"
+	for f in cities1000.zip admin1CodesASCII.txt; do curl -fsSL --retry 3 -o "$t/$f" "https://download.geonames.org/export/dump/$f"; done
+	python3 -I "$HERE/lib/build_places.py" "$t" "$t/places.tsv"
+	{ echo "Source: GeoNames (https://www.geonames.org), CC BY 4.0. Downloaded $(date -u +%FT%TZ)."; (cd "$t" && sha256sum cities1000.zip admin1CodesASCII.txt places.tsv); } > "$t/SOURCE.txt"
+	install -d -m 0755 "$dir"; install -m 0644 "$t/places.tsv" "$t/SOURCE.txt" "$dir/"; rm -rf "$t"
+	compose restart web worker
+	say "place names installed ($(wc -l < "$dir/places.tsv") places)"
+}
+
+cmd_version() {
+	echo "package  $(version)"
+	[ -f "$HERE/.env" ] && { load_env; cat "$DATA_DIR/sites/.cloudy/deployed-release.json" 2>/dev/null || true; }
+	sed -n 's/^\(CLOUDY_IMAGE_[A-Z]*\)=/\1  /p' "$HERE/images.env"
+}
+
+case "${1:-}" in
+	install) shift; cmd_install "$@" ;;
+	start) need_root start; load_env; compose up -d --no-build; wait_ready 600 ;;
+	stop) need_root stop; load_env; compose stop ;;
+	restart) need_root restart; load_env; compose restart; wait_ready 600 ;;
+	status) need_root status; cmd_status ;;
+	logs) need_root logs; shift; load_env; compose logs --tail 200 "$@" ;;
+	invite) shift; cmd_invite "$@" ;;
+	backup) shift; cmd_backup "$@" ;;
+	restore) shift; cmd_restore "$@" ;;
+	update) shift; cmd_update "$@" ;;
+	_post-update) shift; cmd_post_update "$@" ;;
+	ml) shift; cmd_ml "$@" ;;
+	places) cmd_places ;;
+	doctor) cmd_doctor ;;
+	version|--version) cmd_version ;;
+	bench) need_root bench; shift; load_env; compose exec web bench "$@" ;;
+	help|-h|--help|"") sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' ;;
+	*) die "unknown command '$1' (./cloudy help)" ;;
+esac

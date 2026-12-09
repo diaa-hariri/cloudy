@@ -1,0 +1,20 @@
+# cloudy-media: the media worker (static Go binary) with libvips, ffmpeg and exiftool. Stored files are
+# untrusted: the container runs unprivileged, read-only, without network access beyond Cloudy Core,
+# and can write only the derived/ area of the storage directory (deploy/dev/compose.yaml).
+FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS build
+WORKDIR /src
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-buildvcs=false
+COPY go.mod go.sum ./
+RUN go mod download && go mod verify
+COPY cmd ./cmd
+COPY internal ./internal
+RUN go build -trimpath -ldflags="-s -w" -o /out/cloudy-media ./cmd/cloudy-media
+
+FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+RUN apk add --no-cache vips-tools=8.16.1-r0 vips-heif=8.16.1-r0 ffmpeg=6.1.2-r2 exiftool=13.30-r0 \
+	&& vipsthumbnail --vips-version && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libwebp
+COPY --from=build /out/cloudy-media /usr/local/bin/cloudy-media
+# libvips: refuse loaders marked untrusted (ImageMagick, Matlab, …) and use one worker thread.
+ENV VIPS_BLOCK_UNTRUSTED=1 VIPS_CONCURRENCY=1 MALLOC_ARENA_MAX=2
+USER 1000:1000
+ENTRYPOINT ["/usr/local/bin/cloudy-media"]

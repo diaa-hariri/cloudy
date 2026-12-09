@@ -1,0 +1,20 @@
+# Lens ML workers runtime (pinned): cloudy-faces and cloudy-clip share this image.
+# ONNX Runtime (MIT), NumPy (BSD-3), OpenCV headless (Apache-2.0), Hugging Face tokenizers (Apache-2.0),
+# Pillow (MIT-CMU; bicubic resizing as SigLIP's preprocessing specifies).
+# cloudy-ocr: RapidOCR (Apache-2.0) with its direct dependencies; python-bidi (LGPL-3.0, used unmodified)
+# puts Arabic lines in reading order.
+onnxruntime==1.32.0
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+tokenizers==0.23.3
+pillow==13.0.0
+rapidocr[rtl]==3.10.0
+pyclipper==1.4.0
+shapely==2.2.0
+PyYAML==6.0.4
+omegaconf==2.4.0
+python-bidi==0.6.12
+colorlog==6.12.0
+tqdm==4.70.1
+requests==2.34.2
+six==1.17.0

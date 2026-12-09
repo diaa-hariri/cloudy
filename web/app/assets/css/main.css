@@ -1,0 +1,204 @@
+/* Clarté design system (desgin_ui:ux, 02-systeme-de-design/cloudy-tokens.css) mapped onto Nuxt UI's design
+   variables. Primary actions and selections use "Nuit" (ink); the app accents mark the space (Cloudy, Lens, Drive). */
+@import "tailwindcss";
+@import "@nuxt/ui";
+@import "@fontsource-variable/inter";
+@import "@fontsource/ibm-plex-sans-arabic/400.css";
+@import "@fontsource/ibm-plex-sans-arabic/500.css";
+@import "@fontsource/ibm-plex-sans-arabic/600.css";
+@import "@fontsource/ibm-plex-sans-arabic/700.css";
+@import "./splash.css";
+@import "./motion.css";
+
+@source "../../app";
+
+/* Titles and the brand word (OFL, latin subset; Arabic falls back to IBM Plex Sans Arabic). */
+@font-face { font-family: "Inter Tight"; font-style: normal; font-weight: 600; font-display: swap; src: url("../fonts/inter-tight-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Sora"; font-style: normal; font-weight: 600; font-display: swap; src: url("../fonts/sora-latin-600-normal.woff2") format("woff2"); }
+
+@theme static {
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-title: "Inter Tight", "Inter Variable", system-ui, sans-serif;
+  --font-brand: "Sora", "Inter Variable", system-ui, sans-serif;
+  /* Clarté's 40-44 px controls (top-bar buttons, navigation items, segmented controls): `rounded-control`.
+     Nuxt UI's scale derives rounded-xl from --ui-radius (20 px here), nearly a circle at that size. */
+  --radius-control: 12px;
+
+  /* Cloudy accent (#4A5CF0 = 500), used for tints, avatars and information. */
+  --color-cloudy-50: #eef0ff;
+  --color-cloudy-100: #e0e4ff;
+  --color-cloudy-200: #c5ccff;
+  --color-cloudy-300: #a2acff;
+  --color-cloudy-400: #7a86f8;
+  --color-cloudy-500: #4a5cf0;
+  --color-cloudy-600: #3b4ad8;
+  --color-cloudy-700: #2f3bb0;
+  --color-cloudy-800: #28328c;
+  --color-cloudy-900: #252e6e;
+  --color-cloudy-950: #161a40;
+
+  /* Neutrals from the design's ink, text and line colours. */
+  --color-stratus-50: #f6f7f9;
+  --color-stratus-100: #eef0f4;
+  --color-stratus-200: #e6e8ef;
+  --color-stratus-300: #c9ccd9;
+  --color-stratus-400: #a4a9c1;
+  --color-stratus-500: #6b7088;
+  --color-stratus-600: #565b75;
+  --color-stratus-700: #3d4159;
+  --color-stratus-800: #272b44;
+  --color-stratus-900: #141729;
+  --color-stratus-950: #0e1024;
+}
+
+:root:lang(ar) {
+  --font-sans: "IBM Plex Sans Arabic", "Inter Variable", system-ui, sans-serif;
+  --font-title: "IBM Plex Sans Arabic", "Inter Variable", system-ui, sans-serif;
+}
+
+:root {
+  --ui-radius: 0.4167rem; /* controls 10 px, cards 14-20 px */
+  --ui-primary: #0e1024; /* Nuit */
+  --ui-secondary: var(--ui-color-primary-500);
+  --ui-info: #3b5bdb;
+  --ui-success: #08705c; /* darker than the design's #0E9C80 for 4.5:1 text contrast */
+  --ui-warning: #8a4d00;
+  --ui-error: #b5302a;
+
+  --ui-text-dimmed: #6b7088;
+  --ui-text-muted: #3d4159;
+  --ui-text-toned: #272b44;
+  --ui-text: #0e1024;
+  --ui-text-highlighted: #0e1024;
+  --ui-text-inverted: #ffffff;
+
+  --ui-bg: #ffffff;
+  --ui-bg-muted: #f6f7f9;
+  --ui-bg-elevated: #eef0f4;
+  --ui-bg-accented: #e6e8ef;
+  --ui-bg-inverted: #0e1024;
+
+  --ui-border: #e6e8ef;
+  --ui-border-muted: #eef0f4;
+  --ui-border-accented: #c9ccd9;
+  --ui-border-inverted: #0e1024;
+
+  --cloudy-canvas: #f6f7f9;
+  --cloudy-glass: rgb(255 255 255 / 0.88);
+  --cloudy-icon: #565b75;
+  --cloudy-focus: #7a5cff;
+  --cloudy-accent: #4a5cf0;
+  --cloudy-lens: #c2421f; /* text-safe Lens orange */
+  --cloudy-lens-fill: #ff5a3c;
+  --cloudy-drive: #08705c; /* text-safe Drive green */
+  --cloudy-drive-fill: #0e9c80;
+  /* Storage bars (prototype: sidebar card and Home's Lens segment). */
+  --cloudy-brand-gradient: linear-gradient(90deg, #4a5cf0, #7a5cff 40%, #ff5a3c 70%, #f59e1b);
+  --cloudy-lens-gradient: linear-gradient(90deg, #ff5a3c, #f59e1b);
+  --cloudy-avatar-gradient: linear-gradient(135deg, #7a98ff, #2b36c9);
+  --cloudy-reclaim-gradient: linear-gradient(100deg, #ff5a3c, #e9417a 55%, #7a5cff);
+  --cloudy-scrim: rgb(14 16 36 / 0.28);
+  --cloudy-shadow: rgb(14 16 36 / 0.1);
+  --cloudy-shadow-sheet: 0 24px 60px rgb(14 16 36 / 0.14);
+  --tint-ok: #e3f5ef; --fg-ok: #08705c;
+  --tint-err: #fdecec; --fg-err: #b5302a;
+  --tint-mem: #fff0e8; --fg-mem: #c2421f;
+  --tint-info: #e8edff; --fg-info: #3b5bdb;
+  --tint-vio: #f3e8ff; --fg-vio: #6a4bf0;
+}
+
+.dark {
+  --ui-primary: #f2f3f8;
+  --ui-secondary: var(--ui-color-primary-300);
+  --ui-info: #9db0ff;
+  --ui-success: #5fe0bf;
+  --ui-warning: #f5b451;
+  --ui-error: #ff8a80;
+
+  --ui-text-dimmed: #8d92ab;
+  --ui-text-muted: #bcc0d3;
+  --ui-text-toned: #d6d9e6;
+  --ui-text: #f2f3f8;
+  --ui-text-highlighted: #ffffff;
+  --ui-text-inverted: #0e1024;
+
+  --ui-bg: #141729;
+  --ui-bg-muted: #181b2f;
+  --ui-bg-elevated: #1d2136;
+  --ui-bg-accented: #272b44;
+  --ui-bg-inverted: #f2f3f8;
+
+  --ui-border: #272b44;
+  --ui-border-muted: #1d2136;
+  --ui-border-accented: #3a3f5c;
+  --ui-border-inverted: #f2f3f8;
+
+  --cloudy-canvas: #0b0d18;
+  --cloudy-glass: rgb(20 23 41 / 0.86);
+  --cloudy-icon: #a4a9c1;
+  --cloudy-focus: #b9a6ff;
+  --cloudy-accent: #8f9bff;
+  --cloudy-lens: #ff9c80;
+  --cloudy-drive: #5fe0bf;
+  --cloudy-shadow: rgb(0 0 0 / 0.45);
+  --cloudy-shadow-sheet: 0 24px 60px rgb(0 0 0 / 0.5);
+  --cloudy-scrim: rgb(0 0 0 / 0.5);
+  --tint-ok: #103a31; --fg-ok: #5fe0bf;
+  --tint-err: #3b1d20; --fg-err: #ff8a80;
+  --tint-mem: #3a2219; --fg-mem: #ff9c80;
+  --tint-info: #1c2547; --fg-info: #9db0ff;
+  --tint-vio: #2a2148; --fg-vio: #b9a6ff;
+}
+
+/* Keyboard focus: the design's violet ring on every interactive element. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--cloudy-focus);
+  outline-offset: 2px;
+}
+
+.font-title { font-family: var(--font-title); letter-spacing: -0.03em; }
+.font-brand { font-family: var(--font-brand); letter-spacing: -0.03em; }
+
+/* Reduced motion: system setting or the account's "Reduce motion" preference. */
+html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* The app is one stacking context: z-indexes inside it never rise above dialogs, menus and toasts, which
+   Nuxt UI places in the body after it. */
+#__nuxt {
+  isolation: isolate;
+}
+
+body {
+  background: var(--cloudy-canvas);
+  color: var(--ui-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Chronological Lens galleries with a timeline scrubber (useScrubbedPage): the scrubber is the only scroll
+   indicator, as in Immich. The page still scrolls natively; only its scrollbar (classic or macOS overlay) is not
+   drawn. Standard property first; the pseudo-element covers Safari before 18.2. */
+html.lens-scrubbed {
+  scrollbar-width: none;
+}
+html.lens-scrubbed::-webkit-scrollbar {
+  display: none;
+}
+/* The month column (LensScrubber) is fixed at the window's end, 10 px from the edge and 60 px wide (design 10):
+   the page keeps that end free, with the design's 22 px gap, so the title line, Memories and photos end
+   before it. Phone-sized touch screens have a slim handle over the page's own gutter instead. */
+@media (pointer: fine), (min-width: 768px) {
+  html.lens-scrubbed #main {
+    padding-inline-end: 92px;
+  }
+}

@@ -1,0 +1,94 @@
+{
+ "actions": [],
+ "autoname": "field:geonameid",
+ "creation": "2026-12-06 00:00:00.000000",
+ "description": "A populated place from GeoNames (CC BY 4.0) for offline location search.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "geonameid",
+  "place_name",
+  "ascii_name",
+  "latitude",
+  "longitude",
+  "country",
+  "region",
+  "population",
+  "alt_names"
+ ],
+ "fields": [
+  {
+   "fieldname": "geonameid",
+   "fieldtype": "Int",
+   "label": "Geonameid",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "place_name",
+   "fieldtype": "Data",
+   "label": "Name"
+  },
+  {
+   "fieldname": "ascii_name",
+   "fieldtype": "Data",
+   "label": "Ascii Name"
+  },
+  {
+   "fieldname": "latitude",
+   "fieldtype": "Float",
+   "label": "Latitude",
+   "precision": "5"
+  },
+  {
+   "fieldname": "longitude",
+   "fieldtype": "Float",
+   "label": "Longitude",
+   "precision": "5"
+  },
+  {
+   "fieldname": "country",
+   "fieldtype": "Data",
+   "label": "Country",
+   "length": 2
+  },
+  {
+   "fieldname": "region",
+   "fieldtype": "Data",
+   "label": "Region"
+  },
+  {
+   "fieldname": "population",
+   "fieldtype": "Int",
+   "label": "Population"
+  },
+  {
+   "fieldname": "alt_names",
+   "fieldtype": "Small Text",
+   "label": "Other names (search)"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-06 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cloudy Core",
+ "name": "Cloudy Place",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 0
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "place_name"
+}

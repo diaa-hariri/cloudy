@@ -1,0 +1,112 @@
+name: Release
+
+# Runs when a version tag (vX.Y.Z) is pushed. One job builds the images, runs the complete installation
+# scenario with exactly those images, and only then publishes them to GitHub Container Registry, followed by
+# the installation package, source archive, checksums, SBOMs, vulnerability report and release manifest in a
+# DRAFT GitHub Release. A maintainer reviews the draft and publishes it. No server is deployed by this workflow.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+", "v[0-9]+.[0-9]+.[0-9]+-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Verify and publish ${{ github.ref_name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    permissions:
+      contents: write        # draft GitHub Release
+      packages: write        # ghcr.io/diaa-hariri/cloudy-*
+      security-events: write # vulnerability report in code scanning
+    env:
+      REGISTRY: ghcr.io/diaa-hariri
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+
+      - name: Version from the tag
+        id: v
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "invalid tag $TAG"; exit 1; }
+          v="${TAG#v}"
+          [ "$(cat VERSION)" = "$v" ] || { echo "VERSION file says $(cat VERSION), tag says $v"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Build and run the release scenario
+        id: test
+        uses: ./.github/actions/build-and-test
+        with:
+          version: ${{ steps.v.outputs.version }}
+
+      - name: Vulnerability scan (Trivy, HIGH and CRITICAL with a fix available)
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/reports
+          for i in server edge transfer media office ml; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/dist/reports:/out" \
+              aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL \
+              --format table --output "/out/trivy-cloudy-$i.txt" "cloudy-local/cloudy-$i:$VERSION"
+          done
+          tail -n +1 dist/reports/trivy-*.txt | head -n 200
+
+      - name: Publish the tested images
+        id: push
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          : > "$RUNNER_TEMP/images.release.env"
+          for i in server edge transfer media office ml; do
+            docker tag "cloudy-local/cloudy-$i:$VERSION" "$REGISTRY/cloudy-$i:$VERSION"
+            docker push --quiet "$REGISTRY/cloudy-$i:$VERSION"
+            digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/cloudy-$i:$VERSION")"
+            echo "CLOUDY_IMAGE_${i^^}=$REGISTRY/cloudy-$i:$VERSION@${digest#*@}" >> "$RUNNER_TEMP/images.release.env"
+          done
+          docker logout ghcr.io
+          cat "$RUNNER_TEMP/images.release.env"
+
+      - name: Package, source archive, SBOMs, manifest, checksums
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          deploy/package/build-package.sh "$VERSION" "$RUNNER_TEMP/images.release.env" dist >/dev/null
+          git archive --format=tar.gz --prefix="cloudy-$VERSION/" -o "dist/cloudy-source-v$VERSION.tar.gz" HEAD
+          for i in server edge transfer media office ml; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a \
+              "cloudy-local/cloudy-$i:$VERSION" -o spdx-json > "dist/sbom-cloudy-$i-v$VERSION.spdx.json"
+          done
+          docker run --rm --entrypoint cat "cloudy-local/cloudy-server:$VERSION" /home/frappe/cloudy/pip-freeze.txt > "dist/python-packages-v$VERSION.txt"
+          (cd dist/reports && tar -czf "../vulnerability-reports-v$VERSION.tar.gz" .)
+          python3 -I deploy/release/manifest.py "$VERSION" "$RUNNER_TEMP/images.release.env" dist "$RUN_URL" > "dist/release-manifest-v$VERSION.json"
+          (cd dist && sha256sum cloudy-server-v*.tar.gz cloudy-source-v*.tar.gz sbom-*.json python-packages-*.txt vulnerability-reports-*.tar.gz release-manifest-*.json > SHA256SUMS)
+          cat dist/SHA256SUMS
+
+      - name: Draft GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.v.outputs.version }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          notes="docs/releases/v$VERSION.md"
+          [ -f "$notes" ] || { echo "missing $notes"; exit 1; }
+          pre=(); [[ "$VERSION" == 0.* || "$VERSION" == *-* ]] && pre=(--prerelease)
+          gh release create "$TAG" --draft "${pre[@]}" --title "Cloudy Server $VERSION" --notes-file "$notes" \
+            dist/cloudy-server-v*.tar.gz dist/cloudy-server-v*.tar.gz.sha256 dist/cloudy-source-v*.tar.gz \
+            dist/sbom-*.json dist/python-packages-*.txt dist/vulnerability-reports-*.tar.gz dist/release-manifest-*.json dist/SHA256SUMS

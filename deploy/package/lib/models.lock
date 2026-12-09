@@ -1,0 +1,23 @@
+# Optional Lens models (./cloudy ml enable). Weights are downloaded from their publishers at pinned revisions
+# and verified with SHA-256; they are not part of Cloudy's release. Licences: THIRD-PARTY-NOTICES.md.
+# No face-recognition model is listed: the only tested one (InsightFace buffalo_l) is for non-commercial
+# research only and is not distributed or downloaded by Cloudy.
+#
+# Smart search: SigLIP 2 ViT-B/16 (Google, Apache-2.0), ONNX export by the Immich project.
+CLIP_MODEL=ViT-B-16-SigLIP2__webli
+CLIP_MODEL_REV=5f3fc29104ebcf51e9d893af57604badd51a3ea6
+CLIP_BASE=https://huggingface.co/immich-app/ViT-B-16-SigLIP2__webli/resolve/5f3fc29104ebcf51e9d893af57604badd51a3ea6
+ONNX_VERSION=1.23.2
+clip config.json a33af509278a65855fd6b4fd8a17ed1b1e3482ff5d438c3fc43b07d4999e01b5
+clip textual/model.onnx fc9991b415d7d0fac7ed540e875fd08a647c8a1abba99f12542531b004c4b68f
+clip textual/tokenizer.json 220c63d496e0c14e63eb656c91e0215e926202e4c74b1f089e09f1920d779b04
+clip textual/tokenizer_config.json 958146aa289a0a39e4fcb20087a78facb157d29c7ef017374ac3ccab0549aae4
+clip textual/special_tokens_map.json db82f8bd9b25d14f9c788e6bde64de84d42f1c2538f1c245ba6cb3e872d14b18
+clip visual/model.onnx fee10c729875dd203d94f396ac3d664e301d39c977ef6d92e7f467a2a716f0b0
+clip visual/preprocess_cfg.json d78a80d49dca4e62d17f802a685d67d821f7102844cb89f65a0bb1a5d0601f43
+# Text in photos: PaddleOCR PP-OCRv5 mobile (Apache-2.0), ONNX exports by RapidOCR v3.10.0.
+OCR_BASE=https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx
+ocr det.onnx PP-OCRv5/det/ch_PP-OCRv5_det_mobile.onnx 4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae
+ocr cls.onnx PP-OCRv5/cls/ch_PP-LCNet_x0_25_textline_ori_cls_mobile.onnx 54379ae5174d026780215fc748a7f31910dee36818e63d49e17dc598ecc82df7
+ocr rec_latin.onnx PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile.onnx b20bd37c168a570f583afbc8cd7925603890efbcdc000a59e22c269d160b5f5a
+ocr rec_arabic.onnx PP-OCRv5/rec/arabic_PP-OCRv5_rec_mobile.onnx c1192e632d0baa9146ae5b756a0e635e3dc63c1733737ebfd1629e87144e9295

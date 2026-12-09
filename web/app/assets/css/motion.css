@@ -1,0 +1,29 @@
+/* Interface transitions and micro-interactions of the design package (06-animations/transitions.css and
+   docs/07-animations.md), with its durations and curves. Reduced motion (system or account) shortens them
+   all (main.css). */
+.fadein { animation: fi 0.35s ease-out both; }
+@keyframes fi { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
+.pop { animation: pp 0.18s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes pp { from { opacity: 0; transform: translateY(6px) scale(.98) } to { opacity: 1; transform: none } }
+.sheet { animation: sh 0.32s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes sh { from { transform: translateY(100%) } to { transform: none } }
+.scrim { animation: sc 0.25s ease-out both; }
+@keyframes sc { from { opacity: 0 } to { opacity: 1 } }
+.push { animation: pu7 0.34s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes pu7 { from { opacity: 0; transform: translateX(28px) } to { opacity: 1; transform: none } }
+[dir="rtl"] .push { animation-name: pu7-rtl; }
+@keyframes pu7-rtl { from { opacity: 0; transform: translateX(-28px) } to { opacity: 1; transform: none } }
+.zoomin { animation: zi7 0.28s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes zi7 { from { opacity: 0; transform: scale(.92) } to { opacity: 1; transform: none } }
+/* Arrival in a space after the animated logo. */
+.appswitch { animation: as7 0.4s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes as7 { from { opacity: 0; transform: scale(.985) } to { opacity: 1; transform: none } }
+
+/* Micro-interactions: a card rises 3 px, a photo zooms to 1.04 on hover (pointer devices only). */
+.lift { transition: transform 0.2s cubic-bezier(.2,.8,.2,1); }
+.ph { overflow: hidden; }
+.ph img { transition: transform 0.5s cubic-bezier(.2,.8,.2,1); }
+@media (hover: hover) {
+  .lift:hover { transform: translateY(-3px); }
+  .ph:hover img { transform: scale(1.04); }
+}

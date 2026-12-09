@@ -1,0 +1,25 @@
+# Settings, secrets and generated output (never committed)
+.env
+secrets/
+*.pem
+*.key
+*.sql
+*.sql.gz
+*.dump
+dist/
+
+# Python, Node, Go
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.ruff_cache/
+node_modules/
+.nuxt/
+.output/
+transfer/bin/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,15 @@
+name: Feature request
+description: An idea for Cloudy
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes: { label: What problem would it solve?, description: Describe the situation, not only the solution }
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes: { label: What would you like?, description: How it could work for you }
+    validations: { required: true }
+  - type: textarea
+    id: context
+    attributes: { label: Anything else?, description: Alternatives you considered, examples from other tools }

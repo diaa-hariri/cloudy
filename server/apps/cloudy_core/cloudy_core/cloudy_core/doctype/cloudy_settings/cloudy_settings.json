@@ -1,0 +1,286 @@
+{
+ "actions": [],
+ "creation": "2026-12-04 23:30:00.000000",
+ "description": "Platform settings. Managed through the Cloudy admin API; Desk access is for emergencies only.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "general_section",
+  "server_name",
+  "registration_policy",
+  "default_lens_access",
+  "default_drive_access",
+  "links_section",
+  "invitation_ttl_hours",
+  "verification_ttl_hours",
+  "recovery_ttl_minutes",
+  "sessions_section",
+  "session_idle_hours",
+  "session_max_age_days",
+  "login_max_failures",
+  "login_lockout_minutes",
+  "passwords_section",
+  "min_password_length",
+  "min_password_score",
+  "admin_two_factor_required",
+  "audit_section",
+  "audit_retention_days",
+  "storage_section",
+  "storage_root",
+  "storage_default_quota_gb",
+  "max_upload_size_gb",
+  "max_parallel_uploads",
+  "upload_ticket_minutes",
+  "upload_idle_hours",
+  "download_ttl_minutes",
+  "media_download_hours",
+  "gc_grace_hours",
+  "quarantine_retention_days",
+  "share_links_enabled",
+  "share_link_max_days"
+ ],
+ "fields": [
+  {
+   "fieldname": "general_section",
+   "fieldtype": "Section Break",
+   "label": "General"
+  },
+  {
+   "default": "Cloudy",
+   "fieldname": "server_name",
+   "fieldtype": "Data",
+   "label": "Server name",
+   "length": 80,
+   "reqd": 1
+  },
+  {
+   "default": "invitation",
+   "description": "invitation: admins invite people; admin: admins create accounts directly; open: anyone can register after verifying their e-mail address.",
+   "fieldname": "registration_policy",
+   "fieldtype": "Select",
+   "label": "Registration policy",
+   "options": "invitation\nadmin\nopen",
+   "reqd": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "default_lens_access",
+   "fieldtype": "Check",
+   "label": "New accounts get Lens"
+  },
+  {
+   "default": "1",
+   "fieldname": "default_drive_access",
+   "fieldtype": "Check",
+   "label": "New accounts get Drive"
+  },
+  {
+   "fieldname": "links_section",
+   "fieldtype": "Section Break",
+   "label": "Links and tokens"
+  },
+  {
+   "default": "72",
+   "fieldname": "invitation_ttl_hours",
+   "fieldtype": "Int",
+   "label": "Invitation lifetime (hours)",
+   "non_negative": 1
+  },
+  {
+   "default": "24",
+   "fieldname": "verification_ttl_hours",
+   "fieldtype": "Int",
+   "label": "E-mail verification lifetime (hours)",
+   "non_negative": 1
+  },
+  {
+   "default": "30",
+   "fieldname": "recovery_ttl_minutes",
+   "fieldtype": "Int",
+   "label": "Password reset lifetime (minutes)",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "sessions_section",
+   "fieldtype": "Section Break",
+   "label": "Sessions and sign-in"
+  },
+  {
+   "default": "72",
+   "fieldname": "session_idle_hours",
+   "fieldtype": "Int",
+   "label": "Sign out after inactivity (hours)",
+   "non_negative": 1
+  },
+  {
+   "default": "30",
+   "fieldname": "session_max_age_days",
+   "fieldtype": "Int",
+   "label": "Maximum session age (days)",
+   "non_negative": 1
+  },
+  {
+   "default": "5",
+   "fieldname": "login_max_failures",
+   "fieldtype": "Int",
+   "label": "Failed sign-ins before lockout",
+   "non_negative": 1
+  },
+  {
+   "default": "15",
+   "fieldname": "login_lockout_minutes",
+   "fieldtype": "Int",
+   "label": "Lockout duration (minutes)",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "passwords_section",
+   "fieldtype": "Section Break",
+   "label": "Passwords"
+  },
+  {
+   "default": "10",
+   "fieldname": "min_password_length",
+   "fieldtype": "Int",
+   "label": "Minimum password length",
+   "non_negative": 1
+  },
+  {
+   "default": "3",
+   "fieldname": "min_password_score",
+   "fieldtype": "Int",
+   "label": "Minimum password strength (0-4)",
+   "non_negative": 1
+  },
+  {
+   "default": "1",
+   "description": "Administrator privileges (admin API, Desk) are withheld from sessions of administrators who have not enrolled.",
+   "fieldname": "admin_two_factor_required",
+   "fieldtype": "Check",
+   "label": "Administrators must use two-factor authentication"
+  },
+  {
+   "fieldname": "audit_section",
+   "fieldtype": "Section Break",
+   "label": "Audit"
+  },
+  {
+   "default": "365",
+   "fieldname": "audit_retention_days",
+   "fieldtype": "Int",
+   "label": "Keep audit events (days)",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "storage_section",
+   "fieldtype": "Section Break",
+   "label": "Storage"
+  },
+  {
+   "description": "Where the transfer service keeps Cloudy's data. The transfer service's own configuration is authoritative; it verifies the filesystem identity before every write.",
+   "fieldname": "storage_root",
+   "fieldtype": "Data",
+   "label": "Storage root (informational)",
+   "length": 255
+  },
+  {
+   "default": "0",
+   "fieldname": "storage_default_quota_gb",
+   "fieldtype": "Int",
+   "label": "Default quota per account (GB, 0 = none)",
+   "non_negative": 1
+  },
+  {
+   "default": "64",
+   "fieldname": "max_upload_size_gb",
+   "fieldtype": "Int",
+   "label": "Maximum file size (GB)",
+   "non_negative": 1
+  },
+  {
+   "default": "4",
+   "fieldname": "max_parallel_uploads",
+   "fieldtype": "Int",
+   "label": "Parallel uploads per account",
+   "non_negative": 1
+  },
+  {
+   "default": "15",
+   "fieldname": "upload_ticket_minutes",
+   "fieldtype": "Int",
+   "label": "Upload ticket lifetime (minutes)",
+   "non_negative": 1
+  },
+  {
+   "default": "24",
+   "fieldname": "upload_idle_hours",
+   "fieldtype": "Int",
+   "label": "Expire inactive uploads after (hours)",
+   "non_negative": 1
+  },
+  {
+   "default": "15",
+   "fieldname": "download_ttl_minutes",
+   "fieldtype": "Int",
+   "label": "Download link lifetime (minutes)",
+   "non_negative": 1
+  },
+  {
+   "default": "6",
+   "fieldname": "media_download_hours",
+   "fieldtype": "Int",
+   "label": "Video and audio link lifetime (hours)",
+   "non_negative": 1
+  },
+  {
+   "default": "24",
+   "fieldname": "gc_grace_hours",
+   "fieldtype": "Int",
+   "label": "Keep unreferenced objects before quarantine (hours)",
+   "non_negative": 1
+  },
+  {
+   "default": "7",
+   "fieldname": "quarantine_retention_days",
+   "fieldtype": "Int",
+   "label": "Delete quarantined objects after (days)",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "share_links_enabled",
+   "fieldtype": "Check",
+   "label": "Allow share links",
+   "default": "1",
+   "description": "Links that open an item without a Cloudy account (only where Cloudy is reachable: the local network or Tailscale)"
+  },
+  {
+   "fieldname": "share_link_max_days",
+   "fieldtype": "Int",
+   "label": "Longest link validity (days, 0 = no limit)",
+   "default": "0"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-05 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cloudy Core",
+ "name": "Cloudy Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "email": 0,
+   "print": 0,
+   "read": 1,
+   "role": "System Manager",
+   "share": 0,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

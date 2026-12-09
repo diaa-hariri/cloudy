@@ -1,0 +1,32 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security vulnerabilities must NOT be reported here: write to diaa@hariri.ch (see SECURITY.md).
+        Remove addresses, e-mail addresses, tokens and personal content from anything you paste.
+  - type: input
+    id: version
+    attributes: { label: Cloudy version, description: "Output of ./cloudy version", placeholder: "0.1.0" }
+    validations: { required: true }
+  - type: input
+    id: system
+    attributes: { label: Server, description: "Operating system, CPU architecture, Docker and Compose versions", placeholder: "Ubuntu 24.04, x86_64, Docker 28.5, Compose 2.40" }
+    validations: { required: true }
+  - type: dropdown
+    id: area
+    attributes: { label: Area, options: [Installation or update, Lens, Drive, Accounts and sign-in, Administration, Backup and restore, HTTPS or proxy, Other] }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: What did you do?, description: Steps to reproduce }
+    validations: { required: true }
+  - type: textarea
+    id: result
+    attributes: { label: What happened, and what did you expect? }
+    validations: { required: true }
+  - type: textarea
+    id: logs
+    attributes: { label: Relevant logs, description: "./cloudy doctor, ./cloudy logs SERVICE (trimmed and anonymised)", render: text }

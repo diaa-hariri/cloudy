@@ -1,0 +1,343 @@
+# Cloudy Server: production Docker Compose file. Use it through ./cloudy (install, update, backup...),
+# which reads images.env (pinned image versions of this release) and .env (your settings).
+#
+# Services
+#   db, valkey-cache, valkey-queue     data tier (internal network only)
+#   web, realtime, worker, scheduler   Cloudy Core, Lens and Drive on Frappe (cloudy-server image)
+#   transfer                           resumable uploads and streamed downloads (tus)
+#   media, office                      thumbnails, video and document previews (untrusted files: isolated)
+#   edge                               web app + HTTP routing (published on CLOUDY_HTTP_BIND)
+#   db-backup                          hourly logical database dumps
+#   caddy   (profile https)            automatic HTTPS (Let's Encrypt) on ports 80 and 443
+#   clip, ocr (profile ml)             optional smart search and text recognition
+#   setup   (profile setup)            one-off site creation and migrations
+#
+# Networks are fixed /28 subnets of CLOUDY_SUBNET (a /24 prefix, default 10.247.71): the application trusts
+# forwarded client addresses only from the edge's fixed address, and the edge only from your reverse proxy.
+name: cloudy
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  labels:
+    ch.hariri.cloudy.project: cloudy
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+x-server: &server
+  <<: *hardening
+  image: ${CLOUDY_IMAGE_SERVER:?images.env is missing}
+  user: "1000:1000"
+  environment: &server-env
+    TZ: ${CLOUDY_TIMEZONE:-UTC}
+    CLOUDY_EDGE_IP: ${CLOUDY_SUBNET:-10.247.71}.74
+    CLOUDY_PLACES_FILE: /opt/cloudy-data/places/places.tsv
+    CLOUDY_WEB_WORKERS: ${CLOUDY_WEB_WORKERS:-2}
+    CLOUDY_WEB_THREADS: ${CLOUDY_WEB_THREADS:-4}
+    MALLOC_ARENA_MAX: "2"
+  volumes:
+    - { type: bind, source: "${CLOUDY_DATA_DIR:?}/sites", target: /home/frappe/frappe-bench/sites, bind: { create_host_path: false } }
+    - { type: bind, source: "${CLOUDY_DATA_DIR:?}/data", target: /opt/cloudy-data, read_only: true, bind: { create_host_path: false } }
+  depends_on:
+    db: { condition: service_healthy }
+    valkey-cache: { condition: service_healthy }
+    valkey-queue: { condition: service_healthy }
+
+x-worker-env: &worker-env
+  TZ: ${CLOUDY_TIMEZONE:-UTC}
+  CLOUDY_STORAGE_ROOT: /storage
+  CLOUDY_STORAGE_FS_UUID: ${CLOUDY_STORAGE_FS_UUID:?run ./cloudy install}
+  CLOUDY_CORE_URL: http://web:8000
+  CLOUDY_CORE_HOST: cloudy.localhost
+  CLOUDY_SECRETS_FILE: /run/secrets/media
+
+x-storage-ro: &storage-ro
+  - { type: bind, source: "${CLOUDY_STORAGE_DIR:?}", target: /storage, read_only: true, bind: { create_host_path: false } }
+  - { type: bind, source: "${CLOUDY_STORAGE_DIR:?}/derived", target: /storage/derived, bind: { create_host_path: false } }
+
+services:
+  db:
+    <<: *hardening
+    image: mariadb:11.8.9@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc
+    user: "999:999"
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --skip-character-set-client-handshake
+      - --skip-innodb-read-only-compressed
+      - --innodb-buffer-pool-size=${CLOUDY_DB_BUFFER_POOL:-512M}
+      - --max-connections=150
+    environment:
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/db_root_password
+      MALLOC_ARENA_MAX: "2"
+      TZ: ${CLOUDY_TIMEZONE:-UTC}
+    secrets: [db_root_password]
+    volumes:
+      - { type: bind, source: "${CLOUDY_DATA_DIR:?}/database", target: /var/lib/mysql, bind: { create_host_path: false } }
+    networks: [backend]
+    mem_limit: ${CLOUDY_DB_MEMORY:-1536m}
+    stop_grace_period: 90s
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      retries: 30
+
+  valkey-cache:
+    <<: *hardening
+    image: valkey/valkey:9.1.4-alpine@sha256:b5ad35cc4be7a7a7188cbcc76dbd319dfa1b1d65b7bca00dbf67b1b6ca31aeff
+    user: "999:1000"
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "192mb", "--maxmemory-policy", "allkeys-lru"]
+    networks: [backend]
+    mem_limit: 256m
+    healthcheck: { test: ["CMD", "valkey-cli", "ping"], interval: 10s, retries: 20 }
+
+  valkey-queue:
+    <<: *hardening
+    image: valkey/valkey:9.1.4-alpine@sha256:b5ad35cc4be7a7a7188cbcc76dbd319dfa1b1d65b7bca00dbf67b1b6ca31aeff
+    user: "999:1000"
+    command: ["valkey-server", "--save", "", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - { type: bind, source: "${CLOUDY_DATA_DIR:?}/valkey", target: /data, bind: { create_host_path: false } }
+    networks: [backend]
+    mem_limit: 256m
+    healthcheck: { test: ["CMD", "valkey-cli", "ping"], interval: 10s, retries: 20 }
+
+  # gunicorn: Cloudy API, Frappe. Reached by the edge (frontend) and by the processing services (workers).
+  web:
+    <<: *server
+    command: ["web"]
+    networks:
+      backend: {}
+      frontend: {}
+      workers: {}
+    mem_limit: ${CLOUDY_WEB_MEMORY:-2g}
+    stop_grace_period: 45s
+    healthcheck:
+      test: ["CMD", "env/bin/python", "-c", "import urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8000/api/method/cloudy_core.api.v1.dispatch', headers={'X-Frappe-Site-Name': 'cloudy.localhost', 'X-Cloudy-Api-Route': 'health/live'}), timeout=8)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 120s
+      retries: 5
+
+  realtime:
+    <<: *server
+    command: ["realtime"]
+    networks: [backend, frontend]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:9000/socket.io/?EIO=4&transport=polling', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 30s
+      start_period: 60s
+      retries: 5
+
+  worker:
+    <<: *server
+    command: ["worker"]
+    networks: [backend, workers]
+    mem_limit: ${CLOUDY_WORKER_MEMORY:-1g}
+    stop_grace_period: 60s
+    deploy:
+      replicas: ${CLOUDY_WORKER_REPLICAS:-1}
+
+  scheduler:
+    <<: *server
+    command: ["scheduler"]
+    networks: [backend, workers]
+    mem_limit: 512m
+
+  # One-off: site creation, database migrations, settings (./cloudy install | update | ml).
+  setup:
+    <<: *server
+    restart: "no"
+    profiles: [setup]
+    command: ["setup"]
+    environment:
+      <<: *server-env
+      CLOUDY_PUBLIC_URL: ${CLOUDY_PUBLIC_URL:?}
+      CLOUDY_TIMEZONE: ${CLOUDY_TIMEZONE:-UTC}
+      CLOUDY_BACKEND_SCOPE: ${CLOUDY_SUBNET:-10.247.71}.16/255.255.255.240
+      CLOUDY_ML: ${CLOUDY_ML:-0}
+    secrets: [core_transfer, db_backup_password]
+    networks: [backend]
+
+  transfer:
+    <<: *hardening
+    image: ${CLOUDY_IMAGE_TRANSFER:?}
+    init: true
+    user: "1000:1000"
+    read_only: true
+    environment:
+      <<: *worker-env
+      CLOUDY_ENVIRONMENT: production
+      CLOUDY_MAX_UPLOAD_BYTES: ${CLOUDY_MAX_UPLOAD_BYTES:-10737418240}
+      # Empty: uploads stop while less than max(5 % of the volume, 20 GiB) would remain free.
+      CLOUDY_STORAGE_FLOOR_BYTES: ${CLOUDY_STORAGE_FLOOR_BYTES:-}
+      CLOUDY_SECRETS_FILE: /run/secrets/transfer
+    secrets: [transfer]
+    volumes:
+      - { type: bind, source: "${CLOUDY_STORAGE_DIR:?}", target: /storage, bind: { create_host_path: false } }
+    networks: [workers, transfer]
+    mem_limit: 512m
+    stop_grace_period: 30s
+    healthcheck: { test: ["CMD", "/cloudy-transfer", "health"], interval: 15s, retries: 6 }
+
+  # Thumbnails, previews, video, metadata. Stored files are untrusted: read-only except derived/.
+  media:
+    <<: *hardening
+    image: ${CLOUDY_IMAGE_MEDIA:?}
+    init: true
+    user: "1000:1000"
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    environment: { <<: *worker-env, TMPDIR: /storage/derived/.work }
+    secrets: [media]
+    volumes: *storage-ro
+    networks: [workers]
+    mem_limit: ${CLOUDY_MEDIA_MEMORY:-1536m}
+    cpus: ${CLOUDY_MEDIA_CPUS:-2}
+    cpu_shares: 512
+    stop_grace_period: 20s
+
+  office:
+    <<: *hardening
+    image: ${CLOUDY_IMAGE_OFFICE:?}
+    init: true
+    user: "1000:1000"
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    environment: { <<: *worker-env, TMPDIR: /storage/derived/.work }
+    secrets: [media]
+    volumes: *storage-ro
+    networks: [workers]
+    mem_limit: ${CLOUDY_OFFICE_MEMORY:-1g}
+    cpus: ${CLOUDY_OFFICE_CPUS:-1}
+    cpu_shares: 512
+    stop_grace_period: 20s
+
+  # Optional: smart search (SigLIP 2) and text in photos (PP-OCRv5); Apache-2.0 models from ./cloudy ml enable.
+  clip:
+    <<: *hardening
+    image: ${CLOUDY_IMAGE_ML:?}
+    profiles: [ml]
+    entrypoint: ["python3", "-I", "/opt/cloudy-faces/cloudy_clip.py"]
+    init: true
+    user: "1000:1000"
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    environment: { <<: *worker-env, CLOUDY_CLIP_MODELS: /models/ViT-B-16-SigLIP2__webli, OMP_NUM_THREADS: "${CLOUDY_ML_THREADS:-2}" }
+    secrets: [media]
+    volumes:
+      - { type: bind, source: "${CLOUDY_STORAGE_DIR:?}", target: /storage, read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: "${CLOUDY_DATA_DIR:?}/models", target: /models, read_only: true, bind: { create_host_path: false } }
+    networks: [workers]
+    mem_limit: ${CLOUDY_CLIP_MEMORY:-2g}
+    cpus: ${CLOUDY_ML_CPUS:-2}
+    cpu_shares: 256
+    stop_grace_period: 20s
+
+  ocr:
+    <<: *hardening
+    image: ${CLOUDY_IMAGE_ML:?}
+    profiles: [ml]
+    entrypoint: ["python3", "-I", "/opt/cloudy-faces/cloudy_ocr.py"]
+    init: true
+    user: "1000:1000"
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    environment: { <<: *worker-env, CLOUDY_OCR_MODELS: /models/ocr-ppocrv5, OMP_NUM_THREADS: "${CLOUDY_ML_THREADS:-2}", MALLOC_ARENA_MAX: "2" }
+    secrets: [media]
+    volumes:
+      - { type: bind, source: "${CLOUDY_STORAGE_DIR:?}", target: /storage, read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: "${CLOUDY_DATA_DIR:?}/models", target: /models, read_only: true, bind: { create_host_path: false } }
+    networks: [workers]
+    mem_limit: ${CLOUDY_OCR_MEMORY:-1536m}
+    cpus: ${CLOUDY_ML_CPUS:-2}
+    cpu_shares: 256
+    stop_grace_period: 20s
+
+  edge:
+    <<: *hardening
+    image: ${CLOUDY_IMAGE_EDGE:?}
+    user: "101:101"
+    read_only: true
+    depends_on: [web, realtime, transfer]
+    environment:
+      # The host's reverse proxy arrives from the egress gateway (.1); the bundled Caddy has .11.
+      CLOUDY_TRUSTED_PROXIES: ${CLOUDY_SUBNET:-10.247.71}.1 ${CLOUDY_SUBNET:-10.247.71}.11
+    ports: ["${CLOUDY_HTTP_BIND:-127.0.0.1:8080}:8080"]
+    volumes:
+      - { type: bind, source: "${CLOUDY_DATA_DIR:?}/maps", target: /srv/cloudy/maps, read_only: true, bind: { create_host_path: false } }
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    networks:
+      egress: { ipv4_address: "${CLOUDY_SUBNET:-10.247.71}.10" }
+      frontend: { ipv4_address: "${CLOUDY_SUBNET:-10.247.71}.74" }
+      transfer: {}
+    mem_limit: 128m
+    healthcheck: { test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/edge/health"], interval: 15s, retries: 6 }
+
+  caddy:
+    <<: *hardening
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    profiles: [https]
+    cap_add: [NET_BIND_SERVICE]
+    depends_on: [edge]
+    ports: ["${CLOUDY_HTTPS_BIND:-0.0.0.0}:80:80", "${CLOUDY_HTTPS_BIND:-0.0.0.0}:443:443", "${CLOUDY_HTTPS_BIND:-0.0.0.0}:443:443/udp"]
+    volumes:
+      - { type: bind, source: "${CLOUDY_DATA_DIR:?}/caddy/Caddyfile", target: /etc/caddy/Caddyfile, read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: "${CLOUDY_DATA_DIR:?}/caddy/data", target: /data, bind: { create_host_path: false } }
+      - { type: bind, source: "${CLOUDY_DATA_DIR:?}/caddy/config", target: /config, bind: { create_host_path: false } }
+    networks:
+      egress: { ipv4_address: "${CLOUDY_SUBNET:-10.247.71}.11" }
+    mem_limit: 256m
+
+  db-backup:
+    <<: *hardening
+    image: mariadb:11.8.9@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc
+    user: "1000:1000"
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    entrypoint: ["bash", "/opt/cloudy-backup/db_backup.sh"]
+    command: ["serve"]
+    environment:
+      BACKUP_DATABASE: ${CLOUDY_DB_NAME:-}
+      KEEP_HOURLY: ${CLOUDY_BACKUP_KEEP_HOURLY:-48}
+      KEEP_DAILY: ${CLOUDY_BACKUP_KEEP_DAILY:-14}
+      TZ: UTC
+    secrets: [db_backup_password]
+    volumes:
+      - { type: bind, source: ./lib/db_backup.sh, target: /opt/cloudy-backup/db_backup.sh, read_only: true }
+      - { type: bind, source: "${CLOUDY_BACKUP_DIR:?}/db", target: /backups, bind: { create_host_path: false } }
+    depends_on:
+      db: { condition: service_healthy }
+    networks: [backend]
+    mem_limit: 256m
+    cpus: 0.5
+
+secrets:
+  db_root_password: { file: ./secrets/db_root_password }
+  db_backup_password: { file: ./secrets/db_backup_password }
+  core_transfer: { file: ./secrets/core-transfer.json }
+  transfer: { file: ./secrets/transfer.json }
+  media: { file: ./secrets/media.json }
+
+networks:
+  # Public side: the edge's published port and the optional Caddy.
+  egress:
+    ipam: { config: [{ subnet: "${CLOUDY_SUBNET:-10.247.71}.0/28", gateway: "${CLOUDY_SUBNET:-10.247.71}.1" }] }
+  # Data tier: MariaDB and Valkey (Valkey has no password: only this internal network reaches it).
+  backend:
+    internal: true
+    ipam: { config: [{ subnet: "${CLOUDY_SUBNET:-10.247.71}.16/28", gateway: "${CLOUDY_SUBNET:-10.247.71}.17" }] }
+  transfer:
+    internal: true
+    ipam: { config: [{ subnet: "${CLOUDY_SUBNET:-10.247.71}.32/28" }] }
+  # Processing services handle untrusted files; they reach Cloudy Core only.
+  workers:
+    internal: true
+    ipam: { config: [{ subnet: "${CLOUDY_SUBNET:-10.247.71}.48/28" }] }
+  # Edge to web and realtime. Internal: the application has no route to the internet.
+  frontend:
+    internal: true
+    ipam: { config: [{ subnet: "${CLOUDY_SUBNET:-10.247.71}.64/28" }] }

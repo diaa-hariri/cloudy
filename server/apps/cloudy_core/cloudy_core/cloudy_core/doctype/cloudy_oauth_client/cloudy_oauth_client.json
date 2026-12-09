@@ -1,0 +1,57 @@
+{
+ "actions": [],
+ "autoname": "Prompt",
+ "creation": "2026-12-05 19:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "description": "Native apps allowed to sign in with OAuth 2.0 (authorization code with PKCE S256, public clients).",
+ "field_order": [
+  "title",
+  "redirect_uris",
+  "enabled"
+ ],
+ "fields": [
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "label": "Name",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "redirect_uris",
+   "fieldtype": "Small Text",
+   "label": "Redirect URIs",
+   "description": "One per line. http://127.0.0.1/... and http://[::1]/... accept any port (RFC 8252)."
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "1",
+   "in_list_view": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-05 19:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cloudy Core",
+ "name": "Cloudy OAuth Client",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 0
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

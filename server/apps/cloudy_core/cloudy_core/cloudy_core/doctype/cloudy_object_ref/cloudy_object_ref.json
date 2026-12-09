@@ -1,0 +1,107 @@
+{
+ "actions": [],
+ "autoname": "UUID",
+ "creation": "2026-12-04 23:30:00.000000",
+ "description": "A logical file: one app's reference to a Blob. A Blob is never deleted while a reference exists.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "blob",
+  "user",
+  "app",
+  "filename",
+  "content_type",
+  "size",
+  "source",
+  "upload"
+ ],
+ "fields": [
+  {
+   "fieldname": "blob",
+   "fieldtype": "Link",
+   "label": "Blob",
+   "options": "Cloudy Blob",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "Owner",
+   "options": "User",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "app",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "App",
+   "options": "lens\ndrive",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "filename",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "File name",
+   "length": 255,
+   "read_only": 1
+  },
+  {
+   "fieldname": "content_type",
+   "fieldtype": "Data",
+   "label": "Content type",
+   "length": 127,
+   "read_only": 1
+  },
+  {
+   "fieldname": "size",
+   "fieldtype": "Int",
+   "label": "Size (bytes)",
+   "length": 20,
+   "read_only": 1
+  },
+  {
+   "default": "upload",
+   "fieldname": "source",
+   "fieldtype": "Select",
+   "label": "Created by",
+   "options": "upload\ncopy\ndedup\nrecovered",
+   "read_only": 1
+  },
+  {
+   "fieldname": "upload",
+   "fieldtype": "Link",
+   "label": "Upload",
+   "options": "Cloudy Upload Session",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-07 13:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cloudy Core",
+ "name": "Cloudy Object Ref",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 0
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

@@ -1,0 +1,121 @@
+{
+ "actions": [],
+ "autoname": "UUID",
+ "creation": "2026-12-05 19:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "description": "Authorization codes, access and refresh tokens of native apps; only hashes are stored.",
+ "field_order": [
+  "kind",
+  "token_hash",
+  "user",
+  "client_id",
+  "device",
+  "family",
+  "epoch",
+  "code_challenge",
+  "redirect_uri",
+  "device_name",
+  "expires_at",
+  "used_at",
+  "revoked_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "options": "code\naccess\nrefresh",
+   "label": "Kind",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "token_hash",
+   "fieldtype": "Data",
+   "label": "Token hash",
+   "unique": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "User",
+   "reqd": 1
+  },
+  {
+   "fieldname": "client_id",
+   "fieldtype": "Data",
+   "label": "Client",
+   "reqd": 1
+  },
+  {
+   "fieldname": "device",
+   "fieldtype": "Data",
+   "label": "Device"
+  },
+  {
+   "fieldname": "family",
+   "fieldtype": "Data",
+   "label": "Family"
+  },
+  {
+   "fieldname": "epoch",
+   "fieldtype": "Int",
+   "label": "Session epoch"
+  },
+  {
+   "fieldname": "code_challenge",
+   "fieldtype": "Data",
+   "label": "PKCE challenge"
+  },
+  {
+   "fieldname": "redirect_uri",
+   "fieldtype": "Small Text",
+   "label": "Redirect URI"
+  },
+  {
+   "fieldname": "device_name",
+   "fieldtype": "Data",
+   "label": "Device name"
+  },
+  {
+   "fieldname": "expires_at",
+   "fieldtype": "Datetime",
+   "label": "Expires at",
+   "reqd": 1
+  },
+  {
+   "fieldname": "used_at",
+   "fieldtype": "Datetime",
+   "label": "Used at"
+  },
+  {
+   "fieldname": "revoked_at",
+   "fieldtype": "Datetime",
+   "label": "Revoked at"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-05 19:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cloudy Core",
+ "name": "Cloudy App Token",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 0
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

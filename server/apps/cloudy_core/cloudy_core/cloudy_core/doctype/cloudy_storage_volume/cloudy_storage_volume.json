@@ -1,0 +1,121 @@
+{
+ "actions": [],
+ "autoname": "field:volume_name",
+ "creation": "2026-12-04 23:30:00.000000",
+ "description": "The storage volume as last verified by the transfer service. Reservations require a fresh, writable report.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "volume_name",
+  "storage_id",
+  "fs_uuid",
+  "ready",
+  "writable",
+  "reason",
+  "detail",
+  "total_bytes",
+  "free_bytes",
+  "floor_bytes",
+  "checked_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "volume_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Volume",
+   "read_only": 1,
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "storage_id",
+   "fieldtype": "Data",
+   "label": "Storage id",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fs_uuid",
+   "fieldtype": "Data",
+   "label": "Filesystem UUID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ready",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Ready",
+   "read_only": 1
+  },
+  {
+   "fieldname": "writable",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Writable",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Data",
+   "label": "Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "detail",
+   "fieldtype": "Data",
+   "label": "Detail",
+   "length": 255,
+   "read_only": 1
+  },
+  {
+   "fieldname": "total_bytes",
+   "fieldtype": "Int",
+   "label": "Total (bytes)",
+   "length": 20,
+   "read_only": 1
+  },
+  {
+   "fieldname": "free_bytes",
+   "fieldtype": "Int",
+   "label": "Free (bytes)",
+   "length": 20,
+   "read_only": 1
+  },
+  {
+   "fieldname": "floor_bytes",
+   "fieldtype": "Int",
+   "label": "Reserve floor (bytes)",
+   "length": 20,
+   "read_only": 1
+  },
+  {
+   "fieldname": "checked_at",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Checked at",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-04 23:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cloudy Core",
+ "name": "Cloudy Storage Volume",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 0
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

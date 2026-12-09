@@ -1,0 +1,55 @@
+{
+ "actions": [],
+ "autoname": "UUID",
+ "creation": "2026-12-06 12:00:00.000000",
+ "description": "Photos grouped under one cover (a burst, edits of one picture). Nothing is copied or changed: members carry the stack in Lens Asset.stack.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "owner_user",
+  "cover",
+  "size"
+ ],
+ "fields": [
+  {
+   "fieldname": "owner_user",
+   "fieldtype": "Link",
+   "label": "Library",
+   "options": "User",
+   "reqd": 1
+  },
+  {
+   "fieldname": "cover",
+   "fieldtype": "Data",
+   "label": "Cover item",
+   "length": 36
+  },
+  {
+   "fieldname": "size",
+   "fieldtype": "Int",
+   "label": "Items"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-06 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cloudy Lens",
+ "name": "Lens Stack",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 0
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

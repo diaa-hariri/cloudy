@@ -1,0 +1,237 @@
+{
+ "actions": [],
+ "autoname": "UUID",
+ "creation": "2026-12-05 03:00:00.000000",
+ "description": "A file or folder. Its id never changes on rename or move.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "owner_user",
+  "parent_node",
+  "kind",
+  "title",
+  "color",
+  "name_key",
+  "live_key",
+  "path",
+  "is_root",
+  "size",
+  "content_type",
+  "sha256",
+  "current_version",
+  "content_version",
+  "metadata_version",
+  "trashed",
+  "trash_root",
+  "trashed_at",
+  "trashed_by",
+  "trash_group",
+  "created_by_user",
+  "updated_by_user",
+  "updated_at",
+  "client_op_id"
+ ],
+ "fields": [
+  {
+   "fieldname": "owner_user",
+   "fieldtype": "Link",
+   "label": "Space owner",
+   "options": "User",
+   "reqd": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "parent_node",
+   "fieldtype": "Link",
+   "label": "Parent",
+   "options": "Drive Node",
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "folder\nfile",
+   "reqd": 1,
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "label": "Name",
+   "length": 255,
+   "reqd": 1,
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "color",
+   "fieldtype": "Select",
+   "label": "Folder colour",
+   "options": "\nok\ninfo\nvio\nmem\nerr\ngray",
+   "read_only": 1,
+   "description": "Folder colour token (design palette); empty is the default green"
+  },
+  {
+   "fieldname": "name_key",
+   "fieldtype": "Data",
+   "label": "Name key",
+   "length": 255,
+   "description": "Casefolded NFC name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "live_key",
+   "fieldtype": "Data",
+   "label": "Live name key",
+   "length": 255,
+   "description": "name_key while not in the trash; unique per parent",
+   "read_only": 1
+  },
+  {
+   "fieldname": "path",
+   "fieldtype": "Data",
+   "label": "Path",
+   "length": 760,
+   "search_index": 1,
+   "description": "/root/…/self/ (node ids)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "is_root",
+   "fieldtype": "Check",
+   "label": "Root",
+   "read_only": 1
+  },
+  {
+   "fieldname": "size",
+   "fieldtype": "Int",
+   "label": "Size (bytes)",
+   "length": 20,
+   "read_only": 1
+  },
+  {
+   "fieldname": "content_type",
+   "fieldtype": "Data",
+   "label": "Content type",
+   "length": 127,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sha256",
+   "fieldtype": "Data",
+   "label": "SHA-256",
+   "length": 64,
+   "read_only": 1
+  },
+  {
+   "fieldname": "current_version",
+   "fieldtype": "Link",
+   "label": "Current version",
+   "options": "Drive Version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "content_version",
+   "fieldtype": "Int",
+   "label": "Content version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "metadata_version",
+   "fieldtype": "Int",
+   "label": "Metadata version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "trashed",
+   "fieldtype": "Check",
+   "label": "In trash",
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "trash_root",
+   "fieldtype": "Check",
+   "label": "Trashed directly",
+   "read_only": 1
+  },
+  {
+   "fieldname": "trashed_at",
+   "fieldtype": "Datetime",
+   "label": "Trashed at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "trashed_by",
+   "fieldtype": "Link",
+   "label": "Trashed by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "trash_group",
+   "fieldtype": "Data",
+   "label": "Trashed with",
+   "length": 36,
+   "search_index": 1,
+   "description": "Id of the item whose trashing took this one along",
+   "read_only": 1
+  },
+  {
+   "fieldname": "created_by_user",
+   "fieldtype": "Link",
+   "label": "Created by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "updated_by_user",
+   "fieldtype": "Link",
+   "label": "Updated by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "updated_at",
+   "fieldtype": "Datetime",
+   "label": "Updated at",
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "client_op_id",
+   "fieldtype": "Data",
+   "label": "Client operation",
+   "length": 64,
+   "search_index": 1,
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-07 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cloudy Drive",
+ "name": "Drive Node",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 0
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "title"
+}

@@ -1,0 +1,89 @@
+{
+ "actions": [],
+ "autoname": "UUID",
+ "creation": "2026-12-04 23:30:00.000000",
+ "description": "Bytes reserved against an account quota and the volume's free space while an upload is in progress.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "user",
+  "volume",
+  "bytes",
+  "upload",
+  "state",
+  "released_reason"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "User",
+   "options": "User",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "volume",
+   "fieldtype": "Link",
+   "label": "Volume",
+   "options": "Cloudy Storage Volume",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "bytes",
+   "fieldtype": "Int",
+   "label": "Bytes",
+   "length": 20,
+   "read_only": 1
+  },
+  {
+   "fieldname": "upload",
+   "fieldtype": "Link",
+   "label": "Upload",
+   "options": "Cloudy Upload Session",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "default": "active",
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "State",
+   "options": "active\nconsumed\nreleased",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "released_reason",
+   "fieldtype": "Data",
+   "label": "Release reason",
+   "length": 80,
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-04 23:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cloudy Core",
+ "name": "Cloudy Storage Reservation",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 0
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

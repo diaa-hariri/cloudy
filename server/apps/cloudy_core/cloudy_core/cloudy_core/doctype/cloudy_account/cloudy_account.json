@@ -1,0 +1,162 @@
+{
+ "actions": [],
+ "autoname": "UUID",
+ "creation": "2026-12-04 23:30:00.000000",
+ "description": "Cloudy's per-user state next to the Frappe User.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "user",
+  "created_via",
+  "email_verified",
+  "two_factor_enabled",
+  "session_epoch",
+  "storage_section",
+  "quota_bytes",
+  "used_bytes",
+  "preferences_section",
+  "theme",
+  "start_app",
+  "hover_video",
+  "hover_live",
+  "notification_prefs",
+  "deletion_section",
+  "deletion_due_at",
+  "deletion_requested_by"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "User",
+   "options": "User",
+   "reqd": 1,
+   "search_index": 1,
+   "unique": 1
+  },
+  {
+   "default": "system",
+   "fieldname": "created_via",
+   "fieldtype": "Select",
+   "label": "Created via",
+   "options": "system\ninvitation\nadmin\nregistration",
+   "read_only": 1
+  },
+  {
+   "fieldname": "email_verified",
+   "fieldtype": "Check",
+   "label": "E-mail verified",
+   "read_only": 1
+  },
+  {
+   "fieldname": "two_factor_enabled",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Two-factor authentication",
+   "read_only": 1
+  },
+  {
+   "default": "1",
+   "description": "Incremented to invalidate every session of the account.",
+   "fieldname": "session_epoch",
+   "fieldtype": "Int",
+   "label": "Session epoch",
+   "read_only": 1
+  },
+  {
+   "fieldname": "storage_section",
+   "fieldtype": "Section Break",
+   "label": "Storage"
+  },
+  {
+   "default": "0",
+   "fieldname": "quota_bytes",
+   "fieldtype": "Int",
+   "label": "Quota (bytes, 0 = platform default)",
+   "length": 20,
+   "non_negative": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "used_bytes",
+   "fieldtype": "Int",
+   "label": "Used (bytes)",
+   "length": 20,
+   "read_only": 1
+  },
+  {
+   "fieldname": "preferences_section",
+   "fieldtype": "Section Break",
+   "label": "Preferences"
+  },
+  {
+   "default": "system",
+   "fieldname": "theme",
+   "fieldtype": "Select",
+   "label": "Theme",
+   "options": "system\nlight\ndark"
+  },
+  {
+   "default": "launcher",
+   "fieldname": "start_app",
+   "fieldtype": "Select",
+   "label": "Start page",
+   "options": "launcher\nlens\ndrive"
+  },
+  {
+   "fieldname": "hover_video",
+   "fieldtype": "Check",
+   "label": "Play videos on hover",
+   "default": "1"
+  },
+  {
+   "fieldname": "hover_live",
+   "fieldtype": "Check",
+   "label": "Play Live Photos on hover",
+   "default": "1"
+  },
+  {
+   "fieldname": "notification_prefs",
+   "fieldtype": "Small Text",
+   "label": "Notification preferences (JSON)"
+  },
+  {
+   "fieldname": "deletion_section",
+   "fieldtype": "Section Break",
+   "label": "Deletion"
+  },
+  {
+   "fieldname": "deletion_due_at",
+   "fieldtype": "Datetime",
+   "label": "Deletion due at"
+  },
+  {
+   "fieldname": "deletion_requested_by",
+   "fieldtype": "Data",
+   "label": "Deletion requested by"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-07 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cloudy Core",
+ "name": "Cloudy Account",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 0
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

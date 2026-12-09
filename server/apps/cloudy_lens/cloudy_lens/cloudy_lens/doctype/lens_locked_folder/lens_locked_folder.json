@@ -1,0 +1,71 @@
+{
+ "actions": [],
+ "autoname": "field:user",
+ "creation": "2026-12-07 15:00:00.000000",
+ "description": "The PIN of an account's locked folder (a hash, never the PIN).",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-07 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cloudy Lens",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 0
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "name": "Lens Locked Folder",
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "User",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "pin_hash",
+   "fieldtype": "Data",
+   "label": "PIN Hash",
+   "length": 255
+  },
+  {
+   "fieldname": "pin_length",
+   "fieldtype": "Int",
+   "label": "PIN Length"
+  },
+  {
+   "fieldname": "pin_epoch",
+   "fieldtype": "Int",
+   "label": "PIN Epoch",
+   "default": "0",
+   "description": "Raised at each PIN change: ends every unlock"
+  },
+  {
+   "fieldname": "pin_set_at",
+   "fieldtype": "Datetime",
+   "label": "PIN Set At"
+  }
+ ],
+ "field_order": [
+  "user",
+  "pin_hash",
+  "pin_length",
+  "pin_epoch",
+  "pin_set_at"
+ ]
+}

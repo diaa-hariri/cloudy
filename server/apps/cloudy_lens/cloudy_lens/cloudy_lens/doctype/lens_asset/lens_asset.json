@@ -1,0 +1,458 @@
+{
+ "actions": [],
+ "autoname": "UUID",
+ "creation": "2026-12-05 03:00:00.000000",
+ "description": "A photo or video in someone's library.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "owner_user",
+  "ref",
+  "blob",
+  "filename",
+  "content_type",
+  "kind",
+  "size",
+  "sha256",
+  "taken_at",
+  "taken_source",
+  "width",
+  "height",
+  "duration",
+  "phash",
+  "media_state",
+  "favorite",
+  "archived",
+  "trashed",
+  "trashed_at",
+  "source",
+  "live_video",
+  "hidden",
+  "locked",
+  "faces_state",
+  "faces_attempts",
+  "faces_leased_until",
+  "faces_error",
+  "faces_at",
+  "geo_mode",
+  "geo_latitude",
+  "geo_longitude",
+  "geo_place_name",
+  "geo_place_region",
+  "geo_place_country",
+  "clip_state",
+  "clip_attempts",
+  "clip_leased_until",
+  "clip_error",
+  "clip_at",
+  "dup_state",
+  "dup_group",
+  "stack",
+  "stack_hidden",
+  "description",
+  "folder",
+  "ocr_state",
+  "ocr_attempts",
+  "ocr_leased_until",
+  "ocr_error",
+  "ocr_at",
+  "loc_known",
+  "loc_country",
+  "loc_region",
+  "loc_name",
+  "cam_make",
+  "cam_model",
+  "cam_lens"
+ ],
+ "fields": [
+  {
+   "fieldname": "owner_user",
+   "fieldtype": "Link",
+   "label": "Owner",
+   "options": "User",
+   "reqd": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "ref",
+   "fieldtype": "Link",
+   "label": "Storage reference",
+   "options": "Cloudy Object Ref",
+   "reqd": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "blob",
+   "fieldtype": "Data",
+   "label": "Blob",
+   "length": 36,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "filename",
+   "fieldtype": "Data",
+   "label": "File name",
+   "length": 255,
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "content_type",
+   "fieldtype": "Data",
+   "label": "Content type",
+   "length": 127,
+   "read_only": 1
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "photo\nvideo",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "size",
+   "fieldtype": "Int",
+   "label": "Size (bytes)",
+   "length": 20,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sha256",
+   "fieldtype": "Data",
+   "label": "SHA-256",
+   "length": 64,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "taken_at",
+   "fieldtype": "Datetime",
+   "label": "Taken at",
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "taken_source",
+   "fieldtype": "Select",
+   "label": "Date from",
+   "options": "metadata\nfile\nupload",
+   "read_only": 1
+  },
+  {
+   "fieldname": "width",
+   "fieldtype": "Int",
+   "label": "Width",
+   "read_only": 1
+  },
+  {
+   "fieldname": "height",
+   "fieldtype": "Int",
+   "label": "Height",
+   "read_only": 1
+  },
+  {
+   "fieldname": "duration",
+   "fieldtype": "Float",
+   "label": "Duration (s)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "phash",
+   "fieldtype": "Data",
+   "label": "Perceptual hash",
+   "length": 16,
+   "read_only": 1
+  },
+  {
+   "fieldname": "media_state",
+   "fieldtype": "Select",
+   "label": "Processing",
+   "options": "pending\nready\nfailed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "favorite",
+   "fieldtype": "Check",
+   "label": "Favorite",
+   "read_only": 1
+  },
+  {
+   "fieldname": "archived",
+   "fieldtype": "Check",
+   "label": "Archived",
+   "read_only": 1
+  },
+  {
+   "fieldname": "trashed",
+   "fieldtype": "Check",
+   "label": "In trash",
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "trashed_at",
+   "fieldtype": "Datetime",
+   "label": "Trashed at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Data",
+   "label": "Import Source",
+   "length": 80,
+   "read_only": 1,
+   "description": "Where an imported item came from (for example immich:<id>); makes imports resumable"
+  },
+  {
+   "fieldname": "live_video",
+   "fieldtype": "Data",
+   "label": "Live Photo Video",
+   "length": 36,
+   "read_only": 1,
+   "description": "Asset holding the motion part of this Live Photo"
+  },
+  {
+   "fieldname": "hidden",
+   "fieldtype": "Check",
+   "label": "Hidden",
+   "default": "0",
+   "description": "Motion part of a Live Photo: shown with its photo, not in the timeline"
+  },
+  {
+   "fieldname": "locked",
+   "fieldtype": "Check",
+   "label": "In the locked folder",
+   "default": "0",
+   "description": "Shown only in the locked folder, after the owner's PIN unlocked it for the session"
+  },
+  {
+   "fieldname": "faces_state",
+   "fieldtype": "Select",
+   "label": "Faces",
+   "options": "\npending\nprocessing\ndone\nfailed\nskipped"
+  },
+  {
+   "fieldname": "faces_attempts",
+   "fieldtype": "Int",
+   "label": "Faces Attempts",
+   "default": "0"
+  },
+  {
+   "fieldname": "faces_leased_until",
+   "fieldtype": "Datetime",
+   "label": "Faces Leased Until"
+  },
+  {
+   "fieldname": "faces_error",
+   "fieldtype": "Small Text",
+   "label": "Faces Error"
+  },
+  {
+   "fieldname": "faces_at",
+   "fieldtype": "Datetime",
+   "label": "Faces At"
+  },
+  {
+   "fieldname": "geo_mode",
+   "fieldtype": "Select",
+   "label": "Location override",
+   "options": "\nset\nremoved"
+  },
+  {
+   "fieldname": "geo_latitude",
+   "fieldtype": "Float",
+   "label": "Geo Latitude",
+   "precision": "7"
+  },
+  {
+   "fieldname": "geo_longitude",
+   "fieldtype": "Float",
+   "label": "Geo Longitude",
+   "precision": "7"
+  },
+  {
+   "fieldname": "geo_place_name",
+   "fieldtype": "Data",
+   "label": "Geo Place Name"
+  },
+  {
+   "fieldname": "geo_place_region",
+   "fieldtype": "Data",
+   "label": "Geo Place Region"
+  },
+  {
+   "fieldname": "geo_place_country",
+   "fieldtype": "Data",
+   "label": "Geo Place Country",
+   "length": 2
+  },
+  {
+   "fieldname": "clip_state",
+   "fieldtype": "Select",
+   "label": "Smart Search",
+   "options": "\npending\nprocessing\ndone\nfailed"
+  },
+  {
+   "fieldname": "clip_attempts",
+   "fieldtype": "Int",
+   "label": "Smart Search Attempts",
+   "default": "0"
+  },
+  {
+   "fieldname": "clip_leased_until",
+   "fieldtype": "Datetime",
+   "label": "Smart Search Leased Until"
+  },
+  {
+   "fieldname": "clip_error",
+   "fieldtype": "Small Text",
+   "label": "Smart Search Error"
+  },
+  {
+   "fieldname": "clip_at",
+   "fieldtype": "Datetime",
+   "label": "Smart Search At"
+  },
+  {
+   "fieldname": "dup_state",
+   "fieldtype": "Select",
+   "label": "Duplicate detection",
+   "options": "\npending\ndone"
+  },
+  {
+   "fieldname": "dup_group",
+   "fieldtype": "Data",
+   "label": "Duplicate group",
+   "length": 36
+  },
+  {
+   "fieldname": "stack",
+   "fieldtype": "Data",
+   "label": "Stack",
+   "length": 36
+  },
+  {
+   "fieldname": "stack_hidden",
+   "fieldtype": "Check",
+   "label": "Shown only inside its stack",
+   "default": "0"
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "Description",
+   "description": "Written by the owner (or read from the file once); searchable"
+  },
+  {
+   "fieldname": "folder",
+   "fieldtype": "Data",
+   "label": "Folder",
+   "length": 255,
+   "description": "The folder the file came from, as the owner's device named it (relative; never a server path)"
+  },
+  {
+   "fieldname": "ocr_state",
+   "fieldtype": "Select",
+   "label": "Text recognition",
+   "options": "\npending\nprocessing\ndone\nfailed"
+  },
+  {
+   "fieldname": "ocr_attempts",
+   "fieldtype": "Int",
+   "label": "Text recognition attempts",
+   "default": "0"
+  },
+  {
+   "fieldname": "ocr_leased_until",
+   "fieldtype": "Datetime",
+   "label": "Text recognition lease until"
+  },
+  {
+   "fieldname": "ocr_error",
+   "fieldtype": "Small Text",
+   "label": "Text recognition error"
+  },
+  {
+   "fieldname": "ocr_at",
+   "fieldtype": "Datetime",
+   "label": "Text recognised at"
+  },
+  {
+   "fieldname": "loc_known",
+   "fieldtype": "Check",
+   "label": "Located (effective)",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "loc_country",
+   "fieldtype": "Data",
+   "label": "Country (effective)",
+   "read_only": 1,
+   "length": 8
+  },
+  {
+   "fieldname": "loc_region",
+   "fieldtype": "Data",
+   "label": "Region (effective)",
+   "read_only": 1,
+   "length": 140
+  },
+  {
+   "fieldname": "loc_name",
+   "fieldtype": "Data",
+   "label": "Place (effective)",
+   "read_only": 1,
+   "length": 140
+  },
+  {
+   "fieldname": "cam_make",
+   "fieldtype": "Data",
+   "label": "Camera make",
+   "read_only": 1,
+   "length": 140
+  },
+  {
+   "fieldname": "cam_model",
+   "fieldtype": "Data",
+   "label": "Camera model",
+   "read_only": 1,
+   "length": 140
+  },
+  {
+   "fieldname": "cam_lens",
+   "fieldtype": "Data",
+   "label": "Lens",
+   "read_only": 1,
+   "length": 140
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-07 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cloudy Lens",
+ "name": "Lens Asset",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 0
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "filename"
+}

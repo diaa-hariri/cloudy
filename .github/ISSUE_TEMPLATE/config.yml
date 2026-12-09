@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://github.com/diaa-hariri/cloudy/blob/main/SECURITY.md
+    about: Write to diaa@hariri.ch; never in a public issue.
+  - name: Documentation
+    url: https://cloudy.hariri.ch/en/docs/
+    about: Installation, configuration and usage guides.

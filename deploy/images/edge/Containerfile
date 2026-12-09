@@ -1,0 +1,42 @@
+# Cloudy edge image: nginx serving the Cloudy web app (Nuxt static build) and routing the API, transfers and
+# realtime traffic to the internal services. Plain HTTP only: TLS is terminated in front of it (the optional
+# Caddy service in compose.yaml, or your own reverse proxy). Build context: the repository root.
+#
+#   docker build -f deploy/images/edge/Containerfile -t cloudy-edge .
+
+FROM node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS web
+ENV NUXT_TELEMETRY_DISABLED=1 CI=1 npm_config_update_notifier=false npm_config_fund=false npm_config_audit=false
+WORKDIR /src
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run typecheck && npm run build
+
+FROM nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+ARG CLOUDY_VERSION=0.0.0-dev
+ARG CLOUDY_SOURCE_COMMIT=unknown
+LABEL org.opencontainers.image.title="Cloudy Edge" \
+	org.opencontainers.image.description="Cloudy web app and HTTP edge (nginx)" \
+	org.opencontainers.image.source="https://github.com/diaa-hariri/cloudy" \
+	org.opencontainers.image.url="https://cloudy.hariri.ch" \
+	org.opencontainers.image.licenses="AGPL-3.0-only" \
+	org.opencontainers.image.version="$CLOUDY_VERSION" \
+	org.opencontainers.image.revision="$CLOUDY_SOURCE_COMMIT"
+COPY --from=web /src/.output/public /srv/cloudy/web
+COPY deploy/edge/pages /srv/cloudy/pages
+COPY deploy/edge/proxy-headers.conf /etc/cloudy/proxy-headers.conf
+COPY deploy/edge/nginx.conf /etc/cloudy/nginx.conf.upstream
+COPY deploy/images/edge/edge-entry.sh /etc/cloudy/edge-entry.sh
+# The upstream edge configuration with the service names of this compose file and a placeholder for the
+# trusted reverse proxies. Each substitution is counted, so a changed upstream file fails the build.
+RUN set -e; f=/etc/cloudy/nginx.conf.upstream; t=/etc/cloudy/nginx.conf.template; \
+	[ "$(grep -c 'http://bench:8000' $f)" = 1 ] && [ "$(grep -c 'http://bench:9000' $f)" = 1 ] \
+	&& [ "$(grep -c '172\.31\.241\.1' $f)" = 2 ] \
+	&& sed -e 's#http://bench:8000#http://web:8000#' -e 's#http://bench:9000#http://realtime:9000#' \
+		-e 's/172\.31\.241\.1/__TRUSTED_PROXY__/' $f > $t \
+	&& [ "$(grep -c '__TRUSTED_PROXY__' $t)" = 2 ] \
+	&& printf '{"version": "%s", "source_commit": "%s"}\n' "$CLOUDY_VERSION" "$CLOUDY_SOURCE_COMMIT" > /srv/cloudy/release.json \
+	&& chmod -R a+rX /srv/cloudy /etc/cloudy
+USER 101:101
+EXPOSE 8080
+ENTRYPOINT ["sh", "/etc/cloudy/edge-entry.sh"]

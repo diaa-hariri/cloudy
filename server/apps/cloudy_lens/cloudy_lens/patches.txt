@@ -1,0 +1,11 @@
+[pre_model_sync]
+# Patches added in this section run before DocTypes are synced.
+
+[post_model_sync]
+# Patches added in this section run after DocTypes are synced.
+cloudy_lens.patches.v0_5.queue_faces
+cloudy_lens.patches.v0_5.queue_clip
+cloudy_lens.patches.v0_6.duplicate_review
+cloudy_lens.patches.v0_6.explore_search
+cloudy_lens.patches.v0_6.asset_facts
+cloudy_lens.patches.v0_7.exact_duplicates

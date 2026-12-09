@@ -1,0 +1,12 @@
+# Dependency update proposals (pull requests are reviewed; nothing is merged or deployed automatically).
+version: 2
+updates:
+  - { package-ecosystem: github-actions, directory: /, schedule: { interval: weekly } }
+  - { package-ecosystem: npm, directory: /web, schedule: { interval: weekly }, open-pull-requests-limit: 5 }
+  - { package-ecosystem: gomod, directory: /transfer, schedule: { interval: weekly } }
+  - { package-ecosystem: pip, directory: /tools/faces, schedule: { interval: weekly } }
+  - { package-ecosystem: docker, directory: /transfer, schedule: { interval: weekly } }
+  - { package-ecosystem: docker, directory: /tools/faces, schedule: { interval: weekly } }
+  - { package-ecosystem: docker, directory: /deploy/images/server, schedule: { interval: weekly } }
+  - { package-ecosystem: docker, directory: /deploy/images/edge, schedule: { interval: weekly } }
+  - { package-ecosystem: docker-compose, directory: /deploy/package, schedule: { interval: weekly } }

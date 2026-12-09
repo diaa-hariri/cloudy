@@ -1,0 +1,119 @@
+{
+ "actions": [],
+ "autoname": "UUID",
+ "creation": "2026-12-05 03:00:00.000000",
+ "description": "A pending Lens upload (named by upload id) and the capture time the client reported.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "user",
+  "filename",
+  "taken_hint",
+  "album",
+  "result_asset",
+  "duplicate",
+  "source",
+  "favorite",
+  "archived",
+  "hidden",
+  "folder"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "Uploader",
+   "options": "User",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "filename",
+   "fieldtype": "Data",
+   "label": "File name",
+   "length": 255,
+   "read_only": 1
+  },
+  {
+   "fieldname": "taken_hint",
+   "fieldtype": "Datetime",
+   "label": "File date",
+   "read_only": 1
+  },
+  {
+   "fieldname": "album",
+   "fieldtype": "Link",
+   "label": "Add to album",
+   "options": "Lens Album",
+   "read_only": 1
+  },
+  {
+   "fieldname": "result_asset",
+   "fieldtype": "Link",
+   "label": "Resulting asset",
+   "options": "Lens Asset",
+   "read_only": 1
+  },
+  {
+   "fieldname": "duplicate",
+   "fieldtype": "Check",
+   "label": "Already in the library",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Data",
+   "label": "Import Source",
+   "length": 80,
+   "read_only": 1,
+   "description": "Where an imported item came from (for example immich:<id>); makes imports resumable"
+  },
+  {
+   "fieldname": "favorite",
+   "fieldtype": "Check",
+   "label": "Favorite",
+   "default": "0"
+  },
+  {
+   "fieldname": "archived",
+   "fieldtype": "Check",
+   "label": "Archived",
+   "default": "0"
+  },
+  {
+   "fieldname": "hidden",
+   "fieldtype": "Check",
+   "label": "Hidden",
+   "default": "0"
+  },
+  {
+   "fieldname": "folder",
+   "fieldtype": "Data",
+   "label": "Folder",
+   "length": 255
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-05 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cloudy Lens",
+ "name": "Lens Upload",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 0
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

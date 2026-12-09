@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Cloudy is starting</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f8fb; --fg: #0f1b2d; --muted: #5b6b82; --accent: #3b82f6; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0b1220; --fg: #e6edf7; --muted: #9aa9bf; } }
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; place-items: center; background: var(--bg); color: var(--fg);
+         font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 28rem; padding: 2rem; text-align: center; }
+  h1 { font-size: 1.25rem; font-weight: 600; margin: 1rem 0 .5rem; }
+  p { color: var(--muted); margin: 0; }
+  svg { width: 48px; height: 48px; color: var(--accent); }
+</style>
+</head>
+<body>
+<main role="main">
+  <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="currentColor" d="M36 38H14a10 10 0 0 1-1.6-19.9A13 13 0 0 1 37.2 20 9 9 0 0 1 36 38Z"/></svg>
+  <h1>Cloudy is not available right now</h1>
+  <p>The service is starting or under maintenance. Please try again in a moment.</p>
+</main>
+</body>
+</html>
