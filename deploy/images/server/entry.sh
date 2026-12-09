@@ -27,16 +27,29 @@ wait_for_setup() {
 }
 
 role="${1:-web}"; shift || true
+# Frappe's socket.io server reads the shared realtime secret from the queue Valkey but never creates it (only
+# Python does, lazily): on a fresh or restarted Valkey the first socket of a signed-in user would be refused.
+# Create it before serving (Frappe's own function: set if absent, first writer wins). Never printed.
+ensure_socket_secret() {
+	local i
+	for i in $(seq 30); do
+		env/bin/python -c 'import frappe; frappe.init("cloudy.localhost", sites_path="sites"); from frappe.realtime import get_socketio_secret; get_socketio_secret()' \
+			>/dev/null 2>&1 && return 0
+		sleep 2
+	done
+	echo "warning: could not prepare the realtime secret (Valkey unreachable?)" >&2
+}
+
 case "$role" in
 	web)
-		prepare_sites; wait_for_setup
+		prepare_sites; wait_for_setup; ensure_socket_secret
 		# ProxyFix trusts exactly one hop, the Cloudy edge (cloudy_wsgi.py). max-requests bounds memory growth.
 		exec env/bin/gunicorn --chdir sites --pythonpath /home/frappe/cloudy -b 0.0.0.0:8000 \
 			-w "${CLOUDY_WEB_WORKERS:-2}" --threads "${CLOUDY_WEB_THREADS:-4}" -k gthread -t 120 \
 			--graceful-timeout 30 --keep-alive 5 --max-requests 2000 --max-requests-jitter 200 \
 			--worker-tmp-dir /dev/shm --access-logfile - \
 			--access-logformat '%(h)s %(m)s %(U)s %(s)s %(b)s %(M)sms' cloudy_wsgi:application ;;
-	realtime) prepare_sites; wait_for_setup; exec node apps/frappe/socketio.js ;;
+	realtime) prepare_sites; wait_for_setup; ensure_socket_secret; exec node apps/frappe/socketio.js ;;
 	worker) prepare_sites; wait_for_setup; exec bench worker "$@" ;;
 	scheduler) prepare_sites; wait_for_setup; exec bench schedule ;;
 	setup) prepare_sites; exec bash /home/frappe/cloudy/setup.sh "$@" ;;
