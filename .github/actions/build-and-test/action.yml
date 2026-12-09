@@ -54,8 +54,8 @@ runs:
         cd /opt/cloudy-ci/cloudy-server 2>/dev/null && sudo docker compose --project-directory . --env-file images.env --env-file .env --profile https logs --tail 300 \
           | sed -E 's/(token=)[A-Za-z0-9_-]+/\1[masked]/g' || true
         echo "--- realtime authentication diagnostic"
-        cd /opt/cloudy-ci/cloudy-server 2>/dev/null && sudo docker compose --project-directory . --env-file images.env --env-file .env \
-          exec -T realtime node - < "$GITHUB_WORKSPACE/tests/release/diagnose-realtime.js" || true
+        sudo -E env CLOUDY_CA_FILE=/srv/cloudy/caddy/data/caddy/pki/authorities/local/root.crt CLOUDY_URL=https://cloudy.test \
+          python3 -I tests/release/diagnose-realtime.py /opt/cloudy-ci/out/accounts /opt/cloudy-ci/cloudy-server || true
         echo "--- web application log (errors)"
         sudo find /srv/cloudy/sites -path '*logs*' -name '*.log' -newer /opt/cloudy-ci/cloudy-server/VERSION -exec grep -l . {} + 2>/dev/null \
           | while read -r f; do echo "== $f"; sudo grep -iE "error|traceback|exception" "$f" | tail -n 20; done || true
