@@ -58,7 +58,7 @@ jobs:
               aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL \
               --format table --output "/out/trivy-cloudy-$i.txt" "cloudy-local/cloudy-$i:$VERSION"
           done
-          tail -n +1 dist/reports/trivy-*.txt | head -n 200
+          for f in dist/reports/trivy-*.txt; do printf '\n===== %s\n' "$f"; cat "$f"; done
 
       - name: Publish the tested images
         id: push
