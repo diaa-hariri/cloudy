@@ -65,6 +65,7 @@ ls -1d /srv/cloudy-backups/snapshots/cloudy-* >/dev/null || { echo "no pre-updat
 echo "pre-update backup: $(ls -1d /srv/cloudy-backups/snapshots/cloudy-* | tail -n1)"
 
 step "4. after the update"
+export CLOUDY_SKIP_PULL=1   # from here on, every ./cloudy call uses the candidate images built on this runner
 python3 -I "$T/persistence.py" check "$OUT/accounts" "$OUT/persist.json"
 python3 -I "$T/verify_install.py" "$OUT/accounts"
 # Every running Cloudy container uses the candidate images.
