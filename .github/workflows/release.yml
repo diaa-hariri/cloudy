@@ -58,6 +58,13 @@ jobs:
               aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL \
               --format table --output "/out/trivy-cloudy-$i.txt" "cloudy-local/cloudy-$i:$VERSION"
           done
+          # Third-party images the package runs unchanged (pinned by digest in compose.yaml): reported, not rebuilt.
+          for ref in $(grep -oE 'image: [a-z/]+:[^ ]+@sha256:[0-9a-f]{64}' deploy/package/compose.yaml | cut -d' ' -f2 | sort -u); do
+            name="$(echo "${ref%%@*}" | tr '/:' '--')"
+            docker run --rm -v "$PWD/dist/reports:/out" -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
+              aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL \
+              --format table --output "/out/trivy-third-party-$name.txt" "$ref"
+          done
           for f in dist/reports/trivy-*.txt; do printf '\n===== %s\n' "$f"; cat "$f"; done
 
       - name: Publish the tested images
