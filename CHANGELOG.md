@@ -3,6 +3,11 @@
 All notable changes to Cloudy Server. Versions follow [Semantic Versioning](https://semver.org); during the
 0.x preview a minor version may contain breaking changes, always stated here and in the release notes.
 
+## [Unreleased]
+
+### Fixed
+- `./cloudy update --check` reads the release list: GitHub's "latest" release ignores the 0.x pre-releases.
+
 ## [0.1.0] - 2026-12-09
 
 First public release (preview).
