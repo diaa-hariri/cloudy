@@ -8,6 +8,9 @@
    `ghcr.io/diaa-hariri/cloudy-*` only if it passes, and creates a **draft** release with the package, source
    archive, SBOMs, vulnerability reports, manifest and `SHA256SUMS`.
 5. Review the draft (assets, notes, scan reports), check that the images can be pulled anonymously, publish it.
+   The workflow drafts 0.x versions as pre-releases; GitHub's "Latest" badge and `/releases/latest` ignore
+   pre-releases, so publish the recommended version as a regular release marked latest
+   (`gh release edit vX.Y.Z --draft=false --prerelease=false --latest`). Older releases keep their assets.
 6. Update the website's download page and the installed demonstration server separately (never automatic).
 
 Every image except `cloudy-transfer` (built from scratch) gets its distribution's security updates in a final layer
