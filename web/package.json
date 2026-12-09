@@ -33,6 +33,6 @@
     "@types/justified-layout": "4.1.4",
     "@types/node": "24.19.4",
     "typescript": "6.0.3",
-    "vue-tsc": "3.3.14"
+    "vue-tsc": "3.4.0"
   }
 }
