@@ -470,8 +470,11 @@ cmd_post_update() {
 	say "updated from $1 to $(version). Check: sudo ./cloudy doctor"
 }
 cmd_update_check() {
-	local latest; latest="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("v"))')" \
-		|| die "could not reach GitHub"
+	# The release list, not /releases/latest: 0.x releases are marked as pre-releases, which "latest" ignores.
+	local latest; latest="$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=30" | python3 -c 'import json,sys
+tags = [r["tag_name"].lstrip("v") for r in json.load(sys.stdin) if not r.get("draft")]
+print(tags[0] if tags else "")')" || die "could not reach GitHub"
+	[ -n "$latest" ] || die "no published release found"
 	if [ "$latest" = "$(version)" ]; then say "Cloudy $(version) is the latest release"
 	elif vercmp "$latest" "$(version)"; then say "Cloudy $latest is available (installed: $(version)): https://github.com/$REPO/releases/tag/v$latest"
 	else say "installed $(version) is newer than the latest published release ($latest)"; fi

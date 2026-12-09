@@ -10,7 +10,9 @@ container images pinned by digest.
 sudo ./cloudy update --check
 ```
 
-It asks GitHub for the latest release and compares it with yours; nothing is downloaded or installed. You can
+It asks GitHub for the latest release and compares it with yours; nothing is downloaded or installed. (In 0.1.0
+this command answers "could not reach GitHub", because it asks for GitHub's "latest" release, which ignores the
+pre-releases of the 0.x series; fixed in the next release. Check the Releases page instead.) You can
 also watch the repository on GitHub (Watch → Custom → Releases).
 
 ## Updating
