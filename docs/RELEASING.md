@@ -10,4 +10,7 @@
 5. Review the draft (assets, notes, scan reports), check that the images can be pulled anonymously, publish it.
 6. Update the website's download page and the installed demonstration server separately (never automatic).
 
+Every image except `cloudy-transfer` (built from scratch) gets its distribution's security updates in a final layer
+(`deploy/images/os-updates`), so a new release also picks up base-image fixes.
+
 Images are never rebuilt for an existing tag. A fix is a new version.
