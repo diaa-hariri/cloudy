@@ -17,6 +17,7 @@ are changed by an administrator in the web app under **Administration → Settin
 | `CLOUDY_TIMEZONE` | asked | Time zone of the server and the application. |
 | `CLOUDY_MAX_UPLOAD_BYTES` | 10 GiB | Largest single upload the transfer service accepts. |
 | `CLOUDY_HTTP_BIND` | `127.0.0.1:8080` | Where the edge listens (plain HTTP, for a reverse proxy). |
+| `CLOUDY_TRUSTED_PROXIES` | set by `./cloudy` | Addresses whose `X-Forwarded-*` headers are believed: the bundled Caddy, or in `proxy` mode the gateway (`<CLOUDY_SUBNET>.1`) unless you set your proxy's address. See [HTTPS](HTTPS.md). |
 | `CLOUDY_SUBNET` | `10.247.71` | Private /24 for Cloudy's containers. |
 
 Resource settings (`CLOUDY_WEB_WORKERS`, `CLOUDY_WORKER_REPLICAS`, `CLOUDY_MEDIA_CPUS`, memory limits...) are

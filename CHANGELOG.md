@@ -5,6 +5,14 @@ All notable changes to Cloudy Server. Versions follow [Semantic Versioning](http
 
 ## [Unreleased]
 
+### Security
+- `./cloudy` (run as root) no longer follows symbolic links inside folders the containers can write (storage,
+  site configuration, database dumps): a compromised container could otherwise have made root change the owner
+  of, or overwrite, a file elsewhere on the host during install, update, backup or restore.
+- `X-Forwarded-For` / `X-Forwarded-Proto` are believed only from the bundled Caddy, or in `proxy` mode from
+  `CLOUDY_TRUSTED_PROXIES` (default: the gateway); before, the gateway was always trusted, so in `caddy` mode a
+  local user of the published port could forge a client address.
+
 ### Fixed
 - `./cloudy update --check` reads the release list: GitHub's "latest" release ignores the 0.x pre-releases.
 

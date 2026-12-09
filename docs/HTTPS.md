@@ -20,8 +20,11 @@ Use this when the server already runs nginx, Caddy, Traefik or a similar proxy. 
 - forward WebSocket upgrades for `/socket.io`;
 - keep timeouts of at least 300 seconds for `/transfer/`.
 
-Cloudy believes `X-Forwarded-*` only from connections arriving through the published port's gateway, so the
-proxy must run on the same host (or reach the published port through Docker's port mapping). Example (Caddy):
+In this mode Cloudy believes `X-Forwarded-*` only from `CLOUDY_TRUSTED_PROXIES` in `.env`, which defaults to
+the gateway of Cloudy's network (`<CLOUDY_SUBNET>.1`): the address a proxy on the same host appears with when it
+connects to the published port. If your proxy runs elsewhere, set its address there and keep
+`CLOUDY_HTTP_BIND` reachable only from it. In `caddy` and `none` modes only the bundled Caddy is believed, so
+nobody, including local users of the published port, can forge a client address or scheme. Example (Caddy):
 
 ```
 cloud.example.org {

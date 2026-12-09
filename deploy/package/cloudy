@@ -151,33 +151,81 @@ init_dirs() {
 	install -d -m 0700 -o 999 -g 999 "$DATA_DIR/database"
 	install -d -m 0700 -o 999 -g 1000 "$DATA_DIR/valkey"
 	install -d -m 0750 -o 1000 -g 1000 "$DATA_DIR/sites"
-	install -d -m 0700 -o 1000 -g 1000 "$STORAGE_DIR" "$BACKUP_DIR" "$BACKUP_DIR/db"
+	install -d -m 0700 -o 1000 -g 1000 "$STORAGE_DIR"
+	# The backup root stays root's: only its db/ subfolder is mounted into a container.
+	install -d -m 0700 -o 0 -g 0 "$BACKUP_DIR"
+	install -d -m 0700 -o 1000 -g 1000 "$BACKUP_DIR/db"
 	install -d -m 0700 "$BACKUP_DIR/snapshots"
 	local uuid a; uuid="$(check_storage "$STORAGE_DIR")"
-	for a in "${STORAGE_AREAS[@]}"; do install -d -m 0700 -o 1000 -g 1000 "$STORAGE_DIR/$a"; done
-	install -d -m 0700 -o 1000 -g 1000 "$STORAGE_DIR/derived/.work"
+	# Containers can write in the storage folder: what root creates there never follows a symbolic link.
+	for a in "${STORAGE_AREAS[@]}"; do safe_dir "$STORAGE_DIR" "$a" 0700 1000:1000; done
+	safe_dir "$STORAGE_DIR" derived/.work 0700 1000:1000
 	write_marker "$uuid"
+	# X-Forwarded-* is believed only from the bundled Caddy, or in proxy mode from the host's reverse proxy
+	# (reaching the published port through the gateway; set another address in .env if the proxy is elsewhere).
+	if [ "$(env_get CLOUDY_HTTPS)" = proxy ]; then
+		[ -n "$(env_get CLOUDY_TRUSTED_PROXIES)" ] || env_set CLOUDY_TRUSTED_PROXIES "$SUBNET.1"
+	else
+		env_set CLOUDY_TRUSTED_PROXIES "$SUBNET.11"
+	fi
 	env_set CLOUDY_STORAGE_FS_UUID "$uuid"
 	if [ "$(env_get CLOUDY_HTTPS)" = caddy ]; then
 		install -d -m 0700 "$DATA_DIR/caddy" "$DATA_DIR/caddy/data" "$DATA_DIR/caddy/config"
 		render_caddyfile
 	fi
 }
+safe_dir() { # BASE REL MODE UID:GID: create or fix BASE/REL; no component below BASE may be a symbolic link
+	python3 -I - "$@" <<'PY' || die "refusing to use $1/$2"
+import os, sys
+base, rel, mode, owner = sys.argv[1:5]
+uid, gid = (int(x) for x in owner.split(":"))
+fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY)
+for part in rel.split("/"):
+    if part in ("", ".", ".."):
+        sys.exit(f"invalid path {rel}")
+    try:
+        os.mkdir(part, 0o700, dir_fd=fd)
+    except FileExistsError:
+        pass
+    try:
+        nfd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+    except OSError as e:
+        sys.exit(f"{base}/{rel}: '{part}' is not a plain directory (symbolic link?): {e.strerror}")
+    os.close(fd); fd = nfd
+os.fchown(fd, uid, gid); os.fchmod(fd, int(mode, 8)); os.close(fd)
+PY
+}
 write_marker() { # UUID: the storage guard proves which filesystem it writes to (kept when it already matches)
-	python3 -I - "$STORAGE_DIR/.cloudy-storage-id" "$1" <<'PY'
-import datetime, json, os, sys, uuid
-path, fs = sys.argv[1], sys.argv[2]
+	# The storage folder is writable by containers: open, write and rename relative to it, never following links.
+	python3 -I - "$STORAGE_DIR" "$1" <<'PY' || die "cannot write the storage marker in $STORAGE_DIR"
+import datetime, json, os, stat, sys, uuid
+base, fs = sys.argv[1], sys.argv[2]
+name, tmp = ".cloudy-storage-id", ".cloudy-storage-id.tmp"
+d = os.open(base, os.O_RDONLY | os.O_DIRECTORY)
 m = {}
-if os.path.exists(path):
-    m = json.load(open(path))
+try:
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=d)
+except FileNotFoundError:
+    fd = None
+except OSError as e:
+    sys.exit(f"{base}/{name} is not a regular file: {e.strerror}")
+if fd is not None:
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            sys.exit(f"{base}/{name} is not a regular file")
+        m = json.loads(f.read(65536) or b"{}")
     if m.get("fs_uuid", "").lower() == fs.lower():
         sys.exit(0)
 m.setdefault("storage_id", str(uuid.uuid4()))
 m.setdefault("created", datetime.datetime.now(datetime.timezone.utc).isoformat())
 m.update({"fs_uuid": fs, "purpose": "Cloudy storage"})
-tmp = path + ".tmp"
-fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-os.write(fd, json.dumps(m).encode()); os.close(fd); os.chown(tmp, 1000, 1000); os.replace(tmp, path)
+try:
+    os.unlink(tmp, dir_fd=d)
+except FileNotFoundError:
+    pass
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=d)
+os.write(fd, json.dumps(m).encode()); os.fchown(fd, 1000, 1000); os.fsync(fd); os.close(fd)
+os.replace(tmp, name, src_dir_fd=d, dst_dir_fd=d)
 PY
 }
 render_caddyfile() {
@@ -340,7 +388,16 @@ cmd_backup() {
 	say "database dump"
 	compose run --rm --no-deps -T db-backup once
 	newest="$(ls -1t "$BACKUP_DIR"/db/hourly/cloudy-*.sql.gz | head -n1)"
-	cp "$newest" "$dir/database.sql.gz"
+	# db/ is written by a container: copy the dump only as a regular file, never through a link.
+	python3 -I - "$newest" "$dir/database.sql.gz" <<'PY' || die "the newest database dump is not a regular file"
+import os, shutil, stat, sys
+src = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+if not stat.S_ISREG(os.fstat(src).st_mode):
+    sys.exit(1)
+dst = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+with os.fdopen(src, "rb") as a, os.fdopen(dst, "wb") as b:
+    shutil.copyfileobj(a, b, 1 << 20)
+PY
 	say "configuration (settings, secrets, site configuration)"
 	tar -C "$HERE" -cf "$dir/config.tar" .env images.env VERSION secrets
 	tar -C "$DATA_DIR" -rf "$dir/config.tar" sites/common_site_config.json "sites/$SITE/site_config.json" sites/.cloudy
@@ -394,10 +451,13 @@ PY
 	compose stop "${APP_SERVICES[@]}" 2>/dev/null || true
 	say "configuration and secrets"
 	local t; t="$(mktemp -d)"; tar -C "$t" -xf "$dir/config.tar"
+	[ -z "$(find "$t" -type l -print -quit)" ] || { rm -rf "$t"; die "the backup's configuration contains symbolic links: refusing it"; }
 	# The transfer keys belong to the restored site configuration; the database passwords stay those of this
 	# server's MariaDB (setup grants the accounts again).
 	local k; for k in transfer.json core-transfer.json media.json; do cp -a "$t/secrets/$k" "$HERE/secrets/$k"; done
-	install -d -o 1000 -g 1000 -m 0750 "$DATA_DIR/sites/$SITE"
+	# sites/ is writable by containers (stopped now): replace entries instead of writing through them.
+	safe_dir "$DATA_DIR" "sites/$SITE" 0750 1000:1000
+	rm -f "$DATA_DIR/sites/$SITE/site_config.json" "$DATA_DIR/sites/common_site_config.json"
 	cp -a "$t/sites/$SITE/site_config.json" "$DATA_DIR/sites/$SITE/site_config.json"
 	cp -a "$t/sites/common_site_config.json" "$DATA_DIR/sites/common_site_config.json"
 	rm -rf "$DATA_DIR/sites/.cloudy"; cp -a "$t/sites/.cloudy" "$DATA_DIR/sites/.cloudy"
@@ -419,6 +479,7 @@ PY
 	env_set CLOUDY_DB_NAME "$db"
 	if [ -f "$dir/storage.tar" ]; then
 		say "stored files"
+		# GNU tar replaces an existing link with the directory or file it extracts (it does not write through it).
 		tar -C "$STORAGE_DIR" --same-owner -xf "$dir/storage.tar"
 		local uuid; uuid="$(check_storage "$STORAGE_DIR")"; write_marker "$uuid"
 	fi

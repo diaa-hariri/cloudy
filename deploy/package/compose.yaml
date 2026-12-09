@@ -275,7 +275,7 @@ services:
     depends_on: [web, realtime, transfer]
     environment:
       # The host's reverse proxy arrives from the egress gateway (.1); the bundled Caddy has .11.
-      CLOUDY_TRUSTED_PROXIES: ${CLOUDY_SUBNET:-10.247.71}.1 ${CLOUDY_SUBNET:-10.247.71}.11
+      CLOUDY_TRUSTED_PROXIES: ${CLOUDY_TRUSTED_PROXIES:-${CLOUDY_SUBNET:-10.247.71}.11}
     ports: ["${CLOUDY_HTTP_BIND:-127.0.0.1:8080}:8080"]
     volumes:
       - { type: bind, source: "${CLOUDY_DATA_DIR:?}/maps", target: /srv/cloudy/maps, read_only: true, bind: { create_host_path: false } }
