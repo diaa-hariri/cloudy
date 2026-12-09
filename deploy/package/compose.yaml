@@ -166,6 +166,8 @@ services:
     <<: *hardening
     image: ${CLOUDY_IMAGE_TRANSFER:?}
     init: true
+    # Started once Core answers, so the first storage report / job claim succeeds (no 30 s gap after a start).
+    depends_on: { web: { condition: service_healthy } }
     user: "1000:1000"
     read_only: true
     environment:
@@ -188,6 +190,8 @@ services:
     <<: *hardening
     image: ${CLOUDY_IMAGE_MEDIA:?}
     init: true
+    # Started once Core answers, so the first storage report / job claim succeeds (no 30 s gap after a start).
+    depends_on: { web: { condition: service_healthy } }
     user: "1000:1000"
     read_only: true
     tmpfs: ["/tmp:size=64m,mode=1777"]
@@ -204,6 +208,8 @@ services:
     <<: *hardening
     image: ${CLOUDY_IMAGE_OFFICE:?}
     init: true
+    # Started once Core answers, so the first storage report / job claim succeeds (no 30 s gap after a start).
+    depends_on: { web: { condition: service_healthy } }
     user: "1000:1000"
     read_only: true
     tmpfs: ["/tmp:size=64m,mode=1777"]
@@ -221,6 +227,8 @@ services:
     <<: *hardening
     image: ${CLOUDY_IMAGE_ML:?}
     profiles: [ml]
+    # Started once Core answers, so the first storage report / job claim succeeds (no 30 s gap after a start).
+    depends_on: { web: { condition: service_healthy } }
     entrypoint: ["python3", "-I", "/opt/cloudy-faces/cloudy_clip.py"]
     init: true
     user: "1000:1000"
@@ -241,6 +249,8 @@ services:
     <<: *hardening
     image: ${CLOUDY_IMAGE_ML:?}
     profiles: [ml]
+    # Started once Core answers, so the first storage report / job claim succeeds (no 30 s gap after a start).
+    depends_on: { web: { condition: service_healthy } }
     entrypoint: ["python3", "-I", "/opt/cloudy-faces/cloudy_ocr.py"]
     init: true
     user: "1000:1000"
