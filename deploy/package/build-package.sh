@@ -25,7 +25,8 @@ install -m 0644 "$ROOT/deploy/backup/db_backup.sh" "$ROOT/tools/geo/build_places
 install -m 0644 "$ROOT/LICENSE" "$ROOT/THIRD-PARTY-NOTICES.md" "$p/"
 { echo "# Container images of Cloudy Server $VERSION (part of the release package; replaced by ./cloudy update)."; grep '^CLOUDY_IMAGE_' "$IMAGES"; } > "$p/images.env"
 echo "$VERSION" > "$p/VERSION"
-cat "$P/UPGRADE-FROM" > "$p/UPGRADE-FROM"
+# CLOUDY_UPGRADE_FROM: release tests only (a test package declaring the version under test as its minimum).
+echo "${CLOUDY_UPGRADE_FROM:-$(cat "$P/UPGRADE-FROM")}" > "$p/UPGRADE-FROM"
 
 mkdir -p "$OUT"
 epoch="${SOURCE_DATE_EPOCH:-$(git -C "$ROOT" log -1 --format=%ct 2>/dev/null || date +%s)}"

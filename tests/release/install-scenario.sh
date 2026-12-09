@@ -77,7 +77,7 @@ python3 -I "$T/verify_install.py" "$OUT/accounts"
 
 step "6. update to a newer package"
 NEXT="${VERSION%%-*}"; NEXT="${NEXT%.*}.$(( ${NEXT##*.} + 1 ))-ci"
-deploy/package/build-package.sh "$NEXT" "$IMAGES" "$OUT/next" >/dev/null
+CLOUDY_UPGRADE_FROM="$VERSION" deploy/package/build-package.sh "$NEXT" "$IMAGES" "$OUT/next" >/dev/null
 ( cd "$INST" && ./cloudy update "$OUT/next/cloudy-server-v$NEXT.tar.gz" ) > "$OUT/update.log" 2>&1 || { cat "$OUT/update.log"; exit 1; }
 tail -n 3 "$OUT/update.log"
 [ "$(cat "$INST/VERSION")" = "$NEXT" ] || { echo "VERSION not updated"; exit 1; }
