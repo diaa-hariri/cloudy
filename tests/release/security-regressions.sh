@@ -72,7 +72,9 @@ ready || fail "Cloudy not ready after tests 1-4"
 # 5. newest database dump -> link (to a root-only file)
 H="$B/db/hourly"; owner="$(stat -c %u "$H")"; link="$H/cloudy-20991231T235959Z.sql.gz"; SECRET=/srv/cloudy-canary-secret
 (umask 077; printf 'root-only secret' > "$SECRET"); touch -d '2099-12-31 23:59:59' "$SECRET"   # newest by stat or lstat
-as "$owner" ln -s "$SECRET" "$link"; as "$owner" touch -h -d '2099-12-31 23:59:59' "$link"
+# The dump container reaches db/ through its mount; on the host the backup root is root-only (0.1.1), so the
+# link is planted as root and given to the folder's owner, exactly as the container would leave it.
+ln -s "$SECRET" "$link"; touch -h -d '2099-12-31 23:59:59' "$link"; chown -h "$owner:$owner" "$link"
 before="$(ls -1 "$B/snapshots" | sort)"
 if cloudy backup; then fail "5. backup copied a dump that is a symbolic link"; fi
 grep -q "not a regular file" "$LOG" || fail "5. backup failed for another reason"
