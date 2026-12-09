@@ -80,7 +80,8 @@ bash "$T/security-regressions.sh" "$INST"
 ( cd "$INST" && ./cloudy doctor ) | tail -n 3
 
 step "5. clean up for the fresh-installation scenario"
-dc down -v --remove-orphans >/dev/null 2>&1
+dc down -v --remove-orphans > "$WORK/down.log" 2>&1 || { cat "$WORK/down.log"; exit 1; }
 rm -rf /srv/cloudy /srv/cloudy-backups /srv/cloudy-storage/data "$WORK"
-docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E "^ghcr.io/diaa-hariri/cloudy-[a-z]+:$FROM$" | xargs -r docker image rm >/dev/null
+# The published images were pulled by digest (no tag): remove them by repository to free the runner's disk.
+docker image ls -q --filter "reference=ghcr.io/diaa-hariri/cloudy-*" | sort -u | xargs -r docker image rm -f >/dev/null || true
 echo; echo "upgrade from $FROM to $VERSION passed"
