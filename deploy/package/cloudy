@@ -447,11 +447,12 @@ PY
 		warn "restore REPLACES the current database, settings and secrets (and stored files if the backup has them)"
 		local answer; read -r -p "Type 'restore' to continue: " answer; [ "$answer" = restore ] || die "cancelled"
 	fi
+	# The configuration is checked before anything is stopped: a refused backup leaves Cloudy running.
+	local t; t="$(mktemp -d)"; tar -C "$t" -xf "$dir/config.tar"
+	[ -z "$(find "$t" -type l -print -quit)" ] || { rm -rf "$t"; die "the backup's configuration contains symbolic links: refusing it"; }
 	say "stopping Cloudy"
 	compose stop "${APP_SERVICES[@]}" 2>/dev/null || true
 	say "configuration and secrets"
-	local t; t="$(mktemp -d)"; tar -C "$t" -xf "$dir/config.tar"
-	[ -z "$(find "$t" -type l -print -quit)" ] || { rm -rf "$t"; die "the backup's configuration contains symbolic links: refusing it"; }
 	# The transfer keys belong to the restored site configuration; the database passwords stay those of this
 	# server's MariaDB (setup grants the accounts again).
 	local k; for k in transfer.json core-transfer.json media.json; do cp -a "$t/secrets/$k" "$HERE/secrets/$k"; done

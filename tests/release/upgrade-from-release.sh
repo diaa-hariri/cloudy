@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Real upgrade test, run as root on a clean machine from the repository root, before install-scenario.sh:
+#
+#   tests/release/upgrade-from-release.sh FROM_VERSION IMAGES_ENV VERSION
+#
+# 1. downloads the PUBLISHED package FROM_VERSION from GitHub Releases, checks its SHA-256, and installs it with
+#    its published images pulled anonymously from GHCR (exactly what a user has)
+# 2. first owner, functional suite and persistent test data on FROM_VERSION
+# 3. builds the candidate package VERSION from the images under test and runs `./cloudy update` with it
+# 4. data still there, functional suite passes, security settings of VERSION in place, security regressions
+# 5. removes everything (containers, volumes, folders, FROM_VERSION images) so install-scenario.sh starts clean
+set -euo pipefail
+FROM="${1:?from version}"; IMAGES="${2:?images.env}"; VERSION="${3:?version}"
+REPO=diaa-hariri/cloudy
+ROOT="$(pwd)"; T="$ROOT/tests/release"
+WORK=/opt/cloudy-upgrade; INST="$WORK/cloudy-server"; OUT="$WORK/out"; mkdir -p "$OUT"
+export CLOUDY_URL=https://cloudy.test
+step() { printf '\n\033[1m### upgrade %s -> %s: %s\033[0m\n' "$FROM" "$VERSION" "$*"; }
+mask() { sed -E 's/(token=)[A-Za-z0-9_-]+/\1[masked]/g'; }
+dc() { (cd "$INST" && docker compose --project-directory . --env-file images.env --env-file .env --profile https "$@"); }
+
+step "0. machine: ext4 storage volume (loop file), host name"
+if ! mountpoint -q /srv/cloudy-storage; then
+	truncate -s 40G /mnt/cloudy-storage.img && mkfs.ext4 -q -F /mnt/cloudy-storage.img
+	mkdir -p /srv/cloudy-storage && mount -o loop /mnt/cloudy-storage.img /srv/cloudy-storage
+fi
+grep -q ' cloudy.test$' /etc/hosts || echo '127.0.0.1 cloudy.test' >> /etc/hosts
+
+step "1. published $FROM package and images"
+pkg="cloudy-server-v$FROM.tar.gz"
+curl -fsSL -o "$WORK/$pkg" "https://github.com/$REPO/releases/download/v$FROM/$pkg"
+curl -fsSL -o "$WORK/$pkg.sha256" "https://github.com/$REPO/releases/download/v$FROM/$pkg.sha256"
+(cd "$WORK" && sha256sum -c "$pkg.sha256")
+tar -C "$WORK" -xzf "$WORK/$pkg"
+[ "$(cat "$INST/VERSION")" = "$FROM" ] || { echo "not the $FROM package"; exit 1; }
+install -m 0600 "$INST/.env.example" "$INST/.env"; echo "CLOUDY_TLS=internal" >> "$INST/.env"
+# Published images, pulled without authentication (no docker login on this runner).
+( cd "$INST" && env -u CLOUDY_SKIP_PULL CLOUDY_YES=1 CLOUDY_PUBLIC_URL=$CLOUDY_URL CLOUDY_HTTPS=caddy \
+	CLOUDY_DATA_DIR=/srv/cloudy CLOUDY_STORAGE_DIR=/srv/cloudy-storage/data CLOUDY_BACKUP_DIR=/srv/cloudy-backups \
+	CLOUDY_TIMEZONE=Europe/Zurich CLOUDY_ADMIN_EMAIL=owner@cloudy.test ./cloudy install ) > "$OUT/install.log" 2>&1 \
+	|| { mask < "$OUT/install.log" | tail -n 40; exit 1; }
+mask < "$OUT/install.log" | tail -n 8
+(umask 077; grep -o 'https://cloudy.test/invite#token=[A-Za-z0-9_-]*' "$OUT/install.log" > "$OUT/invite")
+export CLOUDY_CA_FILE=/srv/cloudy/caddy/data/caddy/pki/authorities/local/root.crt
+for _ in $(seq 30); do [ -s "$CLOUDY_CA_FILE" ] && curl -fs --cacert "$CLOUDY_CA_FILE" -o /dev/null "$CLOUDY_URL/api/cloudy/v1/health/ready" && break; sleep 2; done
+for i in SERVER EDGE TRANSFER MEDIA OFFICE ML; do
+	want="$(sed -n "s/^CLOUDY_IMAGE_$i=//p" "$INST/images.env")"
+	[[ "$want" == ghcr.io/$REPO-*:"$FROM"@sha256:* || "$want" == ghcr.io/diaa-hariri/cloudy-*:"$FROM"@sha256:* ]] || { echo "unexpected image $want"; exit 1; }
+done
+echo "installed $FROM from the published package; images:"; dc images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | sort -u | grep cloudy- || dc images
+
+step "2. first owner, functional suite and persistent data on $FROM"
+python3 -I "$T/bootstrap.py" "$(cat "$OUT/invite")" "$OUT/accounts"
+python3 -I "$T/verify_install.py" "$OUT/accounts"
+python3 -I "$T/persistence.py" seed "$OUT/accounts" "$OUT/persist.json"
+
+step "3. ./cloudy update with the $VERSION candidate package"
+deploy/package/build-package.sh "$VERSION" "$IMAGES" "$OUT/pkg" >/dev/null
+# The update itself runs the $FROM script (backup, version checks) which hands over to the $VERSION script.
+( cd "$INST" && CLOUDY_SKIP_PULL=1 ./cloudy update "$OUT/pkg/cloudy-server-v$VERSION.tar.gz" ) > "$OUT/update.log" 2>&1 \
+	|| { mask < "$OUT/update.log" | tail -n 40; exit 1; }
+mask < "$OUT/update.log" | tail -n 4
+[ "$(cat "$INST/VERSION")" = "$VERSION" ] || { echo "VERSION not updated"; exit 1; }
+ls -1d /srv/cloudy-backups/snapshots/cloudy-* >/dev/null || { echo "no pre-update backup"; exit 1; }
+echo "pre-update backup: $(ls -1d /srv/cloudy-backups/snapshots/cloudy-* | tail -n1)"
+
+step "4. after the update"
+python3 -I "$T/persistence.py" check "$OUT/accounts" "$OUT/persist.json"
+python3 -I "$T/verify_install.py" "$OUT/accounts"
+# Every running Cloudy container uses the candidate images.
+for svc in web edge transfer media office; do
+	id="$(dc ps -q "$svc")"; img="$(docker inspect -f '{{.Config.Image}}' "$id")"
+	[[ "$img" == *":$VERSION" ]] || { echo "$svc still runs $img"; exit 1; }
+done
+grep -q "^CLOUDY_TRUSTED_PROXIES=" "$INST/.env" || { echo "trusted proxies not set by the update"; exit 1; }
+[ "$(stat -c %u "/srv/cloudy-backups")" = 0 ] || { echo "backup root not root's after the update"; exit 1; }
+echo "containers on $VERSION images; trusted proxies $(sed -n 's/^CLOUDY_TRUSTED_PROXIES=//p' "$INST/.env"); backup root owned by root"
+bash "$T/security-regressions.sh" "$INST"
+( cd "$INST" && ./cloudy doctor ) | tail -n 3
+
+step "5. clean up for the fresh-installation scenario"
+dc down -v --remove-orphans >/dev/null 2>&1
+rm -rf /srv/cloudy /srv/cloudy-backups /srv/cloudy-storage/data "$WORK"
+docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E "^ghcr.io/diaa-hariri/cloudy-[a-z]+:$FROM$" | xargs -r docker image rm >/dev/null
+echo; echo "upgrade from $FROM to $VERSION passed"

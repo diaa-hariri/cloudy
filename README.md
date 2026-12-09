@@ -9,11 +9,11 @@ Cloudy is an independent, personal, non-commercial, self-hosted cloud. You insta
 machine you control; it keeps your photos, videos and documents in your own storage, with your own accounts,
 and nothing is sent to anyone else. There is no hosted Cloudy service and no subscription.
 
-> **Status: preview (v0.1.0).** The first public release. It is used and tested, but it is young software
+> **Status: preview (v0.1.1).** A security maintenance release of the first public release (v0.1.0 users: update now, see the release notes). It is used and tested, but it is young software
 > maintained by one person: keep independent backups and expect changes between releases.
 
 ![Cloudy Lens](docs/images/lens-photos-light-1440.webp)
-<sub>Screenshots with synthetic sample content, from the official website. Face recognition ("People") is not enabled in v0.1.0.</sub>
+<sub>Screenshots with synthetic sample content, from the official website. Face recognition ("People") is not enabled in this release.</sub>
 
 ## What it does
 
@@ -57,10 +57,10 @@ On a server with Docker installed, as root:
 
 ```bash
 mkdir -p /opt/cloudy && cd /opt/cloudy
-curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v0.1.0/cloudy-server-v0.1.0.tar.gz
-curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v0.1.0/cloudy-server-v0.1.0.tar.gz.sha256
-sha256sum -c cloudy-server-v0.1.0.tar.gz.sha256
-tar -xzf cloudy-server-v0.1.0.tar.gz && cd cloudy-server
+curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v0.1.1/cloudy-server-v0.1.1.tar.gz
+curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v0.1.1/cloudy-server-v0.1.1.tar.gz.sha256
+sha256sum -c cloudy-server-v0.1.1.tar.gz.sha256
+tar -xzf cloudy-server-v0.1.1.tar.gz && cd cloudy-server
 less cloudy                 # read what you are about to run
 sudo ./cloudy install
 ```

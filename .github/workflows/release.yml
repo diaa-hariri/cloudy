@@ -46,6 +46,7 @@ jobs:
         uses: ./.github/actions/build-and-test
         with:
           version: ${{ steps.v.outputs.version }}
+          upgrade-from: auto
 
       - name: Vulnerability scan (Trivy, HIGH and CRITICAL with a fix available)
         env:

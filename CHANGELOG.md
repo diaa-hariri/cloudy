@@ -3,7 +3,9 @@
 All notable changes to Cloudy Server. Versions follow [Semantic Versioning](https://semver.org); during the
 0.x preview a minor version may contain breaking changes, always stated here and in the release notes.
 
-## [Unreleased]
+## [0.1.1] - 2026-12-09
+
+Security maintenance release. Everyone running 0.1.0 should update. No application or database change.
 
 ### Security
 - `./cloudy` (run as root) no longer follows symbolic links inside folders the containers can write (storage,
@@ -12,11 +14,19 @@ All notable changes to Cloudy Server. Versions follow [Semantic Versioning](http
 - `X-Forwarded-For` / `X-Forwarded-Proto` are believed only from the bundled Caddy, or in `proxy` mode from
   `CLOUDY_TRUSTED_PROXIES` (default: the gateway); before, the gateway was always trusted, so in `caddy` mode a
   local user of the published port could forge a client address.
+- Restore checks the backup's configuration archive (no links) before stopping anything.
+- The backup folder belongs to root again (only `db/` is the dump container's).
 
 ### Fixed
 - `./cloudy update --check` reads the release list: GitHub's "latest" release ignores the 0.x pre-releases.
 
+### Tests
+- Real upgrade test from the published previous release (package and GHCR images) in CI and before every release.
+- Security regression tests for the fixes above (`tests/release/security-regressions.sh`).
+
 ## [0.1.0] - 2026-12-09
+
+> **Security notice:** 0.1.0 has the package vulnerabilities fixed in 0.1.1. Update to 0.1.1.
 
 First public release (preview).
 

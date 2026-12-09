@@ -13,4 +13,8 @@
 Every image except `cloudy-transfer` (built from scratch) gets its distribution's security updates in a final layer
 (`deploy/images/os-updates`), so a new release also picks up base-image fixes.
 
-Images are never rebuilt for an existing tag. A fix is a new version.
+Images are never rebuilt for an existing tag. A fix is a new version. Security fixes: [SECURITY-RELEASES.md](SECURITY-RELEASES.md).
+
+Before the fresh-installation scenario, CI and the release workflow install the newest published release older
+than the version under test (its real package and GHCR images) and update it to the candidate; then
+`tests/release/security-regressions.sh` runs.

@@ -35,7 +35,7 @@ run `sudo ./cloudy install`. The storage marker is updated for the new filesyste
 | Smart search and text in photos | `sudo ./cloudy ml enable` | Downloads about 1 GB of Apache-2.0 models from their publishers (checksums verified), starts two workers, indexes in the background. `ml disable` stops them. |
 | Offline place names | `sudo ./cloudy places` | GeoNames data (CC BY 4.0), about 30 MB. |
 | Detailed world map | manual | Lens shows a basic world map out of the box. Detailed OpenStreetMap tiles (several GB) can be placed in `$CLOUDY_DATA_DIR/maps`; documentation will follow. |
-| Face recognition | not available | No model with redistribution rights is shipped in v0.1.0. |
+| Face recognition | not available | No model with redistribution rights is shipped in this release. |
 | E-mail | not available | Invitation, activation and recovery links are shown to administrators. |
 
 ## Accounts and registration

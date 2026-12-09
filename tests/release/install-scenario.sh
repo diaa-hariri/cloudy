@@ -9,6 +9,7 @@
 # 4. every container recreated: data still there
 # 5. backup with stored files; the server is wiped completely (data, secrets, settings); a fresh install on the
 #    same machine; restore; original accounts and files work again
+# 5b. security regressions (tests/release/security-regressions.sh)
 # 6. update to a newer package (same images, higher version): backup, migrations, restart, data kept
 # 7. doctor
 # Secrets, passwords and invitation tokens are never printed.
@@ -74,6 +75,10 @@ fresh_install ""
 tail -n 3 "$OUT/restore.log"
 python3 -I "$T/persistence.py" check "$OUT/accounts" "$OUT/persist.json"
 python3 -I "$T/verify_install.py" "$OUT/accounts"
+
+step "5b. security regressions (symbolic links planted by a container, forged forwarded headers)"
+bash "$T/security-regressions.sh" "$INST" "$WORK/backup-copy"
+python3 -I "$T/persistence.py" check "$OUT/accounts" "$OUT/persist.json"
 
 step "6. update to a newer package"
 NEXT="${VERSION%%-*}"; NEXT="${NEXT%.*}.$(( ${NEXT##*.} + 1 ))-ci"

@@ -8,8 +8,8 @@ impact you expect. Do not access other people's data and do not test against ser
 the public demonstration server, beyond what is needed to show the problem.
 
 Cloudy is maintained by one person. You will get an acknowledgement as soon as possible; we then agree on a fix
-and a disclosure date together. Fixes are published as a new release, with a security note in the release notes
-and in the changelog. Reporters are credited if they wish.
+and a disclosure date together. Fixes are published as a new patch release, with a security note in the release notes,
+the changelog and a GitHub Security Advisory (process: [docs/SECURITY-RELEASES.md](docs/SECURITY-RELEASES.md)). Reporters are credited if they wish.
 
 ## Supported versions
 

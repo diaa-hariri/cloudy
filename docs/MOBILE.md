@@ -27,4 +27,4 @@ These steps are part of every release's automated test (tests/release/verify_ins
 
 | Cloudy Server | API | Native apps |
 |---|---|---|
-| 0.1.0 | v1 | none released yet (iPhone app in development) |
+| 0.1.0, 0.1.1 | v1 | none released yet (iPhone app in development) |

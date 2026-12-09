@@ -10,6 +10,11 @@ inputs:
   tag-prefix:
     description: Local image name prefix
     default: cloudy-local
+  upgrade-from:
+    description: >
+      Published release to upgrade from before the fresh-installation scenario ("auto": the newest published
+      release older than this version; empty: no upgrade test). Uses the real package and GHCR images.
+    default: ""
 outputs:
   images-env:
     description: Path of the images.env that names the tested local images
@@ -53,6 +58,26 @@ runs:
         done > "$f"
         docker image ls "$PREFIX/*"
         echo "images-env=$f" >> "$GITHUB_OUTPUT"
+    - name: Upgrade from the published release (real package and images)
+      if: inputs.upgrade-from != ''
+      shell: bash
+      env:
+        FROM: ${{ inputs.upgrade-from }}
+        VERSION: ${{ inputs.version }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        if [ "$FROM" = auto ]; then
+          FROM="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/diaa-hariri/cloudy/releases?per_page=50" \
+            | python3 -I -c 'import json, re, sys
+        cur = tuple(int(x) for x in sys.argv[1].split("-")[0].split("."))
+        vs = [r["tag_name"][1:] for r in json.load(sys.stdin) if not r["draft"] and re.fullmatch(r"v\d+\.\d+\.\d+", r["tag_name"])]
+        older = [v for v in vs if tuple(int(x) for x in v.split(".")) < cur]
+        print(max(older, key=lambda v: tuple(int(x) for x in v.split("."))) if older else "")' "$VERSION")"
+        fi
+        if [ -z "$FROM" ]; then echo "no published release older than $VERSION: upgrade test skipped"; exit 0; fi
+        echo "upgrade test: published $FROM -> $VERSION"
+        sudo -E env "PATH=$PATH" bash tests/release/upgrade-from-release.sh "$FROM" "${{ steps.build.outputs.images-env }}" "$VERSION"
     - name: Release scenario (fresh install, backup/restore, update)
       shell: bash
       run: sudo -E env "PATH=$PATH" bash tests/release/install-scenario.sh "${{ steps.build.outputs.images-env }}" "${{ inputs.version }}"
@@ -65,6 +90,9 @@ runs:
         echo "--- realtime authentication diagnostic"
         sudo -E env CLOUDY_CA_FILE=/srv/cloudy/caddy/data/caddy/pki/authorities/local/root.crt CLOUDY_URL=https://cloudy.test \
           python3 -I "$GITHUB_WORKSPACE/tests/release/diagnose-realtime.py" /opt/cloudy-ci/out/accounts /opt/cloudy-ci/cloudy-server || true
+        echo "--- upgrade test service logs (if it failed there)"
+        cd /opt/cloudy-upgrade/cloudy-server 2>/dev/null && sudo docker compose --project-directory . --env-file images.env --env-file .env --profile https logs --tail 200 \
+          | sed -E 's/(token=)[A-Za-z0-9_-]+/\1[masked]/g' || true
         echo "--- web application log (errors)"
         sudo find /srv/cloudy/sites -path '*logs*' -name '*.log' -newer /opt/cloudy-ci/cloudy-server/VERSION -exec grep -l . {} + 2>/dev/null \
           | while read -r f; do echo "== $f"; sudo grep -iE "error|traceback|exception" "$f" | tail -n 20; done || true

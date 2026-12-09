@@ -57,9 +57,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - name: Test version (VERSION file + -ci, so the upgrade from the published release is a real upgrade)
+        id: v
+        run: echo "version=$(cat VERSION)-ci" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/build-and-test
         with:
-          version: 0.0.0
+          version: ${{ steps.v.outputs.version }}
+          upgrade-from: auto
 
   arm64:
     name: ARM64 evaluation (not published)

@@ -9,7 +9,7 @@ body:
         Remove addresses, e-mail addresses, tokens and personal content from anything you paste.
   - type: input
     id: version
-    attributes: { label: Cloudy version, description: "Output of ./cloudy version", placeholder: "0.1.0" }
+    attributes: { label: Cloudy version, description: "Output of ./cloudy version", placeholder: "0.1.1" }
     validations: { required: true }
   - type: input
     id: system

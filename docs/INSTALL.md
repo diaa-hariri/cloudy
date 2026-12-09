@@ -1,6 +1,6 @@
 # Installing Cloudy Server
 
-This guide installs Cloudy Server v0.1.0 from its release package on a Linux server. It takes about
+This guide installs Cloudy Server v0.1.1 from its release package on a Linux server. It takes about
 15 minutes, most of it downloading container images (about 4 GB).
 
 ## 1. Prerequisites
@@ -20,10 +20,10 @@ This guide installs Cloudy Server v0.1.0 from its release package on a Linux ser
 
 ```bash
 sudo mkdir -p /opt/cloudy && cd /opt/cloudy
-sudo curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v0.1.0/cloudy-server-v0.1.0.tar.gz
-sudo curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v0.1.0/cloudy-server-v0.1.0.tar.gz.sha256
-sha256sum -c cloudy-server-v0.1.0.tar.gz.sha256        # must print: OK
-sudo tar -xzf cloudy-server-v0.1.0.tar.gz && cd cloudy-server
+sudo curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v0.1.1/cloudy-server-v0.1.1.tar.gz
+sudo curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v0.1.1/cloudy-server-v0.1.1.tar.gz.sha256
+sha256sum -c cloudy-server-v0.1.1.tar.gz.sha256        # must print: OK
+sudo tar -xzf cloudy-server-v0.1.1.tar.gz && cd cloudy-server
 ```
 
 The package contains `compose.yaml`, `images.env` (the container images of this release, pinned by digest),
