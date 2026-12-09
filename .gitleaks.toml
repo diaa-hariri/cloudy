@@ -1,0 +1,22 @@
+# Gitleaks configuration: default rules plus reviewed exceptions for synthetic test values.
+# Each exception is limited to one file AND one exact value (condition = "AND").
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic fixture password of the server unit tests (reviewed 2026-12-09)"
+condition = "AND"
+paths = ['''^server/apps/cloudy_core/cloudy_core/tests/utils\.py$''']
+regexes = ['''^Quiet-Orchard-7341-Lantern$''']
+
+[[allowlists]]
+description = "Throwaway registration password of the release test (registration is closed; reviewed 2026-12-09)"
+condition = "AND"
+paths = ['''^tests/release/verify_install\.py$''']
+regexes = ['''^Very-long-pass-123$''']
+
+[[allowlists]]
+description = "Object key (UUID) of a Go unit test, not a credential (reviewed 2026-12-09)"
+condition = "AND"
+paths = ['''^transfer/internal/media/contract_test\.go$''']
+regexes = ['''^01a24459-4b15-7073-827b-ade322246415$''']

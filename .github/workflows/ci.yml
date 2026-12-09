@@ -36,8 +36,8 @@ jobs:
           grep " gitleaks_${v}_linux_x64.tar.gz\$" "gitleaks_${v}_checksums.txt" | sha256sum -c -
           tar -xzf "gitleaks_${v}_linux_x64.tar.gz" gitleaks
           cd "$GITHUB_WORKSPACE"
-          "$RUNNER_TEMP/gitleaks" git --redact --verbose --no-banner --exit-code 1 .
-          "$RUNNER_TEMP/gitleaks" dir --redact --verbose --no-banner --exit-code 1 .
+          "$RUNNER_TEMP/gitleaks" git --config .gitleaks.toml --redact --verbose --no-banner --exit-code 1 .
+          "$RUNNER_TEMP/gitleaks" dir --config .gitleaks.toml --redact --verbose --no-banner --exit-code 1 .
       - name: Publication guard (private references, credentials, forbidden files)
         run: python3 -I tests/release/publication_guard.py .
       - name: ShellCheck
