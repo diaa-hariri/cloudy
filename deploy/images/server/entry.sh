@@ -31,8 +31,8 @@ role="${1:-web}"; shift || true
 # Python does, lazily): on a fresh or restarted Valkey the first socket of a signed-in user would be refused.
 # Create it before serving (Frappe's own function: set if absent, first writer wins). Never printed.
 ensure_socket_secret() {
-	local i
-	for i in $(seq 30); do
+	local _
+	for _ in $(seq 30); do
 		env/bin/python -c 'import frappe; frappe.init("cloudy.localhost", sites_path="sites"); from frappe.realtime import get_socketio_secret; get_socketio_secret()' \
 			>/dev/null 2>&1 && return 0
 		sleep 2
