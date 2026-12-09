@@ -45,7 +45,7 @@ runs:
         # Distribution security updates on top of each image (cloudy-transfer is FROM scratch: nothing to update).
         for i in server edge media office ml; do
           img="$PREFIX/cloudy-$i:$VERSION"; user="$(docker image inspect --format '{{.Config.User}}' "$img")"
-          docker build --pull=false --build-arg "BASE=$img" --build-arg "RUNAS=${user:-root}" -t "$img" deploy/images/os-updates
+          docker build --pull=false --build-arg "BASE=$img" --build-arg "RUNAS=${user:-root}" -t "$img" -f deploy/images/os-updates/Containerfile deploy/images/os-updates
         done
         f="$RUNNER_TEMP/images.env"
         for n in SERVER EDGE TRANSFER MEDIA OFFICE ML; do
