@@ -15,11 +15,14 @@ import frappe
 from cloudy_core import audit, mail
 from cloudy_core import settings as platform_settings
 from cloudy_core.api.router import ApiError, ApiRequest, ApiResponse, Route
-from cloudy_core.api.schema import BOOLEAN, EMAIL_FIELD, NAME_FIELD, obj, string
+from cloudy_core.api.schema import BOOLEAN, EMAIL_FIELD, NAME_FIELD, PASSWORD_FIELD, obj, string
 from cloudy_core.identity import accounts, invitations, sessions, tokens, twofactor
 from cloudy_core.settings import get_settings
 from cloudy_core.timeutil import to_iso, to_system
 
+# Access to every app an account can be given (D-189); ids of apps not installed are ignored.
+USER_APPS_FIELD = obj({a: BOOLEAN for a in ("lens", "drive", "basket", "agenda", "tempo")})
+# Server defaults for new accounts: Lens and Drive only (the other apps are always granted explicitly).
 APPS_FIELD = obj({"lens": BOOLEAN, "drive": BOOLEAN})
 PAGE_QUERY = {
 	"limit": {"type": "integer", "minimum": 1, "maximum": 200},
@@ -143,11 +146,9 @@ def revoke_user_sessions(request: ApiRequest):
 
 
 def reset_user_two_factor(request: ApiRequest):
-	user = _modifiable(request)
-	if twofactor.is_enabled(user):
-		twofactor.disable(user)
-		sessions.end_all(user, reason="two_factor_reset_by_admin")
-		audit.record("two_factor.reset_by_admin", subject=user)
+	from cloudy_core.identity import admin_policy
+
+	admin_policy.reset_account_two_factor(_modifiable(request), via="admin")
 	return ApiResponse(None, 204)
 
 
@@ -220,6 +221,38 @@ def update_platform_settings(request: ApiRequest):
 	return platform_settings.admin_view()
 
 
+def set_admin_two_factor(request: ApiRequest):
+	"""The administrators' 2FA policy, apart from the other settings: it needs the password (a fresh
+	reauthentication in this very request) and, from an administrator who uses 2FA, the authenticator code.
+	Turning it on is refused to an administrator who has not enrolled, who would lose administration at once."""
+	from cloudy_core.api.account import _confirm_password
+	from cloudy_core.api.auth import limit
+	from cloudy_core.identity import admin_policy
+
+	wanted = request.body["required"]
+	user = request.user
+	try:
+		_confirm_password(user, request.body["password"])
+	except ApiError as e:
+		if e.code == "wrong_password":
+			admin_policy.refuse("wrong_password", "settings", wanted)
+		raise
+	if twofactor.is_enabled(user):
+		limit("two-factor-confirm", user, 10, 600)
+		if not twofactor.verify(user, request.body.get("code") or ""):
+			admin_policy.refuse("invalid_code", "settings", wanted)
+			raise ApiError(403, "invalid_code", "Incorrect verification code")
+	elif wanted:
+		admin_policy.refuse("actor_without_two_factor", "settings", wanted)
+		raise ApiError(
+			409,
+			"two_factor_not_enabled",
+			"Turn on two-factor authentication for your own account before requiring it for administrators",
+		)
+	admin_policy.set_required(wanted, via="settings")
+	return platform_settings.admin_view()
+
+
 def list_audit_events(request: ApiRequest):
 	q = request.query
 	filters: dict = {}
@@ -287,7 +320,6 @@ SETTINGS_BODY = obj(
 		"min_password_length": {"type": "integer"},
 		"min_password_score": {"type": "integer", "minimum": 0, "maximum": 4},
 		"audit_retention_days": {"type": "integer"},
-		"admin_two_factor_required": BOOLEAN,
 		"share_links_enabled": BOOLEAN,
 		"share_link_max_days": {"type": "integer", "minimum": 0, "maximum": 3650},
 		"storage": obj(
@@ -355,7 +387,7 @@ ROUTES = (
 		access="admin",
 		summary="Create an account; returns a single-use activation link",
 		body=obj(
-			{"email": EMAIL_FIELD, "full_name": NAME_FIELD, "apps": APPS_FIELD, "admin": BOOLEAN},
+			{"email": EMAIL_FIELD, "full_name": NAME_FIELD, "apps": USER_APPS_FIELD, "admin": BOOLEAN},
 			("email", "full_name"),
 		),
 		status=201,
@@ -379,7 +411,7 @@ ROUTES = (
 			{
 				"full_name": NAME_FIELD,
 				"enabled": BOOLEAN,
-				"apps": APPS_FIELD,
+				"apps": USER_APPS_FIELD,
 				"admin": BOOLEAN,
 				"quota_bytes": {"type": "integer", "minimum": 0, "maximum": 1 << 50},
 			}
@@ -430,7 +462,7 @@ ROUTES = (
 		create_invitation,
 		access="admin",
 		summary="Invite someone; returns the single-use acceptance link",
-		body=obj({"email": EMAIL_FIELD, "apps": APPS_FIELD, "admin": BOOLEAN}, ("email",)),
+		body=obj({"email": EMAIL_FIELD, "apps": USER_APPS_FIELD, "admin": BOOLEAN}, ("email",)),
 		status=201,
 		errors=("account_exists", "invitations_disabled", "validation_error"),
 	),
@@ -452,6 +484,17 @@ ROUTES = (
 		summary="Change platform settings",
 		body=SETTINGS_BODY,
 		errors=("validation_error",),
+	),
+	Route(
+		"PUT",
+		"admin/settings/admin-two-factor",
+		set_admin_two_factor,
+		access="admin",
+		summary="Require two-factor authentication for administrators, or not (password, and code if enrolled)",
+		body=obj(
+			{"required": BOOLEAN, "password": PASSWORD_FIELD, "code": string(0, 12)}, ("required", "password")
+		),
+		errors=("wrong_password", "invalid_code", "two_factor_not_enabled", "rate_limited"),
 	),
 	Route(
 		"GET",

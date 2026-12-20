@@ -121,3 +121,39 @@ func TestMarkerAndAreas(t *testing.T) {
 		t.Fatal("missing marker accepted")
 	}
 }
+
+// Development and production share one disk: a guard bound to one installation refuses the other's storage root.
+func TestStorageIDBindsOneInstallation(t *testing.T) {
+	root := layout(t, testUUID)
+	g := newGuard(t, root, fakeFS(testUUID, 0, 1<<27))
+	g.ExpectStorageID("11111111-2222-4333-8444-555555555555")
+	if st := g.Check(); !st.Ready || !st.Writable {
+		t.Fatalf("own storage refused: %+v", st)
+	}
+	other := newGuard(t, root, fakeFS(testUUID, 0, 1<<27))
+	other.ExpectStorageID("99999999-2222-4333-8444-555555555555")
+	st := other.Check()
+	if st.Ready || st.Writable || st.Reason != "storage_unavailable" {
+		t.Fatalf("another installation's storage accepted: %+v", st)
+	}
+	if err := other.RequireWritable(1); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("writes allowed on another installation's storage: %v", err)
+	}
+}
+
+func TestReportsUsedAndReservedSpace(t *testing.T) {
+	fsid, _ := ExpectedFSID(testUUID)
+	statfs := func(_ string, st *syscall.Statfs_t) error {
+		// 1,000 blocks: 600 in use, 400 free of which 50 are kept for root.
+		*st = syscall.Statfs_t{Type: ext4SuperMagic, Bsize: 4096, Blocks: 1000, Bfree: 400, Bavail: 350}
+		st.Fsid.X__val = fsid
+		return nil
+	}
+	st := newGuard(t, layout(t, testUUID), statfs).Check()
+	if st.TotalBytes != 1000*4096 || st.UsedBytes != 600*4096 || st.ReservedBytes != 50*4096 || st.FreeBytes != 350*4096 {
+		t.Fatalf("unexpected space %+v", st)
+	}
+	if st.UsedBytes+st.ReservedBytes+st.FreeBytes != st.TotalBytes {
+		t.Fatal("used + reserved + free must equal the total")
+	}
+}

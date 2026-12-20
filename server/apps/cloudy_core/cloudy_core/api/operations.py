@@ -7,9 +7,10 @@ import json
 import os
 import platform
 import time
+from zoneinfo import ZoneInfo
 
 import frappe
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, get_datetime, get_system_timezone
 
 from cloudy_core import audit
 from cloudy_core.api.router import ApiError, ApiRequest, ApiResponse, Route
@@ -320,10 +321,14 @@ def maintenance(_request: ApiRequest):
 	from frappe.utils.scheduler import is_scheduler_disabled
 
 	from cloudy_core.settings import get_settings
-	from cloudy_core.storage import engine
+	from cloudy_core.storage import engine, holds
 
 	until = frappe.cache.get_value(engine.GC_PAUSE_KEY)
 	until = float(until) if until and float(until) > time.time() else None
+	active = holds.active()
+	if active:  # naive system-time values; the latest expiry is when the collector runs again
+		latest = get_datetime(active[0].expires_at).replace(tzinfo=ZoneInfo(get_system_timezone()))
+		until = max(until or 0, latest.timestamp())
 	blobs = dict(frappe.db.sql("select state, count(*) from `tabCloudy Blob` group by state"))
 	idle_hours = cint(get_settings().upload_idle_hours)
 	stale = frappe.db.sql(
@@ -334,6 +339,8 @@ def maintenance(_request: ApiRequest):
 	return {
 		"gc": {
 			"paused_until": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(until)) if until else None,
+			"held": engine.gc_held(),
+			"holds": holds.describe(),
 			"candidates": cint(blobs.get("gc_candidate")),
 			"quarantined": cint(blobs.get("quarantined")),
 			"releasing": cint(blobs.get("releasing")),

@@ -70,7 +70,7 @@ const userItems = computed(() => users.value.map((u) => ({ label: `${u.full_name
       <section class="rounded-xl bg-(--ui-bg) p-6 ring-1 ring-(--ui-border)">
         <h2 class="font-semibold text-(--ui-text-highlighted)">{{ $t('admin.imports.snapshots') }}</h2>
         <p class="mt-1 max-w-3xl text-sm text-(--ui-text-muted)">{{ $t('admin.imports.snapshotsHelp') }}</p>
-        <code class="mt-2 inline-block rounded bg-(--ui-bg-elevated) px-2 py-1 font-mono text-xs">./cloudy.sh lens-import-prepare &lt;{{ $t('admin.imports.immichEmail') }}&gt;</code>
+        <code class="mt-2 inline-block rounded bg-(--ui-bg-elevated) px-2 py-1 font-mono text-xs">./cloudy.sh lens-import-prepare &lt;{{ $t('admin.imports.immichEmail') }}&gt; &lt;library&gt; --manifest &lt;file&gt;</code>
         <p v-if="!data.importer_seen_at" class="mt-3 text-sm text-(--ui-warning)">{{ $t('admin.imports.importerSilent') }}</p>
         <p v-else-if="!data.snapshots.length" class="mt-3 text-sm text-(--ui-text-muted)">{{ $t('admin.imports.noSnapshots') }}</p>
         <ul v-else class="mt-4 divide-y divide-(--ui-border)">

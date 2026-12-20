@@ -30,7 +30,10 @@ FROM = "`tabLens Asset` a left join `tabCloudy Media Item` m on m.name = a.`blob
 
 def points(user: str) -> dict:
 	"""Every located, visible photo and video in compact rows for the map, with the counts that explain
-	what is not on it: [id, latitude, longitude, taken (epoch seconds), place index, video]."""
+	what is not on it: [id, latitude, longitude, taken (epoch seconds), place index, video]. Places are
+	[name, region, country, key]: names in the reader's language, the key stable (places.place_key)."""
+	from cloudy_core.storage import places as gazetteer
+
 	rows = frappe.db.sql(
 		f"""select a.name, {LAT} as lat, {LON} as lon, unix_timestamp(a.taken_at) as t,
 			{NAME} as name, {REGION} as region, {COUNTRY} as country, a.kind
@@ -44,8 +47,10 @@ def points(user: str) -> dict:
 		key = (name or "", region or "", country or "")
 		if key not in index:
 			index[key] = len(places)
-			places.append(list(key))
+			places.append({"name": key[0], "region": key[1], "country": key[2]})
 		out.append([asset, round(flt(lat), 5), round(flt(lon), 5), cint(t), index[key], int(kind == "video")])
+	keys = [gazetteer.place_key(p["country"], p["region"], p["name"]) for p in places]
+	gazetteer.localize(places)
 	counts = frappe.db.sql(
 		f"""select count(*), coalesce(sum({MODE} = 'removed'), 0), coalesce(sum({MODE} = 'set'), 0)
 		from {FROM} where {VISIBLE}""",
@@ -53,7 +58,7 @@ def points(user: str) -> dict:
 	)[0]
 	return {
 		"points": out,
-		"places": places,
+		"places": [[p["name"], p["region"], p["country"], k] for p, k in zip(places, keys, strict=True)],
 		"counts": {
 			"total": cint(counts[0]),
 			"located": len(out),
@@ -93,7 +98,10 @@ def _cover_links(user: str, ids: list[str]) -> dict[str, str]:
 
 
 def collections(user: str) -> dict:
-	"""Countries and places with their number of items and the newest item as cover."""
+	"""Countries and places with their number of items and the newest item as cover; places named in the
+	reader's language, with their stable key."""
+	from cloudy_core.storage import places as gazetteer
+
 	params = {"user": user}
 	countries = frappe.db.sql(
 		f"""select {COUNTRY} as country, count(*) as count,
@@ -113,12 +121,13 @@ def collections(user: str) -> dict:
 		as_dict=True,
 	)
 	links = _cover_links(user, [r.cover for r in countries] + [r.cover for r in cities])
-	return {
+	out = {
 		"countries": [
 			{"country": r.country, "count": cint(r.count), "thumb": links.get(r.cover)} for r in countries
 		],
 		"cities": [
 			{
+				"key": gazetteer.place_key(r.country, r.region, r.name),
 				"name": r.name,
 				"region": r.region or None,
 				"country": r.country,
@@ -131,6 +140,8 @@ def collections(user: str) -> dict:
 			for r in cities
 		],
 	}
+	gazetteer.localize(out["cities"])
+	return out
 
 
 def location(a, m) -> dict:

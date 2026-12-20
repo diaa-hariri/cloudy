@@ -86,7 +86,7 @@ def issue(user: str, title: str, entries: list[tuple[str, str]]) -> dict:
 def resolve(b: dict) -> dict:
 	"""Internal (transfer): the entries of an archive that are still readable, in order."""
 	from cloudy_core import links
-	from cloudy_core.storage import engine
+	from cloudy_core.storage import engine, layout
 
 	data = frappe.cache.get_value(KEY + b["id"])
 	if not data or data.get("user") != b["user"]:
@@ -95,7 +95,7 @@ def resolve(b: dict) -> dict:
 	rows = {
 		r.name: r
 		for r in frappe.db.sql(
-			"""select r.name, r.user, r.creation, b.state, b.object_key, b.size from `tabCloudy Object Ref` r
+			"""select r.name, r.user, r.creation, b.state, b.object_key, b.storage_path, b.size from `tabCloudy Object Ref` r
 			join `tabCloudy Blob` b on b.name = r.blob where r.name in %s""",
 			(tuple(refs),),
 			as_dict=True,
@@ -126,6 +126,7 @@ def resolve(b: dict) -> dict:
 		out.append(
 			{
 				"key": row.object_key,
+				"object_path": layout.effective(row.object_key, row.storage_path),
 				"size": cint(row.size),
 				"path": path,
 				"modified": int(row.creation.replace(tzinfo=zone).timestamp()) if row.creation else 0,

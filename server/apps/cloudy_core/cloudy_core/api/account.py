@@ -6,7 +6,7 @@ import zoneinfo
 
 import frappe
 
-from cloudy_core import audit, notifications
+from cloudy_core import audit, notifications, push
 from cloudy_core.api.auth import limit
 from cloudy_core.api.router import ApiError, ApiRequest, ApiResponse, Route
 from cloudy_core.api.schema import BOOLEAN, NAME_FIELD, PASSWORD_FIELD, obj, string
@@ -164,6 +164,33 @@ def revoke_device(request: ApiRequest):
 	return ApiResponse(None, 204)
 
 
+def _app_device(request: ApiRequest) -> str:
+	"""This request's device, when it is a native app's (push is for apps only)."""
+	device = frappe.session.data.get("cloudy_device")
+	if not device or not getattr(frappe.local, "cloudy_app_token", None):
+		raise ApiError(403, "app_only", "Only the Cloudy apps can receive lock-screen alerts")
+	return device
+
+
+def push_status(request: ApiRequest):
+	return {"available": push.enabled(), "registered": push.registered(_app_device(request))}
+
+
+def push_register(request: ApiRequest):
+	device = _app_device(request)
+	if not push.enabled():
+		raise ApiError(409, "push_unavailable", "Lock-screen alerts are not set up on this server")
+	if not push.register(request.user, device, request.body["token"], request.body["environment"]):
+		raise ApiError(400, "invalid_token", "Invalid push token")
+	audit.record("device.push_registered", subject=request.user, device=device)
+	return {"available": True, "registered": True}
+
+
+def push_unregister(request: ApiRequest):
+	push.unregister(_app_device(request))
+	return ApiResponse(None, 204)
+
+
 def revoke_all_devices(request: ApiRequest):
 	include_current = bool((request.body or {}).get("include_current", False))
 	current = frappe.session.data.get("cloudy_device")
@@ -180,9 +207,20 @@ def revoke_all_devices(request: ApiRequest):
 
 def delete_account(request: ApiRequest):
 	"""Self-service deletion: the password, and the 2FA code when 2FA is on, confirm it. The account is
-	disabled at once (this session ends too) and deleted after the grace period (account_deletion)."""
+	disabled at once (this session ends too) and deleted after the grace period (account_deletion).
+	An app confirms instead with an access token from a fresh sign-in on the server's page (OAuth max_age,
+	where the sign-in policy and 2FA applied): apps never ask for the password themselves."""
 	from cloudy_core import account_deletion
+	from cloudy_core.identity import oauth
 
+	if "password" not in (request.body or {}):
+		if not getattr(frappe.local, "cloudy_app_token", None):
+			raise ApiError(400, "password_required", "Confirm with your password")
+		if not oauth.recently_authenticated():
+			audit.record("account.reauthentication", "failure", subject=request.user, via="app")
+			raise ApiError(403, "reauthentication_required", "Sign in again to confirm it is you")
+		audit.record("account.reauthentication", "success", subject=request.user, via="app")
+		return ApiResponse(account_deletion.schedule(request.user, request.user), 202)
 	_confirm_password(request.user, request.body["password"])
 	if twofactor.is_enabled(request.user):
 		limit("two-factor-confirm", request.user, 10, 600)
@@ -199,8 +237,16 @@ ROUTES = (
 		delete_account,
 		status=202,
 		summary="Delete own account: disabled now, data deleted after the grace period",
-		body=obj({"password": PASSWORD_FIELD, "code": string(0, 12)}, ("password",)),
-		errors=("wrong_password", "invalid_code", "last_admin", "deletion_already_scheduled", "rate_limited"),
+		body=obj({"password": PASSWORD_FIELD, "code": string(0, 12)}, ()),
+		errors=(
+			"wrong_password",
+			"invalid_code",
+			"password_required",
+			"reauthentication_required",
+			"last_admin",
+			"deletion_already_scheduled",
+			"rate_limited",
+		),
 	),
 	Route(
 		"PATCH",
@@ -261,6 +307,35 @@ ROUTES = (
 		errors=("two_factor_not_enabled", "wrong_password", "invalid_code", "rate_limited"),
 	),
 	Route("GET", "account/devices", list_devices, summary="Devices of the account"),
+	Route(
+		"GET",
+		"account/devices/current/push",
+		push_status,
+		summary="Whether this app device receives lock-screen alerts (and whether the server can send them)",
+		errors=("app_only",),
+	),
+	Route(
+		"PUT",
+		"account/devices/current/push",
+		push_register,
+		summary="Register this app device's APNs token for lock-screen alerts",
+		body=obj(
+			{
+				"token": string(64, 200, pattern=r"^[0-9a-fA-F]+$"),
+				"environment": {"type": "string", "enum": ["development", "production"]},
+			},
+			("token", "environment"),
+		),
+		errors=("app_only", "push_unavailable", "invalid_token"),
+	),
+	Route(
+		"DELETE",
+		"account/devices/current/push",
+		push_unregister,
+		status=204,
+		summary="Stop lock-screen alerts on this app device",
+		errors=("app_only",),
+	),
 	Route(
 		"DELETE",
 		"account/devices/{device_id}",

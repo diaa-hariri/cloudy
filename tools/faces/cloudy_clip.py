@@ -39,7 +39,7 @@ WORKER = os.environ.get("HOSTNAME", "clip")[:64]
 LISTEN = int(os.environ.get("CLOUDY_CLIP_PORT", "3003"))
 VERSION = "1.1"
 # Job contract with Core (cloudy_core/storage/workers.py). 2: reports carry the pixel signature.
-CONTRACT = 2
+CONTRACT = 3
 SIGNATURE_SIDE = 32
 TASKS = ("clip",)
 DIM = 768
@@ -414,7 +414,7 @@ def serve(once: bool = False) -> None:
                     item.update(error=str(e)[:300], permanent=False)
                 except (RuntimeError, TimeoutError, OSError, ValueError) as e:
                     item.pop("embedding", None)
-                    item.update(error=str(e)[:300], permanent=True)
+                    item.update(error=str(e)[:300], permanent=not base.transient(e))
             elapsed = (time.monotonic() - started) * 1000
             stats.assets += 1
             stats.busy_ms += elapsed

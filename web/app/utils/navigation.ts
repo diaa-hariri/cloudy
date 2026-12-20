@@ -1,3 +1,4 @@
+import { intlLocale } from '~~/i18n/plurals'
 // Only same-origin paths are accepted as a return target (no open redirects). The target is parsed as a URL
 // rather than matched against a list of characters: a native app's authorization request carries
 // `redirect_uri=cloudy://oauth/callback` in its query, legal there, and must survive sign-in (N-017).
@@ -33,7 +34,7 @@ export function formatBytes(bytes: number, locale: string): string {
   }
   if (unit === 0 && locale.startsWith('en')) return `${Math.round(value)} B` // Intl says "7 byte"
   // French separates the unit with a narrow no-break space; the design sets sizes with a full one ("6,6 Go").
-  return new Intl.NumberFormat(locale, { style: 'unit', unit: units[unit], unitDisplay: 'short', maximumFractionDigits: unit ? 1 : 0 })
+  return new Intl.NumberFormat(intlLocale(locale), { style: 'unit', unit: units[unit], unitDisplay: 'short', maximumFractionDigits: unit ? 1 : 0 })
     .format(value)
     .replace(/\u202f/g, '\u00a0')
 }

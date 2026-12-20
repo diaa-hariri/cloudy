@@ -17,11 +17,13 @@ import uuid
 import frappe
 from frappe.utils import add_to_date, cint, flt, now_datetime
 
-from cloudy_core.storage import workers
+from cloudy_core.storage import layout, workers
 from cloudy_core.timeutil import to_system
 
 IMAGE_TYPES = re.compile(r"^image/(jpeg|png|gif|webp|heic|heif|avif|tiff|bmp)$")
-VIDEO_TYPES = re.compile(r"^video/(mp4|quicktime|webm|x-matroska|3gpp|x-m4v)$")
+VIDEO_TYPES = re.compile(
+	r"^video/(mp4|quicktime|webm|x-matroska|3gpp|x-m4v|x-msvideo|x-ms-wmv|x-ms-asf|mpeg)$"
+)
 VARIANTS = ("thumb", "preview", "play", "doc", "motion", "tile")
 # Office documents (Drive) get a PDF rendition from the office worker (LibreOffice, isolated).
 DOCUMENT_TYPES = {
@@ -41,8 +43,9 @@ MAX_DOCUMENT_BYTES = 100 << 20
 MAX_ATTEMPTS = 3
 LEASE_MINUTES = 10
 # Videos browsers cannot play get a converted copy (H.264/AAC, 1280 px) when they are at most this long;
-# conversion runs after all pending thumbnails, one job at a time.
-MAX_PLAY_SECONDS = 30 * 60
+# conversion runs after all pending thumbnails, one job at a time. Four hours covers DVD titles (VOB) and
+# long phone recordings (D-168); the disk guard and the job timeout (10 min + 4x the length) still apply.
+MAX_PLAY_SECONDS = 4 * 3600
 # Derived links stay identical for a whole bucket, so browsers can cache thumbnails across page
 # loads; a link is valid for one to two buckets and re-authorised on every request (see derived_link).
 LINK_BUCKET = 6 * 3600
@@ -99,6 +102,10 @@ MOTION_WHERE = """b.state = 'committed' and m.state = 'ready' and m.kind = 'vide
 	and (m.motion = 'pending' or (m.motion = 'processing' and m.motion_leased_until < %(now)s))"""
 MOTION_SECONDS = 10
 MOTION_LEASE_MINUTES = 10
+# Workers of contract 8 and later extend their conversion leases while ffmpeg progresses (D-170): a short
+# lease, so the job of a worker that died runs again soon.
+HEARTBEAT_CONTRACT = 8
+HEARTBEAT_LEASE_MINUTES = 15
 
 
 def claim(
@@ -112,17 +119,24 @@ def claim(
 	allowed = workers.check_in("media", worker, contract, tasks, version, lane)
 	if not allowed:
 		return []
+	heartbeat = cint(contract) >= HEARTBEAT_CONTRACT
 	return [
-		{**j, "contract": workers.task_contract("media", j["task"])} for j in _claim(limit, lane, allowed)
+		{**j, "contract": workers.task_contract("media", j["task"])}
+		for j in _claim(limit, lane, allowed, heartbeat)
 	]
 
 
-def _claim(limit: int, lane: str, allowed: set[str]) -> list[dict]:
+def _claim(limit: int, lane: str, allowed: set[str], heartbeat: bool = False) -> list[dict]:
 	now = now_datetime()
 	if lane == "play":
-		return _claim_play(now, allowed)
+		return _claim_play(now, allowed, heartbeat)
 	if lane == "doc":
-		return _claim_documents(now) if "doc" in allowed else []
+		jobs = _claim_documents(now) if "doc" in allowed else []
+		if not jobs and allowed & {"doctext", "docpages"}:  # PDFs read for apps (D-182, D-194)
+			from cloudy_core.storage import doctext
+
+			jobs = doctext.claim(now, allowed)
+		return jobs
 	if "derive" not in allowed:
 		return _claim_idle(now, allowed) if lane == "derive" else []
 	limit = max(1, min(cint(limit), 20))
@@ -137,7 +151,7 @@ def _claim(limit: int, lane: str, allowed: set[str]) -> list[dict]:
 		else None
 	)
 	rows = frappe.db.sql(
-		"""select m.name, m.object_key, m.kind, m.content_type, b.size
+		"""select m.name, m.object_key, b.storage_path, m.kind, m.content_type, b.size
 		from `tabCloudy Media Item` m join `tabCloudy Blob` b on b.name = m.name
 		where b.state = 'committed' and m.attempts < %(max)s and m.priority <= %(cap)s and m.kind <> 'document'
 			and (m.state = 'pending' or (m.state = 'processing' and m.leased_until < %(now)s))
@@ -162,6 +176,7 @@ def _claim(limit: int, lane: str, allowed: set[str]) -> list[dict]:
 			"job": r.name,
 			"task": "derive",
 			"object_key": r.object_key,
+			"object_path": layout.effective(r.object_key, r.storage_path),
 			"kind": r.kind,
 			"content_type": r.content_type,
 			"size": cint(r.size),
@@ -172,7 +187,7 @@ def _claim(limit: int, lane: str, allowed: set[str]) -> list[dict]:
 		return jobs
 	if lane == "derive":
 		return _claim_idle(now, allowed)
-	return _claim_play(now, allowed)
+	return _claim_play(now, allowed, heartbeat)
 
 
 def _claim_idle(now, allowed: set[str]) -> list[dict]:
@@ -184,6 +199,8 @@ def _claim_idle(now, allowed: set[str]) -> list[dict]:
 		jobs = _claim_motion(now)
 	if not jobs and "meta" in allowed:
 		jobs = _claim_meta(now)
+	if not jobs and "recolour" in allowed:  # last: a one-off refresh of older previews (D-181)
+		jobs = _claim_recolour(now)
 	return jobs
 
 
@@ -194,7 +211,7 @@ TILE_WHERE = """b.state = 'committed' and m.state = 'ready' and m.kind in ('imag
 
 def _claim_tile(now) -> list[dict]:
 	rows = frappe.db.sql(
-		f"""select m.name, m.object_key, m.kind, m.content_type, b.size
+		f"""select m.name, m.object_key, b.storage_path, m.kind, m.content_type, b.size
 		from `tabCloudy Media Item` m join `tabCloudy Blob` b on b.name = m.name
 		where {TILE_WHERE}
 		order by m.priority, m.creation desc limit 1 for update skip locked""",
@@ -212,12 +229,110 @@ def _claim_tile(now) -> list[dict]:
 			"job": r.name,
 			"task": "tile",
 			"object_key": r.object_key,
+			"object_path": layout.effective(r.object_key, r.storage_path),
 			"kind": r.kind,
 			"content_type": r.content_type,
 			"size": cint(r.size),
 		}
 		for r in rows
 	]
+
+
+# Refresh of previews made before contract 10 (D-181): the tile column carries it ("recolour" waiting,
+# "recolouring" leased), so the photo stays "ready" with its links meanwhile and nothing is analysed again.
+RECOLOUR_WHERE = """b.state = 'committed' and m.state = 'ready' and m.kind = 'image' and m.tile_attempts < %(max)s
+	and (m.tile = 'recolour' or (m.tile = 'recolouring' and m.tile_leased_until < %(now)s))"""
+RECOLOUR_LEASE_MINUTES = 5
+
+
+def _claim_recolour(now) -> list[dict]:
+	rows = frappe.db.sql(
+		f"""select m.name, m.object_key, b.storage_path, m.kind, m.content_type, b.size
+		from `tabCloudy Media Item` m join `tabCloudy Blob` b on b.name = m.name
+		where {RECOLOUR_WHERE}
+		order by m.creation desc limit 1 for update skip locked""",
+		{"max": MAX_ATTEMPTS, "now": now},
+		as_dict=True,
+	)
+	for r in rows:
+		frappe.db.sql(
+			"""update `tabCloudy Media Item` set tile = 'recolouring', tile_leased_until = %s,
+			tile_attempts = tile_attempts + 1 where name = %s""",
+			(add_to_date(now, minutes=RECOLOUR_LEASE_MINUTES), r.name),
+		)
+	return [
+		{
+			"job": r.name,
+			"task": "recolour",
+			"object_key": r.object_key,
+			"object_path": layout.effective(r.object_key, r.storage_path),
+			"kind": r.kind,
+			"content_type": r.content_type,
+			"size": cint(r.size),
+		}
+		for r in rows
+	]
+
+
+# sRGB under the names cameras, phones and editors give it: those previews were already right.
+SRGB_NAMES = (
+	"sRGB",
+	"sRGB IEC61966-2.1",
+	"sRGB IEC61966-2-1 black scaled",
+	"sRGB built-in",
+	"sRGB v4 ICC preference perceptual intent beta",
+	"IEC 61966-2-1 Default RGB Colour Space - sRGB",
+)
+RECOLOUR_CANDIDATES = """kind = 'image' and state = 'ready' and coalesce(tile, '') in ('', 'ready', 'failed')
+	and coalesce(json_unquote(json_extract(nullif(exif, ''), '$.color_profile')), '') not in %(srgb)s
+	and (%(before)s is null or modified < %(before)s)"""
+
+
+def queue_recolour(
+	before: str | None = None, limit: int = 1_000_000, dry_run: bool = True, items: list[str] | None = None
+) -> dict:
+	"""Photos whose stored colour profile is not sRGB and whose previews predate contract 10 (`before`: when
+	contract-10 workers started; items processed later are already right). With dry_run (the default), only
+	counts. `items` limits it to those media items (a rehearsal on a few photos). Each queued photo is read
+	once by an idle thumbnail lane; nothing is analysed again."""
+	args = {"before": before or None, "srgb": ("", *SRGB_NAMES), "items": tuple(items or ()) or ("",)}
+	where = RECOLOUR_CANDIDATES + (" and name in %(items)s" if items else "")
+	count = cint(frappe.db.sql(f"select count(*) from `tabCloudy Media Item` where {where}", args)[0][0])
+	profiles = frappe.db.sql(
+		f"""select json_unquote(json_extract(exif, '$.color_profile')) p, count(*) n from `tabCloudy Media Item`
+		where {where} group by p order by n desc limit 10""",
+		args,
+	)
+	queued = 0
+	if not dry_run:
+		frappe.db.sql(
+			f"""update `tabCloudy Media Item` set tile = 'recolour', tile_attempts = 0, tile_leased_until = null
+			where {where} limit %(limit)s""",
+			{**args, "limit": cint(limit)},
+		)
+		queued = min(count, cint(limit))
+	waiting = cint(
+		frappe.db.sql(
+			"select count(*) from `tabCloudy Media Item` where tile in ('recolour', 'recolouring')"
+		)[0][0]
+	)
+	return {
+		"candidates": count,
+		"queued": queued,
+		"waiting": waiting,
+		"profiles": [list(r) for r in profiles],
+	}
+
+
+def recolour_done(job: str, placeholder: str | None = None) -> None:
+	row = frappe.db.sql("select tile from `tabCloudy Media Item` where name = %s for update", job)
+	if not row or row[0][0] != "recolouring":
+		return
+	values = {"tile": "ready", "tile_leased_until": None}
+	if placeholder:
+		values["thumbhash"] = placeholder
+	frappe.db.set_value("Cloudy Media Item", job, values, update_modified=False)
+	# No media-ready notification: the same picture, so apps must not analyse it again.
 
 
 def tile_done(job: str, placeholder: str | None = None) -> None:
@@ -268,13 +383,13 @@ META_KEYS = frozenset(
 	creator_tool create_date modify_date date_original offset color_space color_profile bit_depth jpeg_quality
 	rating description orientation file_type mime_type altitude compression live_id container bit_rate
 	video_codec video_profile pixel_format video_width video_height frame_rate video_bit_rate audio_codec
-	audio_channels""".split()
+	audio_channels signals video_marks encoder""".split()
 )
 
 
 def _claim_meta(now) -> list[dict]:
 	rows = frappe.db.sql(
-		f"""select m.name, m.object_key, m.kind, m.content_type, b.size
+		f"""select m.name, m.object_key, b.storage_path, m.kind, m.content_type, b.size
 		from `tabCloudy Media Item` m join `tabCloudy Blob` b on b.name = m.name
 		where {META_WHERE}
 		order by m.priority, m.creation desc limit 1 for update skip locked""",
@@ -292,6 +407,7 @@ def _claim_meta(now) -> list[dict]:
 			"job": r.name,
 			"task": "meta",
 			"object_key": r.object_key,
+			"object_path": layout.effective(r.object_key, r.storage_path),
 			"kind": r.kind,
 			"content_type": r.content_type,
 			"size": cint(r.size),
@@ -342,9 +458,22 @@ def queue_meta(limit: int = 1_000_000) -> int:
 	return min(count, cint(limit))
 
 
+def queue_video_signals(limit: int = 1_000_000) -> int:
+	"""Read again the metadata of videos read before contract 9, which lack source marks (container headers
+	only: a few milliseconds per video). Idempotent: videos already read with signals are left alone."""
+	where = """kind = 'video' and state = 'ready' and meta in ('ready', 'failed')
+		and (exif is null or exif not like '%%"signals":%%')"""
+	count = cint(frappe.db.sql(f"select count(*) from `tabCloudy Media Item` where {where}")[0][0])
+	frappe.db.sql(
+		f"update `tabCloudy Media Item` set meta = 'pending', meta_attempts = 0 where {where} limit %s",
+		cint(limit),
+	)
+	return min(count, cint(limit))
+
+
 def _claim_documents(now) -> list[dict]:
 	rows = frappe.db.sql(
-		"""select m.name, m.object_key, m.content_type, b.size
+		"""select m.name, m.object_key, b.storage_path, m.content_type, b.size
 		from `tabCloudy Media Item` m join `tabCloudy Blob` b on b.name = m.name
 		where b.state = 'committed' and m.kind = 'document' and m.attempts < %(max)s
 			and (m.state = 'pending' or (m.state = 'processing' and m.leased_until < %(now)s))
@@ -363,6 +492,7 @@ def _claim_documents(now) -> list[dict]:
 			"job": r.name,
 			"task": "doc",
 			"object_key": r.object_key,
+			"object_path": layout.effective(r.object_key, r.storage_path),
 			"kind": "document",
 			"content_type": r.content_type,
 			"size": cint(r.size),
@@ -399,7 +529,7 @@ def _min_priority(where: str, now):
 
 def _claim_motion(now) -> list[dict]:
 	rows = frappe.db.sql(
-		f"""select m.name, m.object_key, m.content_type, m.duration, b.size
+		f"""select m.name, m.object_key, b.storage_path, m.content_type, m.duration, b.size
 		from `tabCloudy Media Item` m join `tabCloudy Blob` b on b.name = m.name
 		where {MOTION_WHERE}
 		order by m.priority, m.creation desc limit 1 for update skip locked""",
@@ -417,6 +547,7 @@ def _claim_motion(now) -> list[dict]:
 			"job": r.name,
 			"task": "motion",
 			"object_key": r.object_key,
+			"object_path": layout.effective(r.object_key, r.storage_path),
 			"kind": "video",
 			"content_type": r.content_type,
 			"size": cint(r.size),
@@ -426,7 +557,7 @@ def _claim_motion(now) -> list[dict]:
 	]
 
 
-def _claim_play(now, allowed: set[str]) -> list[dict]:
+def _claim_play(now, allowed: set[str], heartbeat: bool = False) -> list[dict]:
 	"""The conversion lane: hover previews and playback copies, more urgent work first; at equal
 	priority they take turns, so neither waits for the whole backlog of the other."""
 	motion = _min_priority(MOTION_WHERE, now) if "motion" in allowed else None
@@ -440,7 +571,7 @@ def _claim_play(now, allowed: set[str]) -> list[dict]:
 			if jobs:
 				return jobs
 	rows = frappe.db.sql(
-		f"""select m.name, m.object_key, m.content_type, m.duration, b.size
+		f"""select m.name, m.object_key, b.storage_path, m.content_type, m.duration, b.size
 		from `tabCloudy Media Item` m join `tabCloudy Blob` b on b.name = m.name
 		where {PLAY_WHERE}
 		order by m.priority, m.creation limit 1 for update skip locked""",
@@ -451,13 +582,21 @@ def _claim_play(now, allowed: set[str]) -> list[dict]:
 		frappe.db.sql(
 			"""update `tabCloudy Media Item` set playback = 'processing', play_leased_until = %s,
 			play_attempts = play_attempts + 1, modified = %s where name = %s""",
-			(add_to_date(now, minutes=play_lease_minutes(flt(r.duration))), now, r.name),
+			(
+				add_to_date(
+					now,
+					minutes=HEARTBEAT_LEASE_MINUTES if heartbeat else play_lease_minutes(flt(r.duration)),
+				),
+				now,
+				r.name,
+			),
 		)
 	return [
 		{
 			"job": r.name,
 			"task": "play",
 			"object_key": r.object_key,
+			"object_path": layout.effective(r.object_key, r.storage_path),
 			"kind": "video",
 			"content_type": r.content_type,
 			"size": cint(r.size),
@@ -467,8 +606,29 @@ def _claim_play(now, allowed: set[str]) -> list[dict]:
 	]
 
 
+def extend(job: str, task: str) -> bool:
+	"""A worker's conversion is progressing: its lease runs HEARTBEAT_LEASE_MINUTES from now. Only a job
+	still processing is extended (one released, finished or taken over meanwhile is left alone)."""
+	cols = {"play": RELEASE_COLUMNS["play"], "motion": RELEASE_COLUMNS["motion"]}.get(task)
+	if not cols:
+		return False
+	state, _attempts, lease = cols
+	now = now_datetime()
+	frappe.db.sql(
+		f"""update `tabCloudy Media Item` set `{lease}` = %s where name = %s and `{state}` = 'processing'
+		and `{lease}` >= %s""",
+		(add_to_date(now, minutes=HEARTBEAT_LEASE_MINUTES), job, now),
+	)
+	return bool(
+		frappe.db.sql(
+			f"select 1 from `tabCloudy Media Item` where name = %s and `{state}` = 'processing' and `{lease}` > %s",
+			(job, now),
+		)
+	)
+
+
 def play_lease_minutes(duration: float) -> int:
-	"""The worker's conversion timeout (10 min + 4x the duration) plus a margin."""
+	"""Contract-7 workers: their fixed conversion timeout (10 min + 4x the duration) plus a margin."""
 	return 15 + math.ceil(4 * max(0.0, duration) / 60)
 
 
@@ -599,6 +759,18 @@ def release(job: str, task: str, worker: str = "", lane: str = "") -> None:
 	"""A worker gave a job back unprocessed (it does not implement the task or its contract): the job
 	waits for a compatible worker, and the attempt it was charged is returned. Nothing was written."""
 	workers.refused("media", worker, lane, task)
+	if task == "doctext":
+		from cloudy_core.storage import doctext
+
+		doctext.release(job)
+		return
+	if task == "recolour":
+		frappe.db.sql(
+			"""update `tabCloudy Media Item` set tile = 'recolour', tile_attempts = greatest(tile_attempts - 1, 0),
+			tile_leased_until = null where name = %s and tile = 'recolouring'""",
+			job,
+		)
+		return
 	cols = RELEASE_COLUMNS.get(task)
 	if not cols:
 		return
@@ -611,6 +783,26 @@ def release(job: str, task: str, worker: str = "", lane: str = "") -> None:
 
 
 def failed(job: str, error: str, permanent: bool, task: str = "derive") -> None:
+	if task == "doctext":
+		from cloudy_core.storage import doctext
+
+		doctext.failed(job, permanent)
+		return
+	if task == "recolour":  # the earlier previews stay; after the last attempt the photo is left as it was
+		row = frappe.db.sql(
+			"select tile, tile_attempts from `tabCloudy Media Item` where name = %s for update",
+			job,
+			as_dict=True,
+		)
+		if row and row[0].tile == "recolouring":
+			final = permanent or cint(row[0].tile_attempts) >= MAX_ATTEMPTS
+			frappe.db.set_value(
+				"Cloudy Media Item",
+				job,
+				{"tile": "ready" if final else "recolour", "tile_leased_until": None},
+				update_modified=False,
+			)
+		return
 	if task == "tile":
 		row = frappe.db.sql(
 			"select tile, tile_attempts from `tabCloudy Media Item` where name = %s for update",

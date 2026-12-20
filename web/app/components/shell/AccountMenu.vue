@@ -54,9 +54,10 @@ async function leave() {
       v-if="compact"
       type="button"
       class="grid size-11 shrink-0 place-items-center rounded-full bg-(image:--cloudy-avatar-gradient) text-sm font-semibold text-white shadow-[0_6px_14px_var(--cloudy-shadow)]"
-      :aria-label="`${session.user.full_name}, ${$t('nav.menu')}`"
     >
-      {{ initials }}
+      <!-- Named by its content (no aria-label): the initials are shown, the full name is announced. -->
+      <span aria-hidden="true">{{ initials }}</span>
+      <span class="sr-only">{{ `${session.user.full_name}, ${$t('nav.menu')}` }}</span>
     </button>
     <button
       v-else

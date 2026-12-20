@@ -64,7 +64,11 @@ const sharedWith = computed(() => {
 const rows = computed(() => [
   { icon: props.item.kind === 'folder' ? 'i-lucide-folder' : 'i-lucide-file', title: props.item.kind === 'file' ? `${typeLabel.value}` : typeLabel.value, hint: props.item.kind === 'file' ? f.bytes(props.item.size) : t('drive.details.created', { when: f.short(props.item.created_at) }) },
   ...(location.value ? [{ icon: 'i-lucide-folder-open', title: location.value, hint: t('drive.details.location') }] : []),
-  { icon: 'i-lucide-clock', title: f.short(props.item.updated_at), hint: props.item.updated_by ? t('drive.details.changedBy', { name: props.item.updated_by }) : t('drive.columns.updated') },
+  // The file's own dates (D-176), when known, then when it last changed in Drive.
+  ...(props.item.kind === 'file' && props.item.file_modified_at ? [{ icon: 'i-lucide-file-clock', title: f.short(props.item.file_modified_at), hint: t('drive.details.fileModified') }] : []),
+  ...(props.item.kind === 'file' && props.item.file_created_at ? [{ icon: 'i-lucide-calendar', title: f.short(props.item.file_created_at), hint: t('drive.details.fileCreated') }] : []),
+  { icon: 'i-lucide-clock', title: f.short(props.item.updated_at), hint: props.item.updated_by ? t('drive.details.changedBy', { name: props.item.updated_by }) : t('drive.details.changedInDrive') },
+  ...(props.item.source_kind === 'scan' ? [{ icon: 'i-lucide-scan-line', title: t('drive.details.scanned'), hint: t('drive.details.source') }] : []),
   { icon: 'i-lucide-users', title: owner.value, hint: sharedWith.value },
   ...(props.item.trashed ? [{ icon: 'i-lucide-trash-2', title: f.short(props.item.trashed_at), hint: t('drive.columns.trashed') }] : []),
 ])

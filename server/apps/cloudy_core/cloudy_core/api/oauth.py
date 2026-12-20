@@ -3,6 +3,8 @@ from the signed-in web app, token exchange and refresh, revocation."""
 
 from __future__ import annotations
 
+import frappe
+
 from cloudy_core.api.router import ApiRequest, ApiResponse, Route
 from cloudy_core.api.schema import obj, string
 from cloudy_core.identity import oauth
@@ -38,6 +40,8 @@ def approve(r: ApiRequest):
 			b.get("code_challenge_method", ""),
 			b.get("state"),
 			b.get("device_name"),
+			max_age=b.get("max_age"),
+			authenticated_at=(frappe.session.data or {}).get("cloudy_authenticated_at"),
 		)
 	except oauth.OAuthError as e:
 		return _oauth_error(e, browser=True)
@@ -59,6 +63,13 @@ def token(r: ApiRequest):
 	except oauth.OAuthError as e:
 		return _oauth_error(e)
 	return ApiResponse(result, 200, NO_STORE)
+
+
+def companion(r: ApiRequest):
+	try:
+		return ApiResponse(oauth.companion((r.body or {}).get("purpose") or "files"), 200, NO_STORE)
+	except oauth.OAuthError as e:
+		return _oauth_error(e)
 
 
 def revoke(r: ApiRequest):
@@ -83,6 +94,9 @@ ROUTES = (
 				"response_type": ANY,
 				# OpenID: preferred interface languages, used by the web sign-in page only.
 				"ui_locales": ANY,
+				# OpenID max_age (fresh sign-in required) and what it is for, shown on the consent page.
+				"max_age": ANY,
+				"intent": ANY,
 			}
 		),
 		summary="Check an authorization request before asking for consent",
@@ -99,6 +113,8 @@ ROUTES = (
 				"code_challenge_method": string(1, 10),
 				"state": string(0, 500),
 				"device_name": string(0, 80),
+				# OpenID max_age: the web sign-in must be this recent (fresh sign-in, e.g. account deletion).
+				"max_age": {"type": "integer", "minimum": 1, "maximum": 600},
 			},
 			("client_id", "redirect_uri", "code_challenge"),
 		),
@@ -116,6 +132,13 @@ ROUTES = (
 			}
 		),
 		summary="Exchange a code (PKCE) or a refresh token for tokens",
+	),
+	Route(
+		"POST",
+		"oauth/companion",
+		companion,
+		body=obj({"purpose": {"type": "string", "enum": ["files", "share"]}}),
+		summary="Tokens of another family for an extension of this app on the same device (Files, share)",
 	),
 	Route(
 		"POST",

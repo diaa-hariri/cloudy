@@ -10,3 +10,6 @@ cloudy_core.patches.v0_5.load_places
 cloudy_core.patches.v0_6.queue_full_metadata
 cloudy_core.patches.v0_6.queue_gallery_tiles
 cloudy_core.patches.v0_7.queue_placeholders
+cloudy_core.patches.v0_8.load_place_names
+cloudy_core.patches.v0_9.retry_media_failures
+cloudy_core.patches.v0_10.retry_conversions

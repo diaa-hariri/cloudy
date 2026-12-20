@@ -6,7 +6,7 @@ import type { LensPlaceCard } from '~/utils/types'
 // by country, region and name together, so two Saint-Juliens stay two places.
 definePageMeta({ layout: 'app' })
 const { t, locale } = useI18n()
-useHead({ title: () => `${t('lens.explore.places')} · Lens` })
+useHead({ title: () => `${t('lens.explore.places')} · ${t('apps.lens.name')}` })
 const lens = useLens()
 const countryName = useCountryName()
 const places = ref<LensPlaceCard[] | null>(null)
@@ -20,6 +20,7 @@ async function load() {
   }
 }
 onMounted(load)
+watch(locale, load) // names come in the interface language
 
 const grouping = useCookie<'none' | 'country'>('cloudy_lens_places_group', { default: () => 'none', sameSite: 'strict', maxAge: 60 * 60 * 24 * 365 })
 const query = ref('')
@@ -30,7 +31,7 @@ const shown = computed(() => {
   const q = fold(query.value.trim())
   return (places.value ?? [])
     .filter((p) => !country.value || (p.country || '-') === country.value)
-    .filter((p) => !q || fold(`${p.name} ${p.region} ${countryName(p.country)} ${p.country}`).includes(q))
+    .filter((p) => !q || fold(`${p.name} ${p.region} ${p.original_name ?? ''} ${p.original_region ?? ''} ${countryName(p.country)} ${p.country}`).includes(q))
     .sort((a, b) => collator.value.compare(a.name, b.name) || collator.value.compare(a.region, b.region))
 })
 const countries = computed(() => {

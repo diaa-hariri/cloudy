@@ -26,6 +26,10 @@ from cloudy_core import audit
 
 ACCESS_PREFIX, REFRESH_PREFIX = "cat_", "crt_"
 CODE_SECONDS, ACCESS_SECONDS, REFRESH_DAYS = 60, 3600, 30
+# Fresh sign-in proof (OIDC max_age / auth_time): consent may ask that the web sign-in be at most this old,
+# and the tokens it yields then prove it for REAUTH_SECONDS (account deletion from an app, never a password
+# in the app). Kept in the cache only, keyed by token hashes.
+MAX_AGE_LIMIT, REAUTH_SECONDS = 600, 600
 CHALLENGE = re.compile(r"^[A-Za-z0-9_-]{43,128}$")
 VERIFIER = re.compile(r"^[A-Za-z0-9._~-]{43,128}$")
 DEFAULT_CLIENT = {
@@ -113,13 +117,25 @@ def authorize(
 	method: str,
 	state: str | None,
 	device_name: str | None,
+	max_age: int | None = None,
+	authenticated_at: str | None = None,
 ) -> str:
-	"""After consent: a single-use code bound to the client, redirect URI and PKCE challenge."""
+	"""After consent: a single-use code bound to the client, redirect URI and PKCE challenge. With `max_age`,
+	the web sign-in (`authenticated_at`) must be at most that many seconds old (else `login_required`: the
+	web app signs in again first), and the code carries that sign-in time to the tokens."""
 	from cloudy_core.identity import accounts
 
 	check_request(client_id, redirect_uri, challenge, method)
 	if not accounts.can_sign_in(user):
 		raise OAuthError("access_denied", "This account cannot sign in", 403)
+	auth_time = None
+	if max_age is not None:
+		if not 0 < max_age <= MAX_AGE_LIMIT:
+			raise OAuthError("invalid_request", f"max_age must be between 1 and {MAX_AGE_LIMIT} seconds")
+		signed_in = get_datetime(authenticated_at) if authenticated_at else None
+		if not signed_in or (now_datetime() - signed_in.replace(tzinfo=None)).total_seconds() > max_age:
+			raise OAuthError("login_required", "Sign in again to confirm it is you", 401)
+		auth_time = signed_in.replace(tzinfo=None).isoformat()
 	code = secrets.token_urlsafe(32)
 	_insert(
 		"code",
@@ -131,7 +147,11 @@ def authorize(
 		redirect_uri=redirect_uri,
 		device_name=(device_name or "")[:80],
 	)
-	audit.record("oauth.authorized", subject=user, client=client_id)
+	if auth_time:
+		frappe.cache.set_value(
+			f"cloudy:oauth:auth_time:{_hash(code)}", auth_time, expires_in_sec=CODE_SECONDS
+		)
+	audit.record("oauth.authorized", subject=user, client=client_id, reauthenticated=bool(auth_time))
 	query = {"code": code, **({"state": state} if state else {})}
 	parts = urlsplit(redirect_uri)
 	return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), ""))
@@ -209,7 +229,18 @@ def exchange_code(client_id: str, code: str, redirect_uri: str, verifier: str) -
 	)
 	epoch = cint(accounts.get_account(row.user).session_epoch)
 	audit.record("oauth.tokens_issued", subject=row.user, client=client_id, device=device)
-	return _issue(row.user, client_id, device, family, epoch)
+	issued = _issue(row.user, client_id, device, family, epoch)
+	auth_time = frappe.cache.get_value(f"cloudy:oauth:auth_time:{_hash(code)}")
+	if auth_time:
+		frappe.cache.delete_value(f"cloudy:oauth:auth_time:{_hash(code)}")
+		frappe.cache.set_value(
+			f"cloudy:oauth:reauth:{_hash(issued['access_token'])}", auth_time, expires_in_sec=REAUTH_SECONDS
+		)
+		# OpenID Connect: seconds since the epoch (UTC); the cache keeps naive system time for comparisons.
+		from cloudy_core.timeutil import system_zone
+
+		issued["auth_time"] = int(get_datetime(auth_time).replace(tzinfo=system_zone()).timestamp())
+	return issued
 
 
 def _revoke_device_of_family(family: str, reason: str) -> None:
@@ -248,6 +279,46 @@ def refresh(client_id: str, token: str) -> dict:
 	return _issue(row.user, client_id, row.device, row.family, cint(row.epoch))
 
 
+COMPANION_PURPOSES = ("files", "share")
+
+
+def companion(purpose: str = "files") -> dict:
+	"""Tokens of another family for an extension of the signed-in app on the same device: the app and each
+	extension then never rotate the same refresh token, which reuse detection would treat as a stolen token.
+	One family per purpose: "files" (the Files integration; plain family ids, as before) and "share" (the share
+	extension; family ids "share:<uuid>", which refreshing keeps). Called with the app's access token only;
+	bound to the same user, device and session epoch, so signing the app out or revoking the device ends them
+	all. A new grant replaces the device's earlier companion family of the same purpose."""
+	if purpose not in COMPANION_PURPOSES:
+		raise OAuthError("invalid_request", "Unknown companion purpose", status=400)
+	row = getattr(frappe.local, "cloudy_app_token", None)
+	if not row or not row.family or not _live(row):
+		raise OAuthError("invalid_grant", "An app access token is required", status=403)
+	# Only the app's own family, the device's oldest live one, may ask: a companion asking would revoke the app.
+	first = frappe.db.sql(
+		"""select family from `tabCloudy App Token` where device = %s and family in %s
+		group by family order by min(creation) limit 1""",
+		(row.device, tuple(live_families(row.device)) or ("",)),
+	)
+	if first and first[0][0] != row.family:
+		raise OAuthError("invalid_grant", "Only the app's own tokens can ask for a companion", status=403)
+	same_purpose = "family like 'share:%%'" if purpose == "share" else "family not like 'share:%%'"
+	frappe.db.sql(
+		f"""update `tabCloudy App Token` set revoked_at = %s
+		where device = %s and family <> %s and revoked_at is null and {same_purpose}""",
+		(now_datetime(), row.device, row.family),
+	)
+	audit.record("oauth.companion_issued", subject=row.user, device=row.device, purpose=purpose)
+	family = str(uuid.uuid4())
+	return _issue(
+		row.user,
+		row.client_id,
+		row.device,
+		f"share:{family}" if purpose == "share" else family,
+		cint(row.epoch),
+	)
+
+
 def revoke_token(token: str) -> None:
 	"""RFC 7009: signs the app's device out; unknown tokens are ignored."""
 	kind = "access" if (token or "").startswith(ACCESS_PREFIX) else "refresh"
@@ -270,6 +341,7 @@ def authenticate_request() -> None:
 		cloudy_device=row.device, cloudy_epoch=cint(row.epoch), cloudy_app_family=row.family
 	)
 	frappe.local.cloudy_app_token = row
+	frappe.local.cloudy_app_token_hash = _hash(header[7:].strip())
 	from cloudy_core.identity import sessions
 
 	sessions.touch(row.device)
@@ -281,12 +353,24 @@ def carry_current(epoch: int) -> bool:
 	row = getattr(frappe.local, "cloudy_app_token", None)
 	if not row:
 		return False
+	# The device's companion family (its Files extension) stays with it.
 	frappe.db.sql(
-		"update `tabCloudy App Token` set epoch = %s where family = %s and revoked_at is null",
-		(epoch, row.family),
+		"update `tabCloudy App Token` set epoch = %s where device = %s and revoked_at is null",
+		(epoch, row.device),
 	)
 	frappe.session.data.cloudy_epoch = epoch
 	return True
+
+
+def recently_authenticated(seconds: int = REAUTH_SECONDS) -> bool:
+	"""Whether the current app request's access token came from a sign-in at most `seconds` old."""
+	token_hash = getattr(frappe.local, "cloudy_app_token_hash", None)
+	if not getattr(frappe.local, "cloudy_app_token", None) or not token_hash:
+		return False
+	auth_time = frappe.cache.get_value(f"cloudy:oauth:reauth:{token_hash}")
+	if not auth_time:
+		return False
+	return (now_datetime() - get_datetime(auth_time)).total_seconds() <= seconds
 
 
 def link_session_marker() -> str | None:
@@ -302,6 +386,15 @@ def family_live(family: str) -> bool:
 			and revoked_at is null and expires_at > %s limit 1""",
 			(family, now_datetime()),
 		)
+	)
+
+
+def live_families(device: str) -> list[str]:
+	"""The device's token families that can still be refreshed (the app's and its companion's)."""
+	return frappe.db.sql_list(
+		"""select distinct family from `tabCloudy App Token` where device = %s and kind = 'refresh'
+		and used_at is null and revoked_at is null and expires_at > %s""",
+		(device, now_datetime()),
 	)
 
 

@@ -4,15 +4,51 @@ from __future__ import annotations
 
 import frappe
 from cloudy_core.api.router import ApiError, ApiRequest, ApiResponse, Route
-from cloudy_core.api.schema import BOOLEAN, obj, string
+from cloudy_core.api.schema import BOOLEAN, obj, result, string
 from cloudy_core.storage import status as storage_status
 
-from cloudy_lens import lens
+from cloudy_lens import lens, placement
 
 ID = {"type": "string", "pattern": r"[0-9a-f-]{36}", "minLength": 36, "maxLength": 36}
 IDS = {"type": "array", "items": ID, "minItems": 1, "maxItems": 500}
 SHA256 = {"type": "string", "pattern": r"[0-9a-f]{64}", "minLength": 64, "maxLength": 64}
 DATETIME = string(10, 40)
+# A backup source: "<kind>:<id>", such as a device's photo-library id (the same rule as library imports).
+BACKUP_SOURCE = {
+	"type": "string",
+	"pattern": r"^[a-z]{2,16}:[A-Za-z0-9._-]{1,64}$",
+	"minLength": 4,
+	"maxLength": 81,
+}
+
+# Upload origin evidence v1 (D-175, LENS-SOURCE-EVIDENCE.md §3): PhotoKit subtypes and source type, and
+# membership in albums the device matched against the served list of known apps (never other album titles).
+ORIGIN = obj(
+	{
+		"v": {"type": "integer", "minimum": 1, "maximum": 1},
+		"client": string(1, 32),
+		"subtypes": {"type": "array", "items": string(1, 32), "maxItems": 16},
+		"source_type": string(1, 32),
+		"app_albums": {"type": "array", "items": string(1, 32), "maxItems": 16},
+		"known_apps_version": {"type": "integer", "minimum": 1},
+		"created_at": string(10, 40),
+	},
+	("v",),
+)
+LIBRARY_ID = ID
+DEVICE_ALBUM = obj(
+	{
+		"key": string(1, 255),
+		"title": string(1, 255),
+		"folder": {"type": "string", "maxLength": 255},
+		"kind": string(1, 16),
+		"count": {"type": "integer", "minimum": 0},
+		"selected": BOOLEAN,
+		"never": BOOLEAN,
+	},
+	("key", "title"),
+)
+MEMBER = obj({"key": BACKUP_SOURCE, "sha256": SHA256}, ("key",))
 _GROUP_IDS = {"type": "array", "items": ID, "maxItems": 200}
 _DAY = {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$"}
 _FLAG = {"type": "string", "enum": ["1", "true"]}
@@ -51,7 +87,17 @@ SEARCH_QUERY = obj(
 		"no_album": _FLAG,
 	}
 )
-SCOPE = obj({"view": {"type": "string", "enum": list(lens.VIEWS)}, "album": ID, "person": ID})
+_DAY = {"type": "string", "pattern": r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$"}
+SCOPE = obj(
+	{
+		"view": {"type": "string", "enum": list(lens.VIEWS)},
+		"album": ID,
+		"person": ID,
+		"place": string(3, 440),
+		"day": _DAY,
+	}
+)
+_ORDER = {"type": "string", "enum": ["desc", "asc"]}
 
 
 def archive(request: ApiRequest):
@@ -86,10 +132,39 @@ def _views(rows, user):
 
 
 def _scope_of(request: ApiRequest) -> tuple[str, str | None]:
-	"""The view and its subject (an album, a person or a partnership). `lens._scope` checks the locked
-	folder's unlock and resolves a partnership to its library owner itself."""
+	"""The view and its subject (an album, a person, a place key or a partnership). `lens._scope` checks the
+	locked folder's unlock and resolves a partnership to its library owner itself."""
 	q = request.query
-	return q.get("view", "timeline"), q.get("album") or q.get("person")
+	return q.get("view", "timeline"), q.get("album") or q.get("person") or q.get("place") or q.get("day")
+
+
+def _folder_parent(request: ApiRequest) -> str:
+	import re
+
+	p = request.params
+	parent = "-".join(x for x in (p.get("year"), p.get("month"), p.get("day")) if x)
+	if parent and not re.fullmatch(r"\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?", parent):
+		raise ApiError(404, "not_found", "Not found")
+	return parent
+
+
+def folders(request: ApiRequest):
+	parent = _folder_parent(request)
+	return {
+		"parent": parent or None,
+		"folders": lens.folders(request.user, parent, request.query.get("order", "desc")),
+	}
+
+
+def folder_items(request: ApiRequest):
+	q = request.query
+	return lens.folder_items(
+		request.user,
+		_folder_parent(request),
+		q.get("order", "desc"),
+		q.get("after", ""),
+		q.get("limit") or 200,
+	)
 
 
 def timeline(request: ApiRequest):
@@ -152,6 +227,12 @@ def lens_links(request: ApiRequest):
 	from cloudy_lens import links
 
 	return {"links": links.owner_links(request.user)}
+
+
+def recipients(request: ApiRequest):
+	from cloudy_core import collab
+
+	return collab.recipients("lens", request.user, request.query.get("q", ""))
 
 
 def partner_list(request: ApiRequest):
@@ -236,7 +317,15 @@ def bulk(request: ApiRequest):
 
 
 def empty_trash(request: ApiRequest):
-	return {"deleted": lens.empty_trash(request.user)}
+	body = request.body or {}
+	if body.get("background"):
+		return lens.request_empty_trash(request.user)
+	deleted, remaining = lens.empty_trash(request.user, limit=body.get("limit"))
+	return {"deleted": deleted, "remaining": remaining}
+
+
+def trash_status(request: ApiRequest):
+	return lens.trash_status(request.user)
 
 
 def _dupes():
@@ -358,9 +447,30 @@ def start_upload(request: ApiRequest):
 	if album:
 		lens.album_access(album, user, "contributor")
 	device, epoch = _ctx()
+	# Backup identity (a device's photo-library id): an item backed up once is never uploaded again, whatever
+	# happens to the app's own records (reinstall, another device signed in to the same library).
+	source = None
+	if b.get("source"):
+		from cloudy_lens import importer
+
+		source = importer._source(b["source"])
+		done = frappe.db.get_value("Lens Asset", {"owner_user": user, "source": source}, "name")
+		if done:
+			return ApiResponse(
+				{"status": "duplicate", "asset": _views([lens.asset(done, user)], user)[0]}, 200
+			)
+	from cloudy_lens import devicesync
+
+	origin = devicesync.clean_origin(b.get("origin"))
 	if b.get("sha256"):
 		existing = frappe.db.get_value("Lens Asset", {"owner_user": user, "sha256": b["sha256"]}, "name")
 		if existing:
+			if source and not frappe.db.get_value("Lens Asset", existing, "source"):
+				frappe.db.set_value("Lens Asset", existing, "source", source, update_modified=False)
+			if origin and not frappe.db.get_value("Lens Asset", existing, "origin"):
+				frappe.db.set_value("Lens Asset", existing, "origin", origin, update_modified=False)
+			# Another device backed it up: album memberships waiting for this item resolve now.
+			devicesync.asset_arrived(user, existing, source, b["sha256"])
 			if album:
 				lens.add_to_album(album, user, [existing])
 			return ApiResponse(
@@ -384,7 +494,9 @@ def start_upload(request: ApiRequest):
 			["name", "blob", "size", "content_type", "filename"],
 			as_dict=True,
 		)
-		asset_id, duplicate = lens.create_asset(user, ref, taken_hint, album)
+		asset_id, duplicate = lens.create_asset(
+			user, ref, taken_hint, album, {"source": source, "origin": origin}
+		)
 		return ApiResponse(
 			{
 				"status": "duplicate" if duplicate else "completed",
@@ -401,6 +513,8 @@ def start_upload(request: ApiRequest):
 			"taken_hint": taken_hint,
 			"album": album,
 			"folder": lens.clean_folder(b.get("folder")),
+			"source": source,
+			"origin": origin,
 		}
 	).insert(ignore_permissions=True)
 	return ApiResponse(
@@ -438,6 +552,12 @@ def upload_result(request: ApiRequest):
 
 def list_albums(request: ApiRequest):
 	return {"albums": lens.albums(request.user)}
+
+
+def put_album_pins(request: ApiRequest):
+	from cloudy_lens import pins
+
+	return {"albums": pins.set_pins(request.user, request.body["albums"])}
 
 
 def _album_view(album_id: str, user: str):
@@ -622,6 +742,30 @@ def person_merge(request: ApiRequest):
 	return _faces().merge(request.user, request.params["id"], request.body["ids"])
 
 
+def person_correct(request: ApiRequest):
+	b = request.body
+	return _faces().correct(
+		request.user, request.params["id"], b["ids"], b["action"], b.get("target"), b.get("name")
+	)
+
+
+def person_review(request: ApiRequest):
+	return _faces().request_review(request.user, request.params["id"])
+
+
+def person_review_status(request: ApiRequest):
+	return _faces().review_status(request.user, request.params["id"])
+
+
+def person_review_undo(request: ApiRequest):
+	return _faces().review_undo(request.user, str((request.body or {}).get("run") or ""))
+
+
+def person_review_dismiss(request: ApiRequest):
+	_faces().dismiss_review(request.user, str((request.body or {}).get("run") or ""))
+	return ApiResponse(None, 204)
+
+
 def person_not_same(request: ApiRequest):
 	_faces().not_same(request.user, request.params["id"], request.body["other"])
 	return ApiResponse(None, 204)
@@ -742,6 +886,206 @@ def admin_faces_action(request: ApiRequest):
 
 def memories(request: ApiRequest):
 	return {"memories": lens.memories(request.user)}
+
+
+# --- photo backup (native apps) --------------------------------------------------------------------------
+
+
+def backup_state(request: ApiRequest):
+	"""Which of these backup sources the caller's library already holds (asset id per source): the app
+	reconciles its own records with it after a reinstall or a lost database, so nothing is uploaded twice.
+	Trashed assets count as held (deleted on purpose in Cloudy: not backed up again)."""
+	from cloudy_lens import importer
+
+	sources = [importer._source(s) for s in request.body["sources"]]
+	return {"assets": importer._assets_by_source(request.user, sources)}
+
+
+def backup_live(request: ApiRequest):
+	"""Pairs Live Photo stills with their motion videos by backup source (both parts uploaded first): the
+	video is hidden from the timeline and plays from the still, as for imported libraries."""
+	from cloudy_lens import importer
+
+	pairs = request.body["pairs"]
+	wanted = [importer._source(s) for p in pairs for s in (p["photo"], p["video"])]
+	ids = importer._assets_by_source(request.user, wanted)
+	linked = 0
+	for p in pairs:
+		photo, video = ids.get(p["photo"]), ids.get(p["video"])
+		if photo and video and photo != video:
+			frappe.db.set_value("Lens Asset", photo, "live_video", video, update_modified=False)
+			frappe.db.set_value("Lens Asset", video, "hidden", 1, update_modified=False)
+			placement.relocate_assets([photo])  # the motion video joins its still's folder
+			linked += 1
+	return {"linked": linked, "missing": len(pairs) - linked}
+
+
+MATCH_WINDOW = 14 * 3600  # seconds: a device time and a file's local time can differ by a time zone
+
+
+def backup_match(request: ApiRequest):
+	"""Which of the caller's not-yet-backed-up items probably exist already (uploaded from another device or
+	the web): same file name, taken within a time-zone difference. Only a hint to send those first: the
+	upload's content check confirms each one, and identical content is adopted without its bytes (feature
+	lens.match_v1). Names and times are only compared, never stored."""
+	from cloudy_core.timeutil import to_system
+
+	items = []
+	for i in request.body["items"]:
+		try:
+			items.append((i["source"], i["name"], to_system(i["taken"])))
+		except Exception:
+			continue  # an unreadable time: no hint for that item
+	if not items:
+		return {"likely": []}
+	rows = frappe.db.sql(
+		"""select filename, taken_at, source from `tabLens Asset`
+		where owner_user = %s and trashed = 0 and filename in %s and taken_at is not null""",
+		(request.user, tuple({name for _, name, _ in items})),
+		as_dict=True,
+	)
+	by_name: dict[str, list] = {}
+	for r in rows:
+		by_name.setdefault(r.filename.lower(), []).append(r)
+	likely = [
+		source
+		for source, name, taken in items
+		if any(
+			r.source != source and abs((r.taken_at - taken).total_seconds()) <= MATCH_WINDOW
+			for r in by_name.get(name.lower(), [])
+		)
+	]
+	return {"likely": likely}
+
+
+def backup_alternates(request: ApiRequest):
+	"""Stacks other files of a backed-up photo under it, by backup source (both uploaded first): a RAW
+	file and the unedited original stay behind the photo; a later edit becomes the stack's main photo
+	(earlier renderings stay in the stack). Nothing is replaced or deleted (feature lens.alternates_v1)."""
+	from cloudy_lens import importer, stacks
+
+	items = request.body["items"]
+	wanted = [importer._source(s) for i in items for s in (i["photo"], i["part"])]
+	ids = importer._assets_by_source(request.user, wanted)
+	stacked = 0
+	for i in items:
+		photo, part = ids.get(importer._source(i["photo"])), ids.get(importer._source(i["part"]))
+		if not photo or not part or photo == part:
+			continue
+		if i["kind"] == "edit":
+			cover = part
+		else:
+			current = frappe.db.get_value("Lens Asset", {"name": photo, "owner_user": request.user}, "stack")
+			cover = (current and frappe.db.get_value("Lens Stack", current, "cover")) or photo
+		stacks.create(request.user, [photo, part], cover)
+		stacked += 1
+	return {"stacked": stacked, "missing": len(items) - stacked}
+
+
+# --- device libraries and album synchronization (D-175) ------------------------------------------------
+
+
+def known_apps(_request: ApiRequest):
+	from cloudy_lens import devicesync
+
+	return devicesync.known_apps()
+
+
+def organize_status(request: ApiRequest):
+	from cloudy_lens import organize
+
+	return organize.status(request.user)
+
+
+def organize_settings(request: ApiRequest):
+	from cloudy_lens import organize
+
+	return organize.set_enabled(request.user, bool(request.body["enabled"]))
+
+
+def organize_run(request: ApiRequest):
+	from cloudy_lens import organize
+
+	status = organize.status(request.user)
+	if not status["enabled"]:
+		raise ApiError(409, "organize_off", "Library organisation is turned off")
+	organize.schedule(request.user)
+	return {"scheduled": True}
+
+
+def backup_evidence(request: ApiRequest):
+	from cloudy_lens import devicesync, importer
+
+	items = [{**i, "source": importer._source(i["source"])} for i in request.body["items"]]
+	return devicesync.update_evidence(request.user, items)
+
+
+def device_libraries(request: ApiRequest):
+	from cloudy_lens import devicesync
+
+	return {"libraries": devicesync.libraries(request.user)}
+
+
+def put_device_library(request: ApiRequest):
+	from cloudy_lens import devicesync
+
+	device, _epoch = _ctx()
+	return devicesync.put_library(request.user, request.params["id"], device, request.body)
+
+
+def forget_device_library(request: ApiRequest):
+	from cloudy_lens import devicesync
+
+	return devicesync.forget_library(request.user, request.params["id"])
+
+
+def device_albums(request: ApiRequest):
+	from cloudy_lens import devicesync
+
+	return {"albums": devicesync.list_albums(request.user, request.params["id"])}
+
+
+def upsert_device_albums(request: ApiRequest):
+	from cloudy_lens import devicesync
+
+	return {"albums": devicesync.upsert_albums(request.user, request.params["id"], request.body["albums"])}
+
+
+def device_album_members(request: ApiRequest):
+	from cloudy_lens import devicesync
+
+	return devicesync.members(request.user, request.params["id"], request.params["album"], request.body)
+
+
+def device_album_gone(request: ApiRequest):
+	from cloudy_lens import devicesync
+
+	return devicesync.album_gone(request.user, request.params["id"], request.params["album"])
+
+
+def device_album_action(request: ApiRequest):
+	from cloudy_lens import devicesync
+
+	b = request.body
+	if b["action"] == "link":
+		if not b.get("album"):
+			raise ApiError(
+				400,
+				"validation_error",
+				"Invalid request",
+				errors=[{"field": "album", "message": "is required"}],
+			)
+		return devicesync.link_existing(
+			request.user, request.params["id"], request.params["album"], b["album"]
+		)
+	return devicesync.action(request.user, request.params["id"], request.params["album"], b)
+
+
+def device_albums_reconcile(request: ApiRequest):
+	from cloudy_lens import devicesync
+
+	hashes = {h["album"]: h["hash"] for h in request.body["hashes"]}
+	return devicesync.reconcile(request.user, request.params["id"], hashes)
 
 
 def _r(method, path, handler, summary, **kw):
@@ -986,6 +1330,37 @@ ROUTES = (
 		query=SCOPE,
 		errors=("not_found",),
 	),
+	_r(
+		"GET",
+		"lens/folders",
+		folders,
+		"Folders: years of capture with item counts and a cover (the timeline's items)",
+		query=obj({"order": _ORDER}),
+	),
+	_r(
+		"GET",
+		"lens/folders/{year}",
+		folders,
+		"Folders: the months of a year with item counts and a cover",
+		query=obj({"order": _ORDER}),
+		errors=("not_found",),
+	),
+	_r(
+		"GET",
+		"lens/folders/{year}/{month}",
+		folders,
+		"Folders: the days of a month with item counts and a cover",
+		query=obj({"order": _ORDER}),
+		errors=("not_found",),
+	),
+	_r(
+		"GET",
+		"lens/folders/{year}/{month}/{day}",
+		folder_items,
+		"Folders: the items of one day, a page at a time (next: the id to pass as after)",
+		query=obj({"order": _ORDER, "after": ID, "limit": {"type": "string", "pattern": r"^[1-9]\d{0,2}$"}}),
+		errors=("not_found", "validation_error"),
+	),
 	_r("GET", "lens/assets/{id}", get_asset, "One asset with metadata and albums", errors=("not_found",)),
 	_r(
 		"PATCH",
@@ -1042,7 +1417,20 @@ ROUTES = (
 		),
 		errors=("not_found", "not_in_trash"),
 	),
-	_r("POST", "lens/trash/empty", empty_trash, "Delete everything in the trash for good"),
+	_r(
+		"POST",
+		"lens/trash/empty",
+		empty_trash,
+		"Delete everything in the trash for good. `background`: the server deletes it in the background "
+		"(follow with GET lens/trash/status). Otherwise a step of at most 25 items: call again while "
+		"`remaining` is above 0",
+		body=obj(
+			{"limit": {"type": "integer", "minimum": 1, "maximum": 500}, "background": {"type": "boolean"}}
+		),
+	),
+	_r(
+		"GET", "lens/trash/status", trash_status, "Progress of a permanent deletion running in the background"
+	),
 	_r(
 		"GET",
 		"lens/duplicates",
@@ -1212,6 +1600,9 @@ ROUTES = (
 				"taken_hint": DATETIME,
 				"album": ID,
 				"folder": {"type": "string", "maxLength": 255},
+				"source": BACKUP_SOURCE,
+				# Feature lens.origin_v1 (D-175): where the item was saved on the device.
+				"origin": ORIGIN,
 			},
 			("filename", "size", "content_type"),
 		),
@@ -1225,7 +1616,244 @@ ROUTES = (
 		"The asset a finished upload became",
 		errors=("not_found",),
 	),
-	_r("GET", "lens/albums", list_albums, "The caller's albums, recently changed first"),
+	_r(
+		"POST",
+		"lens/backup/state",
+		backup_state,
+		"Which backup sources (a device's photo-library ids) the library already holds",
+		body=obj(
+			{"sources": {"type": "array", "items": BACKUP_SOURCE, "minItems": 1, "maxItems": 1000}},
+			("sources",),
+		),
+		response=result({"assets": {"type": "object", "additionalProperties": {"type": "string"}}}),
+	),
+	_r(
+		"POST",
+		"lens/backup/live",
+		backup_live,
+		"Pair backed-up Live Photo stills with their motion videos, by backup source",
+		body=obj(
+			{
+				"pairs": {
+					"type": "array",
+					"minItems": 1,
+					"maxItems": 500,
+					"items": obj({"photo": BACKUP_SOURCE, "video": BACKUP_SOURCE}, ("photo", "video")),
+				}
+			},
+			("pairs",),
+		),
+		response=result({"linked": {"type": "integer"}, "missing": {"type": "integer"}}),
+	),
+	_r(
+		"POST",
+		"lens/backup/match",
+		backup_match,
+		"Which not-yet-backed-up items probably exist already, by file name and time (a hint, never proof)",
+		body=obj(
+			{
+				"items": {
+					"type": "array",
+					"minItems": 1,
+					"maxItems": 500,
+					"items": obj(
+						{"source": BACKUP_SOURCE, "name": string(1, 255), "taken": DATETIME},
+						("source", "name", "taken"),
+					),
+				}
+			},
+			("items",),
+		),
+		response=result({"likely": {"type": "array", "items": BACKUP_SOURCE}}),
+	),
+	_r(
+		"POST",
+		"lens/backup/alternates",
+		backup_alternates,
+		"Stack a backed-up photo's RAW file, unedited original or later edit under it, by backup source",
+		body=obj(
+			{
+				"items": {
+					"type": "array",
+					"minItems": 1,
+					"maxItems": 500,
+					"items": obj(
+						{
+							"photo": BACKUP_SOURCE,
+							"part": BACKUP_SOURCE,
+							"kind": {"type": "string", "enum": ["raw", "original", "edit"]},
+						},
+						("photo", "part", "kind"),
+					),
+				}
+			},
+			("items",),
+		),
+		response=result({"stacked": {"type": "integer"}, "missing": {"type": "integer"}}),
+	),
+	_r(
+		"GET",
+		"lens/known-apps",
+		known_apps,
+		"Album titles of known apps, matched on the device for origin evidence",
+		response=result(
+			{
+				"version": {"type": "integer"},
+				"apps": {
+					"type": "array",
+					"items": result(
+						{"id": {"type": "string"}, "titles": {"type": "array", "items": {"type": "string"}}}
+					),
+				},
+			}
+		),
+	),
+	_r(
+		"GET",
+		"lens/organize",
+		organize_status,
+		"Library organisation: whether it is on, its system albums and the last run",
+	),
+	_r(
+		"PUT",
+		"lens/organize",
+		organize_settings,
+		"Turn library organisation on or off (system albums are kept when it is turned off)",
+		body=obj({"enabled": {"type": "boolean"}}, ("enabled",)),
+	),
+	_r("POST", "lens/organize/run", organize_run, "Organise the library now (in the background)"),
+	_r(
+		"POST",
+		"lens/backup/evidence",
+		backup_evidence,
+		"Origin evidence for items already backed up, by backup source (no re-upload)",
+		body=obj(
+			{
+				"items": {
+					"type": "array",
+					"minItems": 1,
+					"maxItems": 500,
+					"items": obj({"source": BACKUP_SOURCE, "origin": ORIGIN}, ("source", "origin")),
+				}
+			},
+			("items",),
+		),
+		response=result({"updated": {"type": "integer"}, "unknown": {"type": "integer"}}),
+	),
+	_r(
+		"GET",
+		"lens/device-libraries",
+		device_libraries,
+		"The account's device photo libraries and their backup status",
+	),
+	_r(
+		"PUT",
+		"lens/device-libraries/{id}",
+		put_device_library,
+		"Register or refresh this device's photo library (name, evidence setting, backup status)",
+		body=obj(
+			{
+				"label": string(0, 80),
+				"platform": {"type": "string", "enum": ["ios"]},
+				"evidence": BOOLEAN,
+				"backup": obj(
+					{
+						"completed_at": string(10, 40),
+						"backed_up": {"type": "integer", "minimum": 0},
+						"pending": {"type": "integer", "minimum": 0},
+						"failed": {"type": "integer", "minimum": 0},
+					}
+				),
+			}
+		),
+		errors=("not_found",),
+	),
+	_r(
+		"DELETE",
+		"lens/device-libraries/{id}",
+		forget_device_library,
+		"Forget a device library: synced albums become normal albums; no photo is deleted",
+		errors=("not_found",),
+	),
+	_r("GET", "lens/device-libraries/{id}/albums", device_albums, "The device's albums and their sync state"),
+	_r(
+		"POST",
+		"lens/device-libraries/{id}/albums",
+		upsert_device_albums,
+		"The device's albums as it sees them (titles, folders, counts, selection)",
+		body=obj(
+			{"albums": {"type": "array", "items": DEVICE_ALBUM, "minItems": 1, "maxItems": 500}}, ("albums",)
+		),
+	),
+	_r(
+		"POST",
+		"lens/device-libraries/{id}/albums/reconcile",
+		device_albums_reconcile,
+		"Which device albums differ, from a hash of each album's sorted member keys",
+		body=obj(
+			{
+				"hashes": {
+					"type": "array",
+					"maxItems": 500,
+					"items": obj({"album": ID, "hash": SHA256}, ("album", "hash")),
+				}
+			},
+			("hashes",),
+		),
+	),
+	_r(
+		"POST",
+		"lens/device-libraries/{id}/albums/{album}/members",
+		device_album_members,
+		"Membership of a device album: a diff on base_version, or full membership in pages",
+		body=obj(
+			{
+				"base_version": {"type": "integer", "minimum": 0},
+				"add": {"type": "array", "items": MEMBER, "maxItems": 1000},
+				"remove": {"type": "array", "items": BACKUP_SOURCE, "maxItems": 1000},
+				"full": obj({"epoch": {"type": "integer", "minimum": 1}, "last": BOOLEAN}, ("epoch", "last")),
+			}
+		),
+		errors=("version_conflict", "not_found"),
+	),
+	_r(
+		"POST",
+		"lens/device-libraries/{id}/albums/{album}/gone",
+		device_album_gone,
+		"The album no longer exists on the device (its Lens album stays)",
+	),
+	_r(
+		"POST",
+		"lens/device-libraries/{id}/albums/{album}/action",
+		device_album_action,
+		"The person's choice: add back, use the device title, unlink, link to an album, delete the album",
+		body=obj(
+			{
+				"action": {
+					"type": "string",
+					"enum": ["add_back", "use_device_title", "unlink", "link", "delete_album", "forget_gone"],
+				},
+				"album": ID,
+				"assets": {"type": "array", "items": ID, "maxItems": 1000},
+			},
+			("action",),
+		),
+		errors=("not_found", "still_on_device"),
+	),
+	_r(
+		"GET",
+		"lens/albums",
+		list_albums,
+		"The caller's albums, recently changed first; `pinned` gives the place of a pinned one",
+	),
+	_r(
+		"PUT",
+		"lens/album-pins",
+		put_album_pins,
+		"Pin, unpin and reorder albums: the pinned albums in their order (the account's preference)",
+		body=obj({"albums": {"type": "array", "items": ID, "maxItems": 50}}, ("albums",)),
+		errors=("not_found",),
+	),
 	_r(
 		"POST",
 		"lens/albums",
@@ -1296,6 +1924,13 @@ ROUTES = (
 		errors=("locked_folder_locked", "not_found"),
 	),
 	_r("GET", "lens/links", lens_links, "My share links to Lens photos and albums, with thumbnails"),
+	_r(
+		"GET",
+		"lens/recipients",
+		recipients,
+		"Accounts of this server with Lens that an album or the library can be shared with (not the caller)",
+		query=obj({"q": string(0, 100)}),
+	),
 	_r("GET", "lens/partners", partner_list, "Partner sharing: who sees my library, whose libraries I see"),
 	_r(
 		"POST",
@@ -1419,7 +2054,12 @@ ROUTES = (
 					"maxItems": 32,
 					"items": obj(
 						{
-							"asset": UUID_FIELD,
+							# A Lens asset, a Smart Scan page "scan:<analysis>:<page>" (D-192), or a rendered page
+							# of a PDF without a text layer "scan:<analysis>:<file>:<page>" (D-194).
+							"asset": {
+								"type": "string",
+								"pattern": r"^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|scan:[0-9a-f-]{36}:[0-9](:[0-7])?)$",
+							},
 							"lines": {
 								"type": "array",
 								"maxItems": 2000,
@@ -1502,7 +2142,49 @@ ROUTES = (
 				"favorite": BOOLEAN,
 				"birth_date": {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$", "nullable": True},
 				"cover_face": {**ID, "nullable": True},
+				"cover_auto": BOOLEAN,
 			}
+		),
+	),
+	_r(
+		"POST",
+		"lens/people/review/undo",
+		person_review_undo,
+		"Undo a group check",
+		body=obj({"run": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}, ("run",)),
+	),
+	_r(
+		"POST",
+		"lens/people/review/dismiss",
+		person_review_dismiss,
+		"Hide the result of a group check",
+		body=obj({"run": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}, ("run",)),
+		status=204,
+	),
+	_r("GET", "lens/people/{id}/review", person_review_status, "The latest check of a person's group"),
+	_r(
+		"POST",
+		"lens/people/{id}/review",
+		person_review,
+		"Start checking a person's group in the background with the current recognition rule: other people in "
+		"it become people of their own, faces that fit nobody are left unassigned (faces the user placed never "
+		"move). One check per person at a time; follow it with GET.",
+	),
+	_r(
+		"POST",
+		"lens/people/{id}/correct",
+		person_correct,
+		"Corrections from a person's photos: this person's faces in them leave the person (remove), move to "
+		"another person (move) or a new one (new), or one becomes the person's picture (cover). Photos and "
+		"the other people in them are not changed.",
+		body=obj(
+			{
+				"ids": IDS,
+				"action": {"type": "string", "enum": ["remove", "move", "new", "cover"]},
+				"target": {**ID, "nullable": True},
+				"name": {"type": "string", "maxLength": 120, "nullable": True},
+			},
+			("ids", "action"),
 		),
 	),
 	_r(
@@ -1709,6 +2391,7 @@ ROUTES = (
 							"id": {"type": "string", "maxLength": 140},
 							"thumb": {"type": "string", "maxLength": 16},
 							"embedding": {"type": "string", "maxLength": 4096},
+							"quality": {"type": "number", "nullable": True},
 						},
 						("id",),
 					),
@@ -1733,6 +2416,7 @@ ROUTES = (
 							"score": {"type": "number"},
 							"embedding": {"type": "string", "maxLength": 4096},
 							"thumb": {"type": "string", "maxLength": 16},
+							"quality": {"type": "number", "nullable": True},
 						},
 						("box", "score", "embedding"),
 					),
@@ -1743,6 +2427,28 @@ ROUTES = (
 			("asset",),
 		),
 		"Face worker: faces found in an asset",
+	),
+	_faces_internal(
+		"quality",
+		"quality_report",
+		obj(
+			{
+				"asset": UUID_FIELD,
+				"faces": {
+					"type": "array",
+					"maxItems": 64,
+					"items": obj(
+						{
+							"id": {"type": "string", "maxLength": 140},
+							"quality": {"type": "number", "nullable": True},
+						},
+						("id",),
+					),
+				},
+			},
+			("asset", "faces"),
+		),
+		"Face worker: picture quality of faces",
 	),
 	_r("GET", "lens/memories", memories, "Photos and videos from this day in earlier years"),
 	_r(

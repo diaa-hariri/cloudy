@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { TrashStatus } from '~/composables/useLens'
 import { isProblem } from '~/utils/problem'
 import { isMediaFile } from '~/composables/useUploads'
 import type { LensAsset, LensBucket, LensView } from '~/utils/types'
@@ -193,7 +194,8 @@ function clear() {
 }
 function onKey(e: KeyboardEvent) {
   if (e.defaultPrevented || viewing.value || picking.value || (e.target as HTMLElement)?.closest('input, textarea, [role=dialog]')) return
-  if (e.key === 'Escape' && selected.value.size) clear()
+  // Escape closes an open menu or dialog first (the selection's Correct menu, confirmations), not the selection.
+  if (e.key === 'Escape' && selected.value.size && !document.querySelector('[role=menu], [role=dialog]')) clear()
   if ((e.metaKey || e.ctrlKey) && e.key === 'a') {
     e.preventDefault()
     selected.value = new Set(flat.value.map((a) => a.id))
@@ -251,7 +253,15 @@ async function deleteForever(ids: string[]) {
 async function bulk(action: 'favorite' | 'unfavorite' | 'archive' | 'unarchive' | 'trash' | 'restore' | 'delete', ids = [...selected.value]) {
   try {
     for (let i = 0; i < ids.length; i += 500) await lens.bulk(ids.slice(i, i + 500), action)
-    if (!['favorite', 'unfavorite'].includes(action)) toast.add({ title: t(`lens.done.${action}`, { count: ids.length }), color: 'success' })
+    // Trash and archive can be undone from their confirmation (as on the iPhone).
+    const undo = ({ trash: 'restore', archive: 'unarchive' } as const)[action as 'trash' | 'archive']
+    if (!['favorite', 'unfavorite'].includes(action)) {
+      toast.add({
+        title: t(`lens.done.${action}`, { count: ids.length }),
+        color: 'success',
+        ...(undo ? { actions: [{ label: t('common.undo'), icon: 'i-lucide-undo-2', color: 'neutral' as const, variant: 'outline' as const, onClick: () => { void bulk(undo, ids) } }] } : {}),
+      })
+    }
     clear()
     confirmDelete.value = null
     lens.changed()
@@ -307,16 +317,38 @@ async function removeFromAlbum() {
     toast.add({ title: errorText(e), color: 'error' })
   }
 }
+// Emptying the trash runs on the server in the background: the page follows its progress and may be closed.
+const purge = ref<TrashStatus | null>(null)
+let purgeTimer: ReturnType<typeof setTimeout> | undefined
+async function followPurge() {
+  clearTimeout(purgeTimer)
+  try {
+    const before = purge.value?.remaining
+    // A finished deletion reports total 0 (nothing is running any more): the count is the last one seen.
+    const total = purge.value?.total || 0
+    purge.value = await lens.trashStatus()
+    if (purge.value.deleting) {
+      if (before !== undefined && before !== purge.value.remaining) lens.changed()
+      purgeTimer = setTimeout(followPurge, 3000)
+    } else if (before !== undefined) {
+      toast.add({ title: t('lens.done.delete', { count: total }), color: 'success' })
+      lens.changed()
+    }
+  } catch {
+    purgeTimer = setTimeout(followPurge, 10000)
+  }
+}
 async function emptyTrash() {
   try {
-    const { deleted } = await lens.emptyTrash()
-    toast.add({ title: t('lens.done.delete', { count: deleted }), color: 'success' })
+    purge.value = await lens.emptyTrash()
     confirmEmpty.value = false
-    lens.changed()
+    followPurge()
   } catch (e) {
     toast.add({ title: errorText(e), color: 'error' })
   }
 }
+onMounted(() => { if (props.view === 'trash') followPurge() })
+onBeforeUnmount(() => clearTimeout(purgeTimer))
 
 // --- uploads ---
 function upload(files: File[]) {
@@ -349,6 +381,7 @@ function nearEnd() {
 
 const empty = computed(() => ({
   timeline: { icon: 'i-lucide-images', title: t('lens.empty.timeline'), hint: t('lens.empty.timelineHint') },
+  day: { icon: 'i-lucide-folder', title: t('lens.folders.emptyDay'), hint: '' },
   favorites: { icon: 'i-lucide-heart', title: t('lens.empty.favorites'), hint: t('lens.empty.favoritesHint') },
   archive: { icon: 'i-lucide-archive', title: t('lens.empty.archive'), hint: t('lens.empty.archiveHint') },
   trash: { icon: 'i-lucide-trash-2', title: t('lens.empty.trash'), hint: t('lens.empty.trashHint') },
@@ -365,7 +398,7 @@ const empty = computed(() => ({
     <template #actions>
       <LensDensityControl v-if="total" />
       <UButton v-if="view === 'album' && albumId && total" icon="i-lucide-download" color="neutral" variant="ghost" size="lg" :loading="downloading" :aria-label="$t('lens.actions.downloadAlbum')" @click="download({ album: albumId })" />
-      <UButton v-if="view === 'trash' && total" icon="i-lucide-trash" color="error" variant="soft" size="lg" @click="confirmEmpty = true">{{ $t('lens.actions.emptyTrash') }}</UButton>
+      <UButton v-if="view === 'trash' && total && !purge?.deleting" icon="i-lucide-trash" color="error" variant="soft" size="lg" @click="confirmEmpty = true">{{ $t('lens.actions.emptyTrash') }}</UButton>
       <UButton v-if="canUpload" icon="i-lucide-folder-up" color="neutral" variant="outline" size="lg" square class="hidden size-11 justify-center rounded-control lg:inline-flex" :aria-label="$t('lens.actions.uploadFolder')" @click="folderInput?.click()" />
       <UButton v-if="canUpload" icon="i-lucide-upload" size="lg" class="rounded-control px-4 shadow-[0_6px_16px_var(--cloudy-shadow)]" :aria-label="$t('lens.actions.upload')" @click="fileInput?.click()"><span class="hidden sm:inline">{{ $t('lens.actions.upload') }}</span></UButton>
     </template>
@@ -376,7 +409,9 @@ const empty = computed(() => ({
     <template #selection>
       <div class="flex min-w-0 flex-1 items-center gap-1 sm:gap-2" role="toolbar" :aria-label="$t('lens.selected', { count: selected.size })">
         <UButton icon="i-lucide-x" color="neutral" variant="ghost" size="lg" :aria-label="$t('lens.clearSelection')" @click="clear" />
-        <p class="me-auto truncate font-title text-xl font-semibold tracking-[-0.02em] text-(--ui-text-highlighted)" aria-live="polite">{{ $t('lens.selectedTitle', selected.size) }}</p>
+        <p class="me-auto shrink-0 whitespace-nowrap font-title text-xl font-semibold tracking-[-0.02em] text-(--ui-text-highlighted)" aria-live="polite">{{ $t('lens.selectedTitle', selected.size) }}</p>
+        <!-- Phones: actions that do not fit scroll sideways; Close and the count stay in place. -->
+        <div class="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] sm:gap-2">
         <template v-if="view === 'trash'">
           <UButton icon="i-lucide-undo-2" color="neutral" variant="ghost" @click="bulk('restore')"><span class="hidden sm:inline">{{ $t('lens.actions.restore') }}</span></UButton>
           <UButton icon="i-lucide-trash" color="error" variant="ghost" @click="confirmDelete = [...selected]"><span class="hidden sm:inline">{{ $t('lens.actions.deleteForever') }}</span></UButton>
@@ -398,6 +433,8 @@ const empty = computed(() => ({
             <UButton v-if="selectedStacks.length" icon="i-lucide-ungroup" color="neutral" variant="ghost" :aria-label="$t('lens.stack.unstack')" @click="unstackSelection"><span class="hidden lg:inline">{{ $t('lens.stack.unstack') }}</span></UButton>
             <UButton icon="i-lucide-lock" color="neutral" variant="ghost" :aria-label="$t('lens.locked.moveIn')" @click="moveLocked(true)" />
           </template>
+          <!-- A person's photos: corrections of this person's faces in the selection (people/[id].vue). -->
+          <slot v-if="ownSelection" name="selection-actions" :ids="[...selected]" :clear="clear" />
           <UButton icon="i-lucide-download" color="neutral" variant="ghost" :loading="downloading" :aria-label="$t('lens.actions.download')" @click="download({ ids: [...selected] })"><span class="hidden xl:inline">{{ $t('lens.actions.download') }}</span></UButton>
           <UButton v-if="canRemove" icon="i-lucide-book-minus" color="neutral" variant="ghost" :aria-label="$t('lens.actions.removeFromAlbum')" @click="removeFromAlbum" />
           <template v-if="ownSelection">
@@ -407,6 +444,7 @@ const empty = computed(() => ({
           </template>
           <p v-else-if="!canRemove" class="text-xs text-(--ui-text-muted)">{{ $t('lens.shared.othersItems') }}</p>
         </template>
+        </div>
       </div>
     </template>
 
@@ -422,6 +460,10 @@ const empty = computed(() => ({
       <div v-if="dropping" class="pointer-events-none fixed inset-4 z-40 grid place-items-center rounded-2xl border-2 border-dashed border-(--ui-primary) bg-(--ui-bg)/80 backdrop-blur-sm lg:start-64">
         <p class="flex items-center gap-2 text-sm font-medium text-(--ui-primary)"><UIcon name="i-lucide-upload" class="size-5" />{{ $t('lens.upload.drop') }}</p>
       </div>
+      <div v-if="view === 'trash' && purge?.deleting" class="mb-3 rounded-md bg-(--ui-bg-elevated) p-3 text-sm" role="status">
+        <p class="mb-2">{{ $t('lens.trashDeleting', { remaining: purge.remaining, total: purge.total }) }}</p>
+        <UProgress :model-value="purge.total ? purge.total - purge.remaining : 0" :max="purge.total || 1" size="sm" />
+      </div>
       <p v-if="view === 'trash' && total" class="mb-2 text-xs text-(--ui-text-muted)">{{ $t('lens.trashNotice') }}</p>
       <div v-if="failed && !buckets" class="py-24 text-center">
         <UIcon name="i-lucide-cloud-off" class="mx-auto size-8 text-(--ui-text-dimmed)" />
@@ -432,6 +474,9 @@ const empty = computed(() => ({
         <UIcon name="i-lucide-loader-circle" class="size-6 animate-spin text-(--ui-text-muted)" />
         <span class="sr-only">{{ $t('common.loading') }}</span>
       </div>
+      <AppEmptyState v-else-if="!buckets.length && view === 'timeline'" app="lens" :title="empty.title" :body="empty.hint">
+        <UButton v-if="canUpload" icon="i-lucide-upload" @click="fileInput?.click()">{{ $t('lens.actions.upload') }}</UButton>
+      </AppEmptyState>
       <div v-else-if="!buckets.length" class="grid place-items-center py-24 text-center">
         <span class="grid size-16 place-items-center rounded-2xl bg-(--ui-bg-elevated)"><UIcon :name="empty.icon" class="size-7 text-(--ui-text-muted)" /></span>
         <p class="mt-4 font-medium text-(--ui-text-highlighted)">{{ empty.title }}</p>
@@ -484,7 +529,7 @@ const empty = computed(() => ({
       </template>
     </UModal>
     <!-- Kept outside the top bar: a selection replaces it, and the menus still open these pickers. -->
-    <input ref="fileInput" type="file" multiple accept="image/*,video/*,.heic,.heif" class="hidden" :aria-label="$t('lens.actions.upload')" @change="onPick">
+    <input ref="fileInput" type="file" multiple accept="image/*,video/*,.heic,.heif,.avi,.wmv,.asf,.vob,.mpg,.mpeg" class="hidden" :aria-label="$t('lens.actions.upload')" @change="onPick">
     <input ref="folderInput" type="file" multiple webkitdirectory class="hidden" :aria-label="$t('lens.actions.uploadFolder')" @change="onPick">
   </LensFrame>
 </template>

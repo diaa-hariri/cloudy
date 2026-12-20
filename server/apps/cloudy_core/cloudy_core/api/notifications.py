@@ -61,12 +61,20 @@ def remove(r: ApiRequest):
 
 
 def get_preferences(r: ApiRequest):
-	return {"categories": notifications.preferences(r.user), "always_on": sorted(notifications.ALWAYS_ON)}
+	return _preferences_view(notifications.preferences(r.user), r.user)
 
 
 def update_preferences(r: ApiRequest):
-	prefs = notifications.set_preferences(r.user, r.body.get("categories") or {})
-	return {"categories": prefs, "always_on": sorted(notifications.ALWAYS_ON)}
+	return _preferences_view(notifications.set_preferences(r.user, r.body.get("categories") or {}), r.user)
+
+
+def _preferences_view(prefs: dict, user: str) -> dict:
+	# `available`: the categories that can receive notifications today, in display order.
+	return {
+		"categories": prefs,
+		"always_on": sorted(notifications.ALWAYS_ON),
+		"available": notifications.available_categories(user),
+	}
 
 
 def get_activity(r: ApiRequest):

@@ -18,6 +18,9 @@ from frappe.utils import now_datetime
 import support as s
 from support import PASSWORD, Client, problem, without_request_id
 
+# Apps added in D-190: never granted without being asked for, so off for every account in these tests.
+NEW_APPS_OFF = {"basket": False, "agenda": False, "tempo": False}
+
 
 def setUpModule():
 	s.connect()
@@ -53,7 +56,8 @@ class TestDiscoveryAndHealth(Base):
 		body = response.json()
 		self.assertEqual(body["service"], "cloudy")
 		self.assertEqual(body["api"]["base"], "/api/cloudy/v1")
-		self.assertEqual([a["id"] for a in body["apps"]], ["lens", "drive"])
+		# Lens and Drive first; Basket, Agenda and Tempo follow, off unless an administrator turned them on (D-189).
+		self.assertEqual([a["id"] for a in body["apps"]], ["lens", "drive", "basket", "agenda", "tempo"])
 		self.assertTrue(body["auth"]["oauth"]["enabled"])
 		self.assertEqual(body["auth"]["oauth"]["code_challenge_methods"], ["S256"])
 		self.assertIsInstance(body["capabilities"]["storage"]["ready"], bool)
@@ -174,7 +178,7 @@ class TestSignIn(Base):
 		body = response.json()
 		self.assertTrue(body["authenticated"])
 		self.assertEqual(body["user"]["email"], address)
-		self.assertEqual(body["apps"], {"lens": True, "drive": True})
+		self.assertEqual(body["apps"], {"lens": True, "drive": True, **NEW_APPS_OFF})
 		self.assertFalse(body["admin"])
 		self.assertTrue(body["session"]["expires_at"])
 		sid = client.cookie_attributes("sid")
@@ -451,13 +455,16 @@ class TestAccountsAndPermissions(Base):
 		user = self.signed_in(address)
 		self.assertEqual(user.get("/lens/status").status_code, 200)
 		self.assertEqual(problem(user.get("/drive/status"))["code"], "app_access_denied")
+		launcher = {a["id"]: a for a in user.get("/apps").json()["apps"]}
 		self.assertEqual(
-			user.get("/apps").json()["apps"],
-			[
-				{"id": "lens", "name": "Lens", "path": "/lens", "enabled": True},
-				{"id": "drive", "name": "Drive", "path": "/drive", "enabled": False},
-			],
+			(launcher["lens"], launcher["drive"]),
+			(
+				{"id": "lens", "name": "Lens", "path": "/lens", "enabled": True, "on": True},
+				{"id": "drive", "name": "Drive", "path": "/drive", "enabled": False, "on": True},
+			),
 		)
+		# Basket, Agenda, Tempo are listed (D-190) but not usable without their role, whatever their server switch.
+		self.assertEqual({launcher[a]["enabled"] for a in NEW_APPS_OFF}, {False})
 		account_id = user.get("/session").json()["user"]["id"]
 		changed = admin.call(
 			"PATCH",
@@ -465,7 +472,7 @@ class TestAccountsAndPermissions(Base):
 			{"apps": {"lens": False, "drive": True}},
 		)
 		self.assertEqual(changed.status_code, 200, changed.text)
-		self.assertEqual(changed.json()["apps"], {"lens": False, "drive": True})
+		self.assertEqual(changed.json()["apps"], {"lens": False, "drive": True, **NEW_APPS_OFF})
 		self.assertEqual(user.get("/lens/status").status_code, 403)
 		self.assertEqual(user.get("/drive/status").status_code, 200)
 
@@ -784,7 +791,9 @@ class TestInvitations(Base):
 		mail = s.captured(address)
 		self.assertEqual(s.link_token(mail[0]), token)
 		check = Client().post("/auth/invitations/check", {"token": token}).json()
-		self.assertEqual((check["email"], check["apps"]), (address, {"lens": True, "drive": False}))
+		self.assertEqual(
+			(check["email"], check["apps"]), (address, {"lens": True, "drive": False, **NEW_APPS_OFF})
+		)
 		weak = Client().post(
 			"/auth/invitations/accept",
 			{"token": token, "full_name": "Invitee", "password": "short"},
@@ -796,7 +805,7 @@ class TestInvitations(Base):
 		)
 		self.assertEqual(accepted.status_code, 201, accepted.text)
 		user = self.signed_in(address)
-		self.assertEqual(user.get("/session").json()["apps"], {"lens": True, "drive": False})
+		self.assertEqual(user.get("/session").json()["apps"], {"lens": True, "drive": False, **NEW_APPS_OFF})
 		again = Client().post(
 			"/auth/invitations/accept",
 			{"token": token, "full_name": "Again", "password": PASSWORD},
@@ -908,7 +917,7 @@ class TestInvitations(Base):
 			{"email": address, "full_name": "Created Person", "apps": {"drive": False}},
 		)
 		self.assertEqual(created.status_code, 201, created.text)
-		self.assertEqual(created.json()["user"]["apps"], {"lens": True, "drive": False})
+		self.assertEqual(created.json()["user"]["apps"], {"lens": True, "drive": False, **NEW_APPS_OFF})
 		token = created.json()["activation_url"].split("#token=")[1]
 		s.SECRETS_SEEN.add(token)
 		self.assertEqual(
@@ -961,7 +970,9 @@ class TestRegistration(Base):
 				410,
 			)
 			client = self.signed_in(address)
-			self.assertEqual(client.get("/session").json()["apps"], {"lens": True, "drive": True})
+			self.assertEqual(
+				client.get("/session").json()["apps"], {"lens": True, "drive": True, **NEW_APPS_OFF}
+			)
 		finally:
 			s.set_settings(registration_policy="invitation")
 
@@ -1176,7 +1187,9 @@ class TestNativeAppOAuth(Base):
 			**dict(zip(("code", "code_verifier"), self.grant(web), strict=True)),
 			redirect_uri=self.REDIRECT,
 		).json()
-		r = self.bearer(tokens["access_token"], "/account/devices/revoke-all", "POST", {"include_current": False})
+		r = self.bearer(
+			tokens["access_token"], "/account/devices/revoke-all", "POST", {"include_current": False}
+		)
 		self.assertEqual(r.status_code, 200, r.text)
 		self.assertEqual(r.json(), {"revoked": 1, "current_session_kept": True})
 		# The app keeps its device, its access token and its refresh token; the browser is signed out.
@@ -1270,6 +1283,58 @@ class TestNativeAppOAuth(Base):
 		devices = {d["id"]: d for d in web.get("/account/devices").json()["devices"]}
 		self.assertTrue(devices[tokens["device_id"]]["signed_in"])
 		self.assertEqual(devices[tokens["device_id"]]["name"], "Test iPhone")
+		# A companion family for the app's Files extension: its own rotation, beside the app's, same device.
+		self.assertEqual(web.post("/oauth/companion", {}).status_code, 403, "browser sessions get none")
+		companion = self.bearer(tokens["access_token"], "/oauth/companion", "POST", {}).json()
+		s.SECRETS_SEEN.update((companion["access_token"], companion["refresh_token"]))  # never in any log
+		self.assertEqual(companion["device_id"], tokens["device_id"])
+		self.assertEqual(
+			self.bearer(companion["access_token"], "/oauth/companion", "POST", {}).status_code,
+			403,
+			"app only",
+		)
+		self.assertEqual(self.bearer(tokens["access_token"], "/account").status_code, 200, "the app is kept")
+		self.assertNotEqual(companion["refresh_token"], tokens["refresh_token"])
+		self.assertEqual(self.bearer(companion["access_token"], "/drive/root").status_code, 200)
+		companion = self.token(
+			grant_type="refresh_token", client_id="cloudy-apple", refresh_token=companion["refresh_token"]
+		).json()
+		self.assertEqual(self.bearer(companion["access_token"], "/drive/root").status_code, 200)
+		# Its download links open: bound to its own live family of the same device.
+		url = self.bearer(
+			companion["access_token"], f"/drive/nodes/{node['id']}/download", "POST", {}
+		).json()["url"]
+		s.SECRETS_SEEN.add(url.rsplit("/", 1)[-1])
+		self.assertEqual(requests.get(s.EDGE + url, timeout=30).content, b"hello, app!")
+		again = self.bearer(tokens["access_token"], "/oauth/companion", "POST", {}).json()
+		s.SECRETS_SEEN.update((again["access_token"], again["refresh_token"]))
+		self.assertEqual(
+			self.bearer(companion["access_token"], "/drive/root").status_code, 401, "a new grant replaces it"
+		)
+		self.assertEqual(self.bearer(again["access_token"], "/drive/root").status_code, 200)
+		self.assertEqual(self.bearer(tokens["access_token"], "/account").status_code, 200, "the app stays")
+		# The share extension has its own family beside the Files one: neither replaces the other.
+		share = self.bearer(tokens["access_token"], "/oauth/companion", "POST", {"purpose": "share"}).json()
+		s.SECRETS_SEEN.update((share["access_token"], share["refresh_token"]))
+		self.assertEqual(self.bearer(again["access_token"], "/drive/root").status_code, 200, "Files kept")
+		share = self.token(
+			grant_type="refresh_token", client_id="cloudy-apple", refresh_token=share["refresh_token"]
+		).json()
+		s.SECRETS_SEEN.update((share["access_token"], share["refresh_token"]))
+		renewed = self.bearer(tokens["access_token"], "/oauth/companion", "POST", {"purpose": "share"}).json()
+		s.SECRETS_SEEN.update((renewed["access_token"], renewed["refresh_token"]))
+		self.assertEqual(
+			self.bearer(share["access_token"], "/drive/root").status_code,
+			401,
+			"a refreshed share family stays share",
+		)
+		self.assertEqual(
+			self.bearer(again["access_token"], "/drive/root").status_code, 200, "Files still kept"
+		)
+		self.assertEqual(
+			self.bearer(tokens["access_token"], "/oauth/companion", "POST", {"purpose": "other"}).status_code,
+			400,
+		)
 		# Rotation: a refresh token works once; replaying it signs the device out.
 		rotated = self.token(
 			grant_type="refresh_token", client_id="cloudy-apple", refresh_token=tokens["refresh_token"]
@@ -1281,6 +1346,12 @@ class TestNativeAppOAuth(Base):
 		)
 		self.assertEqual(replay.json()["error"], "invalid_grant")
 		self.assertEqual(self.bearer(rotated["access_token"], "/account").status_code, 401)
+		self.assertEqual(
+			self.bearer(again["access_token"], "/drive/root").status_code, 401, "and its extension"
+		)
+		self.assertEqual(
+			self.bearer(renewed["access_token"], "/drive/root").status_code, 401, "and the share one"
+		)
 		time.sleep(6)  # transfer caches an authorisation for 5 s
 		self.assertEqual(requests.get(s.EDGE + url, timeout=30).status_code, 403, "links end with the app")
 		self.assertEqual(

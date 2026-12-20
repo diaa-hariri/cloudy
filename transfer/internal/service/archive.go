@@ -16,8 +16,9 @@ import (
 
 type archiveEntry struct {
 	Key      string `json:"key"`
+	Object   string `json:"object_path"` // recorded name (empty: legacy layout)
 	Size     int64  `json:"size"`
-	Path     string `json:"path"`
+	Path     string `json:"path"` // name inside the archive
 	Modified int64  `json:"modified"`
 }
 
@@ -66,7 +67,10 @@ func (s *Service) serveArchive(w http.ResponseWriter, r *http.Request) {
 	// damaged store fails with an error instead of a truncated archive.
 	paths := make([]string, len(list.Entries))
 	for i, e := range list.Entries {
-		p, err := s.objects.Path(e.Key)
+		p, err := s.objects.Resolve(e.Key, e.Object)
+		if err == nil && !fileExistsAt(p) { // moved since Core answered (relocation)
+			p, err = s.locate(r.Context(), e.Key)
+		}
 		fi, statErr := os.Stat(p)
 		if err != nil || statErr != nil || !fi.Mode().IsRegular() || fi.Size() != e.Size {
 			s.log.Error("archive_object_invalid", "object_key", e.Key)

@@ -5,7 +5,7 @@ import type { LensAsset, LensExplore } from '~/utils/types'
 // allows; "View all" opens the whole collection. Media first: no statistics or descriptions.
 definePageMeta({ layout: 'app' })
 const { t } = useI18n()
-useHead({ title: () => `${t('lens.nav.explore')} · Lens` })
+useHead({ title: () => `${t('lens.nav.explore')} · ${t('apps.lens.name')}` })
 const lens = useLens()
 const data = ref<LensExplore | null>(null)
 const failed = ref(false)

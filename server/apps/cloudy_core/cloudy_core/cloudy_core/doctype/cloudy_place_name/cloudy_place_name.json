@@ -1,0 +1,54 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-10 00:00:00.000000",
+ "description": "A place's or region's name in one language, from GeoNames alternate names (CC BY 4.0).",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "place_key",
+  "lang",
+  "label"
+ ],
+ "fields": [
+  {
+   "fieldname": "place_key",
+   "fieldtype": "Data",
+   "label": "Place Key",
+   "length": 300,
+   "reqd": 1
+  },
+  {
+   "fieldname": "lang",
+   "fieldtype": "Data",
+   "label": "Language",
+   "length": 5,
+   "reqd": 1
+  },
+  {
+   "fieldname": "label",
+   "fieldtype": "Data",
+   "label": "Name",
+   "reqd": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-10 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cloudy Core",
+ "name": "Cloudy Place Name",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "report": 1,
+   "role": "System Manager"
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "label"
+}

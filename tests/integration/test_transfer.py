@@ -182,6 +182,39 @@ class TestUploads(Base):
 		usage = self.client.get("/storage/usage").json()
 		self.assertEqual(usage["used_bytes"], 1 + 4096 + MiB + 7 + 24 * MiB)
 		self.assertEqual(usage["reserved_bytes"], 0)
+		split = usage["by_app"]
+		self.assertNotIn("unavailable", split)
+		self.assertEqual(split["lens"] + split["drive"] + split["other"], usage["used_bytes"])
+
+	def test_storage_split_never_fails_the_storage_answer(self):
+		"""D-166: the iPhone app (build 92) cannot decode a storage answer without a complete `by_app`, and
+		treats a failed answer as an unreachable server. A split that fails gives the last one computed,
+		else the shape with no figures."""
+		from unittest import mock
+
+		from cloudy_core.storage import engine
+
+		key = f"cloudy:usage-by-app:{self.address}"
+		frappe.cache.delete_value(key)
+		shape = {"lens", "drive", "other", "trash", "kinds"}
+		with mock.patch.object(engine, "usage_by_app", side_effect=RuntimeError("synthetic")):
+			split = engine.cached_usage_by_app(self.address)
+		self.assertTrue(split["unavailable"])
+		self.assertLessEqual(shape, set(split))
+		self.assertEqual(set(split["kinds"]["lens"]), {"photos", "videos"})
+		exact = engine.usage_by_app(self.address)
+		with mock.patch.object(engine, "usage_by_app", return_value=exact) as computed:
+			self.assertEqual(engine.cached_usage_by_app(self.address), exact)
+			self.assertEqual(engine.cached_usage_by_app(self.address), exact)
+			self.assertEqual(computed.call_count, 1)  # the second answer came from the cache
+		cached = frappe.cache.get_value(key)
+		frappe.cache.set_value(key, {**cached, "at": cached["at"] - engine.USAGE_CACHE_SECONDS - 1})
+		with mock.patch.object(engine, "usage_by_app", side_effect=RuntimeError("synthetic")):
+			self.assertEqual(engine.cached_usage_by_app(self.address), exact)  # stale beats none
+		frappe.cache.delete_value(key)
+		usage = self.client.get("/storage/usage").json()
+		self.assertLessEqual(shape, set(usage["by_app"]))
+		self.assertIsInstance(usage["used_bytes"], int)
 
 	def test_interrupted_upload_resumes_from_the_server_offset(self):
 		upload = Upload(self.client, 40 * MiB, declare=False)
@@ -362,6 +395,68 @@ class TestQuotaAndDeduplication(Base):
 		s.fresh()
 		self.assertEqual(frappe.db.count("Cloudy Blob", {"sha256": first.sha, "state": "committed"}), 2)
 		self.assertEqual(problem(other.get(f"/storage/refs/{ref}"))["code"], "not_found")
+
+	def test_simultaneous_uploads_of_the_same_bytes_store_one_file(self):
+		"""D-167: two uploads of the same bytes whose intents both ran before either committed (the race
+		behind duplicate files after a large import). The second commit joins the first file; its
+		own copy, never counted, is released for the collector. Core's steps in that exact order."""
+		from cloudy_core.storage import engine
+
+		a, b = (Upload(self.client, 2 * MiB, seed=7, declare=False) for _ in range(2))
+		for upload in (a, b):
+			self.assertEqual(upload.create().status_code, 201)
+		intents = [engine.intent(u.id, u.size, a.sha, True) for u in (a, b)]
+		self.assertFalse(any(i["dedup"] for i in intents))  # neither saw the other: two pending files
+		first = engine.commit(a.id, intents[0]["blob_id"])
+		second = engine.commit(b.id, intents[1]["blob_id"])
+		self.assertEqual(second["blob_id"], first["blob_id"])
+		self.assertEqual(engine.commit(b.id, intents[1]["blob_id"]), second)  # a retried commit: same answer
+		s.fresh()
+		self.assertEqual(frappe.db.get_value("Cloudy Blob", intents[1]["blob_id"], "state"), "releasing")
+		self.assertEqual(frappe.db.count("Cloudy Blob", {"sha256": a.sha, "state": "committed"}), 1)
+		refs = self.client.get("/storage/refs").json()["refs"]
+		self.assertEqual({r["id"] for r in refs}, {first["ref_id"], second["ref_id"]})
+		usage = self.client.get("/storage/usage").json()
+		self.assertEqual((usage["used_bytes"], usage["reserved_bytes"]), (2 * MiB, 0))
+
+	def test_files_stored_twice_before_the_fix_are_merged_on_request(self):
+		"""D-167: pairs committed twice before the fix. `report` changes nothing; `merge` needs the owner's
+		confirmation, keeps the oldest file, moves every reference to it and releases the other copy."""
+		from unittest import mock
+
+		from cloudy_core.storage import dedupe, engine
+
+		a, b = (Upload(self.client, MiB, seed=11, declare=False) for _ in range(2))
+		for upload in (a, b):
+			self.assertEqual(upload.create().status_code, 201)
+		intents = [engine.intent(u.id, u.size, a.sha, True) for u in (a, b)]
+		engine.commit(a.id, intents[0]["blob_id"])
+		with mock.patch.object(engine, "_committed_twin", return_value=None):  # the behaviour before D-167
+			engine.commit(b.id, intents[1]["blob_id"])
+		s.fresh()
+		self.assertEqual(frappe.db.count("Cloudy Blob", {"sha256": a.sha, "state": "committed"}), 2)
+		self.assertEqual(self.client.get("/storage/usage").json()["used_bytes"], 2 * MiB)
+		found = dedupe.report(self.address)
+		self.assertEqual((found["groups"], found["copies"], found["freed_bytes"]), (1, 1, MiB))
+		self.assertEqual(
+			frappe.db.count("Cloudy Blob", {"sha256": a.sha, "state": "committed"}), 2
+		)  # read-only
+		with self.assertRaises(frappe.ValidationError):
+			dedupe.merge(user=self.address)  # never without the confirmation
+		self.assertEqual(
+			dedupe.merge(confirm=dedupe.CONFIRM, user=self.address), {"released": 1, "failed": []}
+		)
+		s.fresh()
+		self.assertEqual(frappe.db.get_value("Cloudy Blob", intents[1]["blob_id"], "state"), "releasing")
+		self.assertEqual(
+			set(frappe.get_all("Cloudy Object Ref", {"user": self.address}, pluck="blob")),
+			{intents[0]["blob_id"]},
+		)
+		self.assertEqual(
+			len(self.client.get("/storage/refs").json()["refs"]), 2
+		)  # nothing the user sees goes
+		self.assertEqual(self.client.get("/storage/usage").json()["used_bytes"], MiB)
+		self.assertEqual(dedupe.report(self.address)["groups"], 0)
 
 
 class TestDownloads(Base):

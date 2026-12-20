@@ -6,11 +6,12 @@ import type { LensFacesStatus, LensPeopleSuggestion, LensPerson } from '~/utils/
 // the library is still being scanned.
 definePageMeta({ layout: 'app' })
 const { t } = useI18n()
-useHead({ title: () => `${t('lens.nav.people')} · Lens` })
+useHead({ title: () => `${t('lens.nav.people')} · ${t('apps.lens.name')}` })
 const lens = useLens()
 const NuxtLinkComponent = resolveComponent('NuxtLink')
 const toast = useToast()
 const errorText = useErrorText()
+const offerUndo = useFaceUndo()
 
 const people = ref<LensPerson[] | null>(null)
 const unassigned = ref(0)
@@ -115,8 +116,10 @@ async function merge() {
   const target = mergeTarget.value
   if (!target) return
   try {
-    await lens.mergePeople(target.id, [...selected.value].filter((id) => id !== target.id))
-    toast.add({ title: t('lens.people.merged', { count: selected.value.size }), color: 'success' })
+    const answer = await lens.mergePeople(target.id, [...selected.value].filter((id) => id !== target.id))
+    const title = t('lens.people.merged', { count: selected.value.size })
+    if (answer.undo) offerUndo(title, answer.undo, load)
+    else toast.add({ title, color: 'success' })
     selected.value = new Set()
     selecting.value = false
     confirmMerge.value = false
@@ -128,8 +131,9 @@ async function merge() {
 async function acceptSuggestion(s: LensPeopleSuggestion) {
   const [keep, drop] = !s.a.name && s.b.name ? [s.b, s.a] : s.a.assets >= s.b.assets || s.a.name ? [s.a, s.b] : [s.b, s.a]
   try {
-    await lens.mergePeople(keep.id, [drop.id])
-    toast.add({ title: t('lens.people.merged', { count: 2 }), color: 'success' })
+    const answer = await lens.mergePeople(keep.id, [drop.id])
+    if (answer.undo) offerUndo(t('lens.people.merged', { count: 2 }), answer.undo, load)
+    else toast.add({ title: t('lens.people.merged', { count: 2 }), color: 'success' })
     load()
   } catch (e) {
     toast.add({ title: errorText(e), color: 'error' })

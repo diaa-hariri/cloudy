@@ -11,7 +11,23 @@ def after_install():
 
 
 def after_migrate():
+	from cloudy_core.storage import doctext
+
 	ensure_platform()
+	ensure_uuid_links()
+	ensure_usage_index()
+	doctext.ensure_table()
+	from cloudy_core.docintel import service as scan_service
+
+	scan_service.ensure_table()
+	from cloudy_core import scanners
+
+	scanners.ensure_tables()
+	from cloudy_core import apps, collab, reminders
+
+	apps.ensure_table()
+	collab.ensure_tables()
+	reminders.ensure_table()
 	# Location search: prefix lookups by name, nearest place by latitude band.
 	frappe.db.add_index("Cloudy Place", ["place_name"], index_name="cloudy_place_name")
 	frappe.db.add_index("Cloudy Place", ["ascii_name"], index_name="cloudy_place_ascii")
@@ -30,6 +46,57 @@ def after_migrate():
 	frappe.db.add_index("Cloudy Notification", ["user", "modified"], index_name="cloudy_notification_list")
 	frappe.db.add_index("Cloudy Notification", ["user", "read_at"], index_name="cloudy_notification_unread")
 	frappe.db.add_index("Cloudy Notification", ["user", "group_key"], index_name="cloudy_notification_group")
+
+
+CLOUDY_APPS = ("cloudy_core", "cloudy_lens", "cloudy_drive")
+UUID_RE = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+
+
+def ensure_uuid_links() -> list[str]:
+	"""Link columns to a UUID-named DocType must be `uuid`, like the names they point to: a join between a
+	varchar link and a uuid name cannot use the index (the storage split became quadratic, D-166). Frappe
+	picks the type when it creates the table, so a link to a DocType created later in the same installation
+	stays varchar until that DocType's JSON changes. Converted here: values are checked first (empty
+	strings become NULL); a column holding anything else is reported and left alone."""
+	changed = []
+	uuid_doctypes = set(frappe.get_all("DocType", filters={"autoname": "UUID"}, pluck="name"))
+	modules = frappe.get_all("Module Def", filters={"app_name": ["in", CLOUDY_APPS]}, pluck="name")
+	doctypes = frappe.get_all(
+		"DocType", filters={"module": ["in", modules], "istable": ["in", [0, 1]]}, pluck="name"
+	)
+	for doctype in doctypes:
+		meta = frappe.get_meta(doctype)
+		if meta.issingle or meta.is_virtual:
+			continue
+		table = f"tab{doctype}"
+		for df in meta.fields:
+			if df.fieldtype != "Link" or df.options not in uuid_doctypes:
+				continue
+			if (frappe.db.get_column_type(doctype, df.fieldname) or "").lower() in ("uuid", ""):
+				continue
+			column = df.fieldname
+			frappe.db.sql(f"update `{table}` set `{column}` = null where `{column}` = ''")
+			bad = frappe.db.sql(
+				f"select count(*) from `{table}` where `{column}` is not null and lower(`{column}`) not rlike %s",
+				UUID_RE,
+			)[0][0]
+			if bad:
+				print(f"cloudy: {table}.{column} holds {bad} values that are not UUIDs; left as it is")
+				continue
+			frappe.db.sql_ddl(f"alter table `{table}` modify column `{column}` uuid null default null")
+			changed.append(f"{table}.{column}")
+	if changed:
+		print("cloudy: link columns now uuid:", ", ".join(changed))
+	return changed
+
+
+def ensure_usage_index() -> None:
+	"""Storage split (usage_by_app): one covering index lookup per stored file, no row read (D-166).
+	Raw DDL: `blob` is a reserved word that frappe.db.add_index does not quote."""
+	if not frappe.db.sql("show index from `tabCloudy Object Ref` where Key_name = 'cloudy_ref_usage'"):
+		frappe.db.sql_ddl(
+			"alter table `tabCloudy Object Ref` add index `cloudy_ref_usage` (`blob`, `app`, `content_type`)"
+		)
 
 
 def ensure_platform():

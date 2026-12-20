@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 
 import frappe
@@ -20,12 +21,28 @@ def status_of(doc) -> str:
 	return doc.status
 
 
+# Lens and Drive keep their own columns (read by earlier releases too); every other app is in `grant_apps` (D-190).
+CORE_GRANTS = {"lens": "grant_lens", "drive": "grant_drive"}
+
+
+def granted(doc) -> dict[str, bool]:
+	"""The access an invitation gives, for every installed app; apps it does not name are not granted."""
+	try:
+		others = set(json.loads(doc.get("grant_apps") or "[]"))
+	except ValueError:
+		others = set()
+	return {
+		app_id: bool(doc.get(CORE_GRANTS[app_id])) if app_id in CORE_GRANTS else app_id in others
+		for app_id in accounts.app_roles()
+	}
+
+
 def view(doc) -> dict:
 	return {
 		"id": doc.name,
 		"email": doc.email,
 		"status": status_of(doc),
-		"apps": {"lens": bool(doc.grant_lens), "drive": bool(doc.grant_drive)},
+		"apps": granted(doc),
 		"admin": bool(doc.grant_admin),
 		"invited_by": doc.invited_by,
 		"created_at": doc.creation,
@@ -54,6 +71,9 @@ def create(email: str, apps: dict[str, bool], admin: bool, invited_by: str) -> t
 			"expires_at": now_datetime() + timedelta(hours=int(settings.invitation_ttl_hours)),
 			"grant_lens": int(bool(apps.get("lens"))),
 			"grant_drive": int(bool(apps.get("drive"))),
+			"grant_apps": json.dumps(
+				sorted(a for a in accounts.app_roles() if a not in CORE_GRANTS and apps.get(a))
+			),
 			"grant_admin": int(bool(admin)),
 			"invited_by": invited_by,
 		}
@@ -122,7 +142,7 @@ def accept(raw: str, full_name: str, password: str):
 		doc.email,
 		full_name,
 		password=password,
-		apps={"lens": bool(doc.grant_lens), "drive": bool(doc.grant_drive)},
+		apps=granted(doc),
 		admin=bool(doc.grant_admin),
 		created_via="invitation",
 		email_verified=True,

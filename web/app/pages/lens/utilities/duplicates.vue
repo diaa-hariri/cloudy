@@ -16,7 +16,7 @@ const router = useRouter()
 const { fields, differing } = useDupFields()
 
 const level = computed<LensDupLevel>(() => (route.query.level === 'similar' ? 'similar' : 'duplicate'))
-useHead({ title: () => `${t(level.value === 'similar' ? 'lens.utilities.similar' : 'lens.utilities.duplicates')} · Lens` })
+useHead({ title: () => `${t(level.value === 'similar' ? 'lens.utilities.similar' : 'lens.utilities.duplicates')} · ${t('apps.lens.name')}` })
 
 const overview = ref<LensDupOverview | null>(null)
 const failed = ref(false)

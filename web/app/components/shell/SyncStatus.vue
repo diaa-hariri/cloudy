@@ -11,6 +11,7 @@ import type { Activity } from '~/utils/types'
 const POLL_MS = 30_000
 const BUSY_POLL_MS = 8_000
 const { t } = useI18n()
+const fmt = useFormat()
 const api = useApi()
 const uploads = useUploads()
 const activity = ref<Activity | null>(null)
@@ -57,6 +58,8 @@ watch(() => uploads.active.value.length, (now, before) => {
 
 const counters = computed(() => activity.value?.counters ?? {})
 const processing = computed(() => Object.values(counters.value).reduce((a, b) => a + b, 0))
+// Items the server could not prepare: reported in the panel, never counted as work in progress.
+const failedPreparing = computed(() => activity.value?.problems?.lens_failed ?? 0)
 const sending = computed(() => uploads.active.value.length)
 const stalled = computed(() => uploads.items.value.filter((i) => i.state === 'paused' || i.state === 'failed').length)
 
@@ -119,14 +122,18 @@ const quiet = computed(() => state.value.key === 'connected' || state.value.key 
               <template v-if="processing">
                 <span v-if="counters.lens_imports" class="block">{{ $t('sync.imports', { count: counters.lens_imports }, counters.lens_imports) }}</span>
                 <span v-if="counters.lens_preparing" class="block">{{ $t('sync.preparing', { count: counters.lens_preparing }, counters.lens_preparing) }}</span>
+                <span v-if="counters.lens_deleting" class="block">{{ $t('sync.deleting', { count: counters.lens_deleting }, counters.lens_deleting) }}</span>
+                <span v-if="counters.lens_videos" class="block">{{ $t('sync.converting', { count: counters.lens_videos }, counters.lens_videos) }}</span>
+                <span v-if="counters.lens_analysing" class="block">{{ $t('sync.analysing', { count: counters.lens_analysing }, counters.lens_analysing) }}</span>
               </template>
               <template v-else>{{ $t('sync.nothingProcessing') }}</template>
+              <span v-if="failedPreparing" class="block text-(--ui-warning)">{{ $t('sync.failedPreparing', { count: failedPreparing }, failedPreparing) }}</span>
             </dd>
           </div>
         </div>
       </dl>
       <p class="mt-4 text-xs text-(--ui-text-dimmed)">{{ $t('sync.note') }}</p>
-      <p v-if="checkedAt" class="mt-1 text-xs text-(--ui-text-dimmed)">{{ $t('sync.checkedAt', { time: checkedAt.toLocaleTimeString() }) }}</p>
+      <p v-if="checkedAt" class="mt-1 text-xs text-(--ui-text-dimmed)">{{ $t('sync.checkedAt', { time: fmt.clock(checkedAt) }) }}</p>
     </template>
   </UPopover>
 </template>

@@ -126,6 +126,8 @@ export function useUploads() {
       content_type: item.file.type || 'application/octet-stream',
     }
     if (item.choice && item.choice !== 'skip') body.on_conflict = item.choice
+    // The file's own modification time travels with it (D-176): Drive shows and sorts by it.
+    if (item.file instanceof File && item.file.lastModified > 0) body.modified_at = new Date(item.file.lastModified).toISOString()
     try {
       return await api.post<{ status: string; upload_id?: string; ticket?: string; node?: DriveNode }>('/drive/uploads', body)
     } catch (e) {
@@ -296,9 +298,12 @@ const EXT_TYPES: Record<string, string> = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic',
   heif: 'image/heif', avif: 'image/avif', tif: 'image/tiff', tiff: 'image/tiff', bmp: 'image/bmp',
   mp4: 'video/mp4', m4v: 'video/x-m4v', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska', '3gp': 'video/3gpp',
+  avi: 'video/x-msvideo', wmv: 'video/x-ms-wmv', asf: 'video/x-ms-asf', vob: 'video/mpeg', mpg: 'video/mpeg', mpeg: 'video/mpeg',
 }
 export function mediaType(file: File): string {
-  if (/^(image|video)\//.test(file.type)) return file.type
+  // Browsers name some formats inconsistently (.vob: empty, video/dvd, video/x-ms-vob): a type Lens does not
+  // know is decided by the extension.
+  if (/^(image|video)\//.test(file.type) && SUPPORTED.has(file.type)) return file.type
   return EXT_TYPES[file.name.split('.').pop()?.toLowerCase() ?? ''] ?? file.type
 }
 const SUPPORTED = new Set(Object.values(EXT_TYPES))

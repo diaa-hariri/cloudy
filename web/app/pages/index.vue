@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { APP_ORDER } from '~/utils/types'
 import type { AppId, AppStatus, DriveNode, LensAsset, Usage } from '~/utils/types'
+import type { ScanHandoff } from '~/utils/scanprefill'
 
 // Cloudy's home (design 06-accueil): greeting, the apps, the latest photos, storage and recent files.
 // Every block shows real data of this account and is left out when the app is not available to it.
@@ -12,8 +14,18 @@ const lens = useLens()
 const drive = useDrive()
 const f = useFormat()
 const counts = useAppCounts()
+const smartScan = useSmartScan()
+const toast = useToast()
 
-const APPS: AppId[] = ['lens', 'drive']
+// D-189: an app turned off disappears; Lens and Drive keep their tile ("not included") for people without
+// them, as before; the newer apps only show to people who can use them, so a two-app home stays unchanged.
+const APPS = computed<AppId[]>(() => APP_ORDER.filter((id) => {
+  const s = session.value
+  if (!s || s.app_states?.[id] === false) return false
+  return id === 'lens' || id === 'drive' || !!s.apps[id]
+}))
+// Up to three apps: the large tiles; four or five: smaller icons on one line (design 04-accueil).
+const compact = computed(() => APPS.value.length > 3)
 const statuses = ref<Record<string, AppStatus | null>>({ lens: null, drive: null })
 const usage = ref<Usage | null>(null)
 const photos = ref<LensAsset[] | null>(null)
@@ -45,16 +57,16 @@ const percent = computed(() => (usage.value?.quota_bytes ? Math.min(100, (usage.
 // Storage split as in the design: Lens, Drive, and bytes waiting for garbage collection when there are some.
 const parts = computed(() => {
   const u = usage.value
-  if (!u?.by_app) return []
+  if (!u?.by_app || u.by_app.unavailable) return []
   return [
-    { key: 'lens', label: t('home.split', { app: 'Lens', size: f.bytes(u.by_app.lens) }), bytes: u.by_app.lens, color: 'var(--cloudy-lens-gradient)', dot: 'var(--cloudy-lens-fill)' },
-    { key: 'drive', label: t('home.split', { app: 'Drive', size: f.bytes(u.by_app.drive) }), bytes: u.by_app.drive, color: 'var(--cloudy-drive-fill)', dot: 'var(--cloudy-drive-fill)' },
+    { key: 'lens', label: t('home.split', { app: t('apps.lens.name'), size: f.bytes(u.by_app.lens) }), bytes: u.by_app.lens, color: 'var(--cloudy-lens-gradient)', dot: 'var(--cloudy-lens-fill)' },
+    { key: 'drive', label: t('home.split', { app: t('apps.drive.name'), size: f.bytes(u.by_app.drive) }), bytes: u.by_app.drive, color: 'var(--cloudy-drive-fill)', dot: 'var(--cloudy-drive-fill)' },
     { key: 'other', label: t('home.waiting', { size: f.bytes(u.by_app.other) }), bytes: u.by_app.other, color: 'var(--ui-border-accented)', dot: 'var(--ui-border-accented)' },
   ].filter((p) => p.bytes > 0 || p.key !== 'other')
 })
 const total = computed(() => parts.value.reduce((a, p) => a + p.bytes, 0))
 // Under each app: what it holds (design: "46 photos", "5 dossiers").
-const tileNotes = computed(() => ({
+const tileNotes = computed<Partial<Record<AppId, string>>>(() => ({
   lens: counts.lens.value ? t('home.lensItems', counts.lens.value.photos) : undefined,
   drive: counts.drive.value ? t('home.driveFolders', counts.drive.value.folders) : undefined,
 }))
@@ -67,6 +79,17 @@ const card = 'flex flex-col gap-[18px] rounded-[22px] border border-(--ui-border
 const heading = 'text-lg font-semibold tracking-[-0.01em] text-(--ui-text-highlighted)'
 const open = 'ms-auto inline-flex h-[34px] items-center gap-1.5 self-center rounded-[9px] px-2.5 text-sm font-semibold text-(--ui-text-highlighted) transition-colors hover:bg-(--ui-bg-elevated) focus-visible:outline-2 focus-visible:outline-(--ui-primary)'
 const mosaic = 'grid grid-cols-4 grid-rows-[repeat(2,110px)] gap-2 sm:grid-rows-[repeat(2,150px)]'
+// Smart Scan (D-192): one entry for a letter, a card or a bill; the review suggests Agenda, Tempo or Drive among the
+// apps this person can use, and the chosen app's form opens with the proposal. Nothing is saved without them.
+const canScan = computed(() => (['agenda', 'tempo', 'drive'] as AppId[]).some((id) => APPS.value.includes(id) && !!session.value?.apps[id]))
+const scanning = ref(false)
+function reviewScan(h: ScanHandoff) {
+  smartScan.handoff.value = h
+  navigateTo(`/${h.app}`)
+}
+function savedInDrive(node: string, folder: string) {
+  toast.add({ title: t('scan.savedInDrive'), icon: 'i-lucide-folder-check', actions: [{ label: t('scan.openInDrive'), onClick: () => navigateTo({ path: `/drive/folders/${folder}`, query: { preview: node } }) }] })
+}
 function fileLink(n: DriveNode) {
   return n.kind === 'folder' ? `/drive/folders/${n.id}` : { path: n.parent_id ? `/drive/folders/${n.parent_id}` : '/drive', query: { preview: n.id } }
 }
@@ -83,15 +106,26 @@ function fileLink(n: DriveNode) {
         <p class="text-[17px] text-(--ui-text-muted)">{{ $t('launcher.subtitle') }}</p>
       </div>
 
-      <ul class="flex flex-wrap gap-6 py-1" :aria-label="$t('shell.sections.apps')">
-        <li v-for="app in APPS" :key="app"><AppTile :app="app" :allowed="session.apps[app]" :status="statuses[app] ?? null" :note="tileNotes[app]" /></li>
+      <ul class="flex flex-wrap py-1" :class="compact ? 'gap-x-3 gap-y-4 sm:gap-6' : 'gap-6'" :aria-label="$t('shell.sections.apps')">
+        <li v-for="app in APPS" :key="app"><AppTile :app="app" :allowed="!!session.apps[app]" :status="statuses[app] ?? null" :note="tileNotes[app]" :compact="compact" /></li>
       </ul>
+
+      <section v-if="canScan" class="flex flex-wrap items-center gap-4 rounded-[22px] border border-(--ui-border) bg-(--ui-bg) p-5" aria-labelledby="home-scan">
+        <span class="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-(--ui-bg-elevated)"><UIcon name="i-lucide-scan-text" class="size-6 text-(--cloudy-icon)" /></span>
+        <div class="min-w-0 flex-[1_1_240px]">
+          <h2 id="home-scan" class="text-lg font-semibold tracking-[-0.01em] text-(--ui-text-highlighted)">{{ $t('scan.homeTitle') }}</h2>
+          <p class="text-[14px] text-(--ui-text-muted)">{{ $t('scan.homeBody') }}</p>
+        </div>
+        <UButton color="neutral" icon="i-lucide-scan-text" size="lg" @click="scanning = true">{{ $t('scan.homeButton') }}</UButton>
+      </section>
+
+      <TodaySummary />
 
       <div class="flex flex-wrap items-start gap-6">
         <section v-if="lensOk" :class="card" class="min-w-0 flex-[2_1_560px]" aria-labelledby="home-photos">
           <div class="flex items-baseline gap-2.5">
             <h2 id="home-photos" :class="heading">{{ $t('home.latestPhotos') }}</h2>
-            <span class="text-sm text-(--ui-text-dimmed)">Lens</span>
+            <span class="text-sm text-(--ui-text-dimmed)">{{ $t('apps.lens.name') }}</span>
             <NuxtLink to="/lens" :class="open">{{ $t('home.openApp', { app: 'Lens' }) }}<UIcon name="i-lucide-arrow-right" class="size-4 rtl:rotate-180" /></NuxtLink>
           </div>
           <div v-if="!photos" :class="mosaic"><USkeleton class="col-span-2 row-span-2 rounded-xl" /><USkeleton v-for="i in 4" :key="i" class="rounded-xl" /></div>
@@ -113,13 +147,14 @@ function fileLink(n: DriveNode) {
         <div class="flex min-w-0 flex-[1_1_320px] flex-col gap-6" :class="lensOk ? '' : 'lg:flex-row'">
           <section v-if="usage" :class="card" class="flex-1" aria-labelledby="home-storage">
             <div class="flex items-baseline gap-2">
-              <h2 id="home-storage" :class="heading">{{ $t('launcher.storageTotal') }}</h2>
+              <h2 id="home-storage" :class="heading">{{ $t('launcher.storage') }}</h2>
               <NuxtLink to="/storage" :class="open">{{ $t('home.manageStorage') }}<UIcon name="i-lucide-arrow-right" class="size-4 rtl:rotate-180" /></NuxtLink>
             </div>
             <p class="flex flex-wrap items-baseline gap-2">
               <span class="font-title text-[34px] font-semibold leading-none tracking-[-0.03em] text-(--ui-text-highlighted)">{{ f.bytes(usage.used_bytes) }}</span>
               <span class="text-sm text-(--ui-text-dimmed)">{{ usage.quota_bytes ? $t('home.ofQuota', { quota: f.bytes(usage.quota_bytes) }) : $t('home.used') }}</span>
             </p>
+            <p v-if="usage.summary" class="text-[13.5px] text-(--ui-text-muted)">{{ $t('home.available', { size: f.bytes(usage.summary.account.available_bytes) }) }}</p>
             <!-- With a quota the bar is the quota; without one it is the account's own total. -->
             <div
               v-if="total > 0"
@@ -148,7 +183,7 @@ function fileLink(n: DriveNode) {
           <section v-if="driveOk" :class="card" class="flex-1" aria-labelledby="home-recent">
             <div class="flex items-baseline gap-2.5">
               <h2 id="home-recent" :class="heading">{{ $t('home.recent') }}</h2>
-              <span class="text-sm text-(--ui-text-dimmed)">Drive</span>
+              <span class="text-sm text-(--ui-text-dimmed)">{{ $t('apps.drive.name') }}</span>
               <NuxtLink to="/drive" :class="open">{{ $t('home.openApp', { app: 'Drive' }) }}<UIcon name="i-lucide-arrow-right" class="size-4 rtl:rotate-180" /></NuxtLink>
             </div>
             <div v-if="!recent" class="space-y-2"><USkeleton v-for="i in 3" :key="i" class="h-14 rounded-xl" /></div>
@@ -158,7 +193,7 @@ function fileLink(n: DriveNode) {
                 <NuxtLink :to="fileLink(n)" class="flex items-center gap-3 rounded-xl py-3 focus-visible:outline-2 focus-visible:outline-(--ui-primary)">
                   <DriveIcon :node="n" size="md" />
                   <span class="min-w-0 flex-1">
-                    <span class="block truncate text-[15px] font-semibold text-(--ui-text-highlighted)">{{ n.name }}</span>
+                    <span class="block truncate text-[15px] font-semibold text-(--ui-text-highlighted)"><bdi>{{ n.name }}</bdi></span>
                     <span class="block truncate text-[13px] text-(--ui-text-dimmed)">{{ recentMeta(n) }}</span>
                   </span>
                   <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-(--ui-text-dimmed) rtl:rotate-180" />
@@ -169,5 +204,6 @@ function fileLink(n: DriveNode) {
         </div>
       </div>
     </div>
+    <ScanDialog v-model:open="scanning" source="home" @review="reviewScan" @saved-in-drive="savedInDrive" />
   </HomeFrame>
 </template>

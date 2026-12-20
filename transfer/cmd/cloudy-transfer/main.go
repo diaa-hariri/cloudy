@@ -39,10 +39,12 @@ func main() {
 		os.Exit(diagnose())
 	case "scrub":
 		os.Exit(scrub())
+	case "migrate-derived":
+		os.Exit(migrateDerived())
 	case "version":
 		fmt.Println(service.Version, service.TusdVersion)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: cloudy-transfer [serve|health|keygen|diagnose|scrub|version]")
+		fmt.Fprintln(os.Stderr, "usage: cloudy-transfer [serve|health|keygen|diagnose|scrub|migrate-derived|version]")
 		os.Exit(2)
 	}
 }
@@ -139,6 +141,9 @@ func diagnose() int {
 		root = "/storage"
 	}
 	g, err := guard.New(root, os.Getenv("CLOUDY_STORAGE_FS_UUID"), floor)
+	if err == nil {
+		g.ExpectStorageID(os.Getenv("CLOUDY_STORAGE_ID"))
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2

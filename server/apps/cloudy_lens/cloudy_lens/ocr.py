@@ -22,7 +22,10 @@ import unicodedata
 
 import frappe
 from cloudy_core.api.router import ApiError
+from cloudy_core.apps import enabled as app_enabled
 from frappe.utils import add_to_date, cint, flt, now_datetime
+
+from cloudy_lens import lens_settings
 
 MODEL = "PP-OCRv5-mobile (latin, arabic)"
 TABLE = "cloudy_lens_ocr"
@@ -42,7 +45,8 @@ DEFAULTS = {
 	"idle_unload": 300,
 }
 LIMITS = {"min_score": (0.3, 0.95), "batch": (1, 16), "threads": (1, 4), "idle_unload": (30, 3600)}
-ELIGIBLE = """a.kind = 'photo' and a.hidden = 0 and a.trashed = 0 and a.media_state = 'ready'
+# Videos are read on their preview frame (watermarks, captions, end cards): the same job as a photo's.
+ELIGIBLE = """a.kind in ('photo', 'video') and a.hidden = 0 and a.trashed = 0 and a.media_state = 'ready'
 	and exists (select 1 from `tabCloudy Media Item` m where m.name = a.`blob` and find_in_set('preview', m.variants))"""
 
 
@@ -148,7 +152,7 @@ def save_settings(changes: dict) -> dict:
 		if not low <= value <= high:
 			raise _invalid(key, f"between {low} and {high}")
 		current[key] = value
-	frappe.db.set_global(SETTINGS_KEY, json.dumps(current))
+	lens_settings.save(SETTINGS_KEY, json.dumps(current))
 	return current
 
 
@@ -253,6 +257,16 @@ def claim(b: dict) -> dict:
 	allowed = workers.check_in(
 		"ocr", b.get("worker", ""), b.get("contract"), b.get("tasks"), stats.get("version", "")
 	)
+	# Smart Scan pictures first (D-192): a person is waiting for them, and they do not depend on Lens.
+	if "ocr" in allowed and not workers.migrating():
+		from cloudy_core.docintel import service as scans
+
+		scan_jobs = scans.ocr_claim(contract=cint(b.get("contract")))
+		if scan_jobs:
+			return {"jobs": scan_jobs, "paused": False, "config": _config(s)}
+	# A storage migration, or Lens turned off (D-189): no work, and not an outdated worker.
+	if workers.migrating() or not app_enabled("lens"):
+		return {"jobs": [], "paused": True, "config": _config(s)}
 	if "ocr" not in allowed:
 		return {"jobs": [], "paused": True, "outdated": True, "config": _config(s)}
 	if not s["enabled"] or s["paused"]:
@@ -263,7 +277,7 @@ def claim(b: dict) -> dict:
 	give_up_abandoned(now)
 	rows = frappe.db.sql(
 		"""select a.name, m.object_key from `tabLens Asset` a join `tabCloudy Media Item` m on m.name = a.`blob`
-		where a.ocr_attempts < %(max)s and a.kind = 'photo' and a.hidden = 0 and a.trashed = 0
+		where a.ocr_attempts < %(max)s and a.kind in ('photo', 'video') and a.hidden = 0 and a.trashed = 0
 			and find_in_set('preview', m.variants)
 			and (a.ocr_state = 'pending' or (a.ocr_state = 'processing' and a.ocr_leased_until < %(now)s))
 		order by a.creation desc limit %(limit)s for update skip locked""",
@@ -306,6 +320,11 @@ def report(b: dict) -> dict:
 	accepted = 0
 	now = now_datetime()
 	for item in (b.get("results") or [])[:32]:
+		if str(item.get("asset") or "").startswith("scan:"):
+			from cloudy_core.docintel import service as scans
+
+			accepted += 1 if scans.ocr_report(item) else 0
+			continue
 		row = frappe.db.sql(
 			"select name, owner_user, ocr_state, ocr_attempts from `tabLens Asset` where name = %s for update",
 			item.get("asset"),

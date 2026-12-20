@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { intlLocale } from '~~/i18n/plurals'
 import { isProblem } from '~/utils/problem'
 import type { LensAsset, LensAssetDetail, LensStack, LensView } from '~/utils/types'
 
@@ -356,7 +357,23 @@ async function act(action: 'archive' | 'unarchive' | 'trash' | 'restore' | 'dele
   try {
     if (action === 'delete' && props.view === 'locked') await lens.deleteLocked([current.value.id])
     else await lens.bulk([current.value.id], action)
-    toast.add({ title: t(`lens.done.${action}`, { count: 1 }), color: 'success' })
+    const id = current.value.id
+    const undo = ({ trash: 'restore', archive: 'unarchive' } as const)[action as 'trash' | 'archive']
+    toast.add({
+      title: t(`lens.done.${action}`, { count: 1 }),
+      color: 'success',
+      ...(undo
+        ? { actions: [{ label: t('common.undo'), icon: 'i-lucide-undo-2', color: 'neutral' as const, variant: 'outline' as const, onClick: async () => {
+            try {
+              await lens.bulk([id], undo)
+              toast.add({ title: t(`lens.done.${undo}`, { count: 1 }), color: 'success' })
+              emit('changed')
+            } catch (e) {
+              toast.add({ title: errorText(e), color: 'error' })
+            }
+          } }] }
+        : {}),
+    })
     const next = props.list[index.value + 1] ?? props.list[index.value - 1]
     emit('changed')
     if (next) emit('navigate', next)
@@ -401,7 +418,7 @@ function download() {
 }
 
 const when = computed(() =>
-  new Intl.DateTimeFormat(locale.value, { dateStyle: 'full', timeStyle: 'short' }).format(new Date(current.value.taken_at)),
+  new Intl.DateTimeFormat(intlLocale(locale.value), { dateStyle: 'full', timeStyle: 'short' }).format(new Date(current.value.taken_at)),
 )
 const megapixels = computed(() => (current.value.width && current.value.height ? ((current.value.width * current.value.height) / 1e6).toFixed(1) : null))
 const camera = computed(() => [detail.value?.metadata.camera_make, detail.value?.metadata.camera_model].filter(Boolean).join(' '))
@@ -422,11 +439,11 @@ const dayTitle = computed(() => {
   const diff = Math.round((start(new Date()) - start(d)) / 86400000)
   if (diff === 0) return t('lens.day.today')
   if (diff === 1) return t('lens.day.yesterday')
-  return new Intl.DateTimeFormat(locale.value, { day: 'numeric', month: 'long', year: 'numeric' }).format(d)
+  return new Intl.DateTimeFormat(intlLocale(locale.value), { day: 'numeric', month: 'long', year: 'numeric' }).format(d)
 })
 const subtitle = computed(() => {
   const d = new Date(current.value.taken_at.includes('T') ? current.value.taken_at : current.value.taken_at.replace(' ', 'T'))
-  const time = new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit' }).format(d)
+  const time = new Intl.DateTimeFormat(intlLocale(locale.value), { hour: '2-digit', minute: '2-digit' }).format(d)
   const where = placeLabel.value || current.value.place
   return where ? `${time} · ${where}` : time
 })
@@ -679,7 +696,7 @@ const strip = computed(() => {
               <dt class="sr-only">{{ $t('lens.info.location') }}</dt>
               <template v-if="place">
                 <dd v-if="placeLabel" class="text-(--ui-text-highlighted)">
-                  <NuxtLink :to="{ path: '/lens/places', query: { country: detail!.metadata.place!.country, place: detail!.metadata.place!.name } }" class="hover:underline" @click="emit('close')">{{ placeLabel }}</NuxtLink>
+                  <NuxtLink :to="{ path: '/lens/places', query: { country: detail!.metadata.place!.country, place: detail!.metadata.place!.key ?? detail!.metadata.place!.name } }" class="hover:underline" @click="emit('close')">{{ placeLabel }}</NuxtLink>
                 </dd>
                 <dd class="tabular-nums" :class="placeLabel ? 'text-xs text-(--ui-text-muted)' : 'text-(--ui-text-highlighted)'">{{ place }}</dd>
                 <dd v-if="detail?.metadata.location_source === 'manual'" class="text-xs text-(--ui-text-muted)">{{ $t('lens.location.manualNote') }}</dd>

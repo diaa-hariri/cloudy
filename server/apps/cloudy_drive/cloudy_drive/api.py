@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import frappe
 from cloudy_core.api.router import ApiError, ApiRequest, ApiResponse, Route
-from cloudy_core.api.schema import BOOLEAN, obj, string
+from cloudy_core.api.schema import BOOLEAN, UPLOAD_SOURCE, obj, string
 from cloudy_core.storage import status as storage_status
 from frappe.utils import cint
 
@@ -12,6 +12,7 @@ from cloudy_drive import drive
 
 ID = {"type": "string", "pattern": r"[0-9a-f-]{36}", "minLength": 36, "maxLength": 36}
 NAME = string(1, 255)
+DATETIME = string(10, 40)
 SHA256 = {"type": "string", "pattern": r"[0-9a-f]{64}", "minLength": 64, "maxLength": 64}
 JOURNAL_DAYS = 90
 
@@ -288,8 +289,7 @@ def restore_version(request: ApiRequest):
 def start_upload(request: ApiRequest):
 	"""Check the destination, then ask Core for a transfer ticket. The file appears in its folder
 	when the last byte is committed (Core hook), even if the browser is gone by then."""
-	from cloudy_core.api.storage import UPLOADS_PATH, _device_epoch, clean_content_type
-	from cloudy_core.storage import engine
+	from cloudy_core.api.storage import _device_epoch, clean_content_type
 
 	b = request.body
 	user = request.user
@@ -320,11 +320,35 @@ def start_upload(request: ApiRequest):
 			raise drive._conflict(parent.name, title)
 		if existing and on_conflict == "version" and drive.node(existing).kind != "file":
 			raise drive._conflict(parent.name, title)
+	times = drive.file_times(b.get("modified_at"), b.get("created_at"))
+	source = drive.clean_source(b.get("source"))
 	device, epoch = _device_epoch()
 	content_type = clean_content_type(b.get("content_type"))
-	result = engine.create_upload(
-		user, device, epoch, "drive", title, b["size"], content_type, b.get("sha256")
+	return begin_upload(
+		user,
+		parent,
+		target,
+		title,
+		on_conflict,
+		b["size"],
+		content_type,
+		b.get("sha256"),
+		times,
+		source,
+		device,
+		epoch,
 	)
+
+
+def begin_upload(
+	user, parent, target, title, on_conflict, size, content_type, sha256, times, source, device, epoch
+):
+	"""A transfer ticket for a file into `parent` (or a new version of `target`), or the file at once when Cloudy
+	already holds these bytes."""
+	from cloudy_core.api.storage import UPLOADS_PATH
+	from cloudy_core.storage import engine
+
+	result = engine.create_upload(user, device, epoch, "drive", title, size, content_type, sha256)
 	if result.get("deduplicated"):
 		ref = frappe.db.get_value(
 			"Cloudy Object Ref", result["ref"]["id"], ["name", "blob", "size", "content_type"], as_dict=True
@@ -337,7 +361,13 @@ def start_upload(request: ApiRequest):
 			title,
 			ref,
 			on_conflict or "rename",
+			times,
+			source,
 		)
+		if not target:  # a scanned PDF already stored once still gets its name suggestion (D-174)
+			from cloudy_drive import scannames
+
+			scannames.on_file_added(node_id, source)
 		return ApiResponse({"status": "completed", "node": drive.view(drive.node(node_id), user)}, 200)
 	frappe.get_doc(
 		{
@@ -349,6 +379,8 @@ def start_upload(request: ApiRequest):
 			"target_node": target.name if target else None,
 			"title": title,
 			"on_conflict": on_conflict or "rename",
+			"source": source,
+			**times,
 		}
 	).insert(ignore_permissions=True)
 	return ApiResponse(
@@ -383,6 +415,12 @@ def upload_result(request: ApiRequest):
 # --- sharing ---------------------------------------------------------------------------------------------
 
 
+def recipients(request: ApiRequest):
+	from cloudy_core import collab
+
+	return collab.recipients("drive", request.user, request.query.get("q", ""))
+
+
 def grants(request: ApiRequest):
 	n = drive.require(request.params["id"], request.user, "owner")
 	return {"grants": drive.list_grants(n)}
@@ -397,6 +435,46 @@ def remove_grant(request: ApiRequest):
 	return {"grants": drive.unshare(request.user, request.params["id"], request.params["grant_id"])}
 
 
+# --- scanned document names (D-174) ---
+
+
+def scan_names(request: ApiRequest):
+	from cloudy_drive import scannames
+
+	return {"suggestions": scannames.pending(request.user, request.query.get("folder"))}
+
+
+def scan_name_apply(request: ApiRequest):
+	from cloudy_drive import scannames
+
+	return scannames.apply(request.user, request.params["id"], (request.body or {}).get("name"))
+
+
+def scan_name_dismiss(request: ApiRequest):
+	from cloudy_drive import scannames
+
+	scannames.dismiss(request.user, request.params["id"])
+	return {}
+
+
+def scan_name_undo(request: ApiRequest):
+	from cloudy_drive import scannames
+
+	return scannames.undo(request.user, request.params["id"])
+
+
+def scan_naming_settings(request: ApiRequest):
+	from cloudy_drive import scannames
+
+	return scannames.prefs(request.user)
+
+
+def scan_naming_save(request: ApiRequest):
+	from cloudy_drive import scannames
+
+	return scannames.save_prefs(request.user, request.body or {})
+
+
 def _r(method, path, handler, summary, **kw):
 	return Route(method, path, handler, app="drive", summary=summary, **kw)
 
@@ -408,6 +486,48 @@ PAGE = {
 COLOR = {"type": "string", "enum": list(drive.FOLDER_COLORS)}
 ROUTES = (
 	Route("GET", "drive/status", status, app="drive", summary="Drive availability for this account"),
+	_r(
+		"GET",
+		"drive/scan-names",
+		scan_names,
+		"Name suggestions for scanned documents, newest first (optionally in one folder)",
+		query=obj({"folder": ID}),
+	),
+	_r(
+		"POST",
+		"drive/scan-names/{id}/apply",
+		scan_name_apply,
+		"Rename a scanned document to its suggestion, or to the given name (a free variant if taken)",
+		body=obj({"name": NAME}),
+		errors=("not_found", "no_suggestion", "invalid_name"),
+	),
+	_r(
+		"POST",
+		"drive/scan-names/{id}/dismiss",
+		scan_name_dismiss,
+		"Keep the current name",
+		errors=("not_found",),
+	),
+	_r(
+		"POST",
+		"drive/scan-names/{id}/undo",
+		scan_name_undo,
+		"Back to the name before the suggestion was applied",
+		errors=("not_found", "nothing_to_undo"),
+	),
+	_r("GET", "drive/scan-naming", scan_naming_settings, "Scanned document naming: mode and known people"),
+	_r(
+		"PUT",
+		"drive/scan-naming",
+		scan_naming_save,
+		"Change the naming mode (off, suggest, auto) or the people names may contain",
+		body=obj(
+			{
+				"mode": {"type": "string", "enum": ["off", "suggest", "auto"]},
+				"known_people": {"type": "array", "maxItems": 20, "items": string(0, 80)},
+			}
+		),
+	),
 	_r("GET", "drive/root", root, "The caller's top folder (My Drive)"),
 	_r("GET", "drive/nodes/{id}", get_node, "One item with its breadcrumbs", errors=("not_found",)),
 	_r(
@@ -417,7 +537,7 @@ ROUTES = (
 		"Folder contents (folders first)",
 		query=obj(
 			{
-				"sort": {"type": "string", "enum": ["name", "updated", "size"]},
+				"sort": {"type": "string", "enum": ["name", "updated", "size", "modified"]},
 				"order": {"type": "string", "enum": ["asc", "desc"]},
 				**PAGE,
 			}
@@ -526,6 +646,11 @@ ROUTES = (
 				"content_type": string(0, 127),
 				"sha256": SHA256,
 				"on_conflict": {"type": "string", "enum": ["rename", "version"]},
+				# Feature drive.client_times_v1 (D-176): the file's own times, kept apart from updated_at.
+				"modified_at": DATETIME,
+				"created_at": DATETIME,
+				# Feature drive.upload_source_v1 (D-174): what produced the file.
+				"source": UPLOAD_SOURCE,
 			},
 			("name", "size"),
 		),
@@ -533,6 +658,13 @@ ROUTES = (
 		errors=("name_conflict", "quota_exceeded", "file_too_large", "storage_unavailable"),
 	),
 	_r("GET", "drive/uploads/{upload_id}", upload_result, "Where a finished upload landed"),
+	_r(
+		"GET",
+		"drive/recipients",
+		recipients,
+		"Accounts of this server with Drive that an item can be shared with (the caller left out)",
+		query=obj({"q": string(0, 100)}),
+	),
 	_r("GET", "drive/nodes/{id}/grants", grants, "Who the item is shared with (owner)"),
 	_r(
 		"POST",

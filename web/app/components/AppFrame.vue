@@ -23,7 +23,7 @@ const props = defineProps<{
 const route = useRoute()
 const space = useSpace()
 const drawer = ref(false)
-const brand = computed(() => (space.value === 'lens' || space.value === 'drive' ? space.value : 'cloudy'))
+const brand = computed(() => (space.value === 'home' || space.value === 'admin' ? 'cloudy' : space.value))
 const hasTabs = computed(() => !props.focus && !!props.tabs?.length)
 watch(() => route.fullPath, () => (drawer.value = false))
 </script>

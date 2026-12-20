@@ -119,7 +119,7 @@ def _record_failure(key: str) -> None:
 
 
 def _sign_in(user: str, key: str, device_info: dict | None):
-	device = sessions.start(user, device_info)
+	device = sessions.start_retrying(user, device_info)
 	ratelimit.reset("login-failures", key)
 	audit.record("auth.login", actor=user, subject=user, device=device.name)
 	return {"status": "signed_in", **session_payload(user)}
@@ -381,7 +381,7 @@ def invitation_check(request: ApiRequest):
 		"email": doc.email,
 		"server_name": get_settings().server_name,
 		"expires_at": doc.expires_at,
-		"apps": {"lens": bool(doc.grant_lens), "drive": bool(doc.grant_drive)},
+		"apps": invitations.granted(doc),
 	}
 
 

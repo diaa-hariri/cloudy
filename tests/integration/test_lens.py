@@ -13,12 +13,15 @@ import base64
 import datetime as dt
 import hashlib
 import os
+import struct
 import time
 import unittest
+import uuid
 from urllib.parse import quote
 
 import frappe
 import requests
+from cloudy_core.storage import workers
 from test_transfer import TUS, UPLOADS, collect_test_objects
 
 import support as s
@@ -44,6 +47,24 @@ def tearDownModule():
 def fixture(name: str) -> bytes:
 	with open(os.path.join(FIXTURES, name), "rb") as f:
 		return f.read()
+
+
+def mp4_video(data: bytes) -> dict:
+	"""The video track of an MP4: shown size and whether its matrix is upright (tkhd), its colour transfer
+	(colr nclx: 1 is BT.709, 18 HLG) and whether x264 encoded it (its SEI note)."""
+	facts = {"size": None, "upright": None, "transfer": None, "x264": b"x264 - core" in data}
+	at = 0
+	while (at := data.find(b"tkhd", at) + 1) > 0:
+		box = at - 1
+		v1 = data[box + 4] == 1
+		matrix = box + 4 + 4 + (32 if v1 else 20) + 16
+		w, h = struct.unpack(">II", data[matrix + 36 : matrix + 44])
+		if w:
+			a, b = struct.unpack(">ii", data[matrix : matrix + 8])
+			facts["size"], facts["upright"] = (w >> 16, h >> 16), (a, b) == (0x10000, 0)
+	if (c := data.find(b"colrnclx")) >= 0:
+		facts["transfer"] = struct.unpack(">H", data[c + 10 : c + 12])[0]
+	return facts
 
 
 def iso(value: str) -> dt.datetime:
@@ -238,6 +259,64 @@ class TestLibrary(Base):
 			hashlib.sha256(r.content).hexdigest(), hashlib.sha256(mkv).hexdigest(), "original kept"
 		)
 
+		# Older formats: thumbnails, then a converted copy; the original is kept byte for byte. The DVD title
+		# (720x576, 16:9, interlaced) is shown at its real shape.
+		for name, ctype, size in (
+			("legacy.avi", "video/x-msvideo", (320, 240)),
+			("legacy.wmv", "video/x-ms-wmv", (320, 240)),
+			("legacy.vob", "video/mpeg", (1024, 576)),
+		):
+			data = fixture(name)
+			old = self.upload(client, name, ctype, data)
+			v = self.processed(client, old["asset"]["id"])
+			self.assertEqual((v["kind"], (v["width"], v["height"])), ("video", size), name)
+			self.assertAlmostEqual(v["duration"], 2.0, delta=0.3, msg=name)
+			self.assertEqual(client.raw("GET", v["thumb"]).status_code, 200, name)
+			deadline = time.monotonic() + PROCESS_TIMEOUT
+			while (detail := client.get(f"/lens/assets/{v['id']}").json())["playback"] in (
+				"pending",
+				"processing",
+			):
+				self.assertLess(time.monotonic(), deadline, f"{name}: conversion")
+				time.sleep(1)
+			self.assertEqual(detail["playback"], "ready", name)
+			r = client.raw("GET", detail["play"], headers={"Range": "bytes=0-11"})
+			self.assertEqual(
+				(r.status_code, r.headers["Content-Type"], r.content[4:8]), (206, "video/mp4", b"ftyp")
+			)
+			r = client.raw("GET", client.get(f"/lens/assets/{v['id']}/original").headers["Location"])
+			self.assertEqual(
+				hashlib.sha256(r.content).hexdigest(), hashlib.sha256(data).hexdigest(), f"{name} kept"
+			)
+
+		# iPhone HDR (HEVC 10-bit HLG, 60 fps), upright and turned: an SDR copy (BT.709), upright, on the GPU
+		# when the media worker has one (D-170: every HDR video fell back to software once).
+		gpu = any(
+			e.get("family") == "media" and "+vaapi" in (e.get("version") or "")
+			for e in (frappe.cache.hgetall(workers.REGISTRY) or {}).values()
+		)
+		for name, shown in (("hdr.mov", (640, 360)), ("hdr-turned.mov", (360, 640))):
+			data = fixture(name)
+			hdr = self.upload(client, name, "video/quicktime", data)
+			v = self.processed(client, hdr["asset"]["id"])
+			deadline = time.monotonic() + PROCESS_TIMEOUT
+			while (detail := client.get(f"/lens/assets/{v['id']}").json())["playback"] in (
+				"pending",
+				"processing",
+			):
+				self.assertLess(time.monotonic(), deadline, f"{name}: conversion")
+				time.sleep(1)
+			self.assertEqual(detail["playback"], "ready", name)
+			copy = client.raw("GET", detail["play"]).content
+			facts = mp4_video(copy)
+			self.assertEqual((facts["size"], facts["upright"], facts["transfer"]), (shown, True, 1), name)
+			if gpu:
+				self.assertFalse(facts["x264"], f"{name}: encoded on the GPU")
+			r = client.raw("GET", client.get(f"/lens/assets/{v['id']}/original").headers["Location"])
+			self.assertEqual(
+				hashlib.sha256(r.content).digest(), hashlib.sha256(data).digest(), f"{name} kept"
+			)
+
 		# One video frame with longer audio (as some phones write): the poster falls back to that frame.
 		still = self.upload(client, "still.mov", "video/quicktime", fixture("still.mov"))
 		self.assertTrue(self.processed(client, still["asset"]["id"])["thumb"])
@@ -247,6 +326,9 @@ class TestLibrary(Base):
 		done = self.processed(client, bmp["asset"]["id"])
 		self.assertTrue(done["thumb"] and done["preview"])
 		self.assertEqual((done["width"], done["height"]), (320, 240))
+		self.assertNotIn(
+			b"ICCP", client.raw("GET", done["preview"]).content[:64], "no profile: sRGB, stripped"
+		)
 
 		# A corrupt file fails after its attempts and stays visible, without images.
 		bad = self.upload(client, "broken.jpg", "image/jpeg", fixture("broken.jpg"))
@@ -341,6 +423,63 @@ class TestLibrary(Base):
 			self.assertEqual(r.status_code, 200, r.text)
 		time.sleep(6)
 		self.assertIn(second.raw("GET", other_thumb).status_code, (403, 404), "thumbnail after deletion")
+
+
+class TestWideColour(Base):
+	def test_display_p3_photos_keep_their_colours(self):
+		"""D-181: a Display P3 photo (as iPhones write them) keeps its profile in its preview and thumbnail
+		(WebP ICCP chunk), so browsers show its real colours instead of a washed-out version."""
+		client, _ = self.person("widecolour")
+		p3 = self.processed(
+			client, self.upload(client, "p3.jpg", "image/jpeg", fixture("p3.jpg"))["asset"]["id"]
+		)
+		for variant in ("preview", "thumb"):
+			head = client.raw("GET", p3[variant]).content[:64]
+			self.assertEqual((head[:4], head[8:16]), (b"RIFF", b"WEBPVP8X"), variant)
+			self.assertIn(b"ICCP", head, f"{variant} keeps the Display P3 profile")
+
+	def test_older_previews_are_made_again_with_their_profile(self):
+		"""D-181 refresh: a photo processed before contract 10 has its preview, thumbnail and tile made again by
+		the "recolour" task; it stays ready throughout and nothing is analysed again."""
+		from cloudy_core.storage import media
+
+		client, _ = self.person("recolour")
+		asset = self.upload(client, "p3.jpg", "image/jpeg", fixture("p3.jpg"))["asset"]["id"]
+		self.processed(client, asset)
+		item = frappe.db.get_value("Lens Asset", asset, "blob")
+		deadline = time.time() + 120  # the profile is known once the idle lane has read the metadata
+		while time.time() < deadline:
+			frappe.db.rollback()
+			if frappe.db.get_value("Cloudy Media Item", item, "meta") == "ready":
+				break
+			time.sleep(1)
+		before = frappe.db.get_value(
+			"Cloudy Media Item", item, ["modified", "thumbhash", "variants"], as_dict=True
+		)
+		plan = media.queue_recolour(items=[item])
+		self.assertEqual((plan["candidates"], plan["queued"]), (1, 0), plan)  # a dry run changes nothing
+		self.assertEqual(plan["profiles"][0][1], 1)
+		self.assertEqual(media.queue_recolour(items=[item], dry_run=False)["queued"], 1)
+		frappe.db.commit()
+		deadline = time.time() + 120
+		state = None
+		while time.time() < deadline:
+			frappe.db.rollback()
+			state = frappe.db.get_value(
+				"Cloudy Media Item", item, ["tile", "state", "modified", "variants"], as_dict=True
+			)
+			if state.tile == "ready":
+				break
+			self.assertEqual(state.state, "ready")  # links stay valid while it is redone
+			time.sleep(1)
+		self.assertEqual(state.tile, "ready", "the recolour job ran")
+		self.assertEqual(
+			(state.modified, state.variants), (before.modified, before.variants), "nothing else changed"
+		)
+		self.assertTrue(frappe.db.get_value("Cloudy Media Item", item, "thumbhash"))
+		head = client.raw("GET", self.processed(client, asset)["preview"]).content[:64]
+		self.assertIn(b"ICCP", head)
+		self.assertEqual(media.queue_recolour(items=[item], before=str(before.modified))["candidates"], 0)
 
 
 class TestDriveThumbnails(Base):
@@ -701,12 +840,46 @@ class TestSharingAndSearch(Base):
 				break
 			time.sleep(1)
 		self.assertEqual([p[:3] for p in places["points"]], [[photo["id"], 46.2044, 6.1432]])
-		self.assertEqual(places["places"][places["points"][0][4]], ["Geneva", "Geneva", "CH"])
+		self.assertEqual(
+			places["places"][places["points"][0][4]], ["Geneva", "Geneva", "CH", "CH|Geneva|Geneva"]
+		)
 		self.assertEqual((places["counts"]["located"], places["counts"]["unlocated"]), (1, 0))
 		cities = owner_client.get("/lens/places/collections").json()
 		self.assertEqual([(c["country"], c["count"]) for c in cities["countries"]], [("CH", 1)])
 		self.assertEqual([(c["name"], c["count"]) for c in cities["cities"]], [("Geneva", 1)])
 		self.assertEqual(ids(owner_client.get("/lens/search?country=CH&place=Geneva")), [photo["id"]])
+		# Names in the reader's language (GeoNames alternate names); the key stays the stored English one.
+		for lang, city in (("fr-CH,en;q=0.8", "Genève"), ("ar", "جنيف"), ("de-DE,en;q=0.5", "Geneva")):
+			entry = owner_client.get("/lens/places/directory", headers={"Accept-Language": lang}).json()[
+				"places"
+			][0]
+			self.assertEqual((entry["key"], entry["name"]), ("CH|Geneva|Geneva", city), lang)
+			detail = owner_client.get(f"/lens/assets/{photo['id']}", headers={"Accept-Language": lang}).json()
+			self.assertEqual(detail["metadata"]["place"]["name"], city, lang)
+			self.assertEqual(detail["metadata"]["place"]["key"], "CH|Geneva|Geneva", lang)
+			h = {"Accept-Language": lang}
+			# Map points, collections, location search and map labels: shown names localized, keys stable.
+			located = owner_client.get("/lens/places", headers=h).json()
+			self.assertEqual(
+				located["places"][located["points"][0][4]][0::3], [city, "CH|Geneva|Geneva"], lang
+			)
+			found = owner_client.get("/lens/places/collections", headers=h).json()["cities"]
+			self.assertEqual([(c["key"], c["name"]) for c in found], [("CH|Geneva|Geneva", city)], lang)
+			world = owner_client.get("/lens/places/search?q=Genf", headers=h).json()["places"][0]
+			self.assertEqual(
+				(world["name"], world.get("original_name", world["name"])), (city, "Geneva"), lang
+			)
+			labels = owner_client.get("/lens/places/cities", headers=h).json()["cities"]
+			self.assertIn(city, [c[0] for c in labels if c[1] == "CH"], lang)
+			# Filter options: stored names as values, localized labels.
+			option = next(
+				p for p in owner_client.get("/lens/search/options", headers=h).json()["places"] if p["name"]
+			)
+			self.assertEqual((option["name"], option["label"]), ("Geneva", city), lang)
+			# Search by the name in the reader's language finds what is stored as "Geneva".
+			typed = quote(city)
+			r = owner_client.get(f"/lens/search?mode=metadata&q={typed}", headers=h).json()
+			self.assertEqual([a["id"] for a in r["items"]], [photo["id"]], lang)
 
 		# Location corrections live in Cloudy only: set (a searched place), hide, restore the file's.
 		found = owner_client.get("/lens/places/search?q=Z%C3%BCrich").json()["places"]
@@ -883,12 +1056,12 @@ class TestPeople(Base):
 		owner_client, owner = self.person("people")
 		friend, _ = self.person("peoplefriend")
 		rng = np.random.default_rng(7)
-		base = {k: rng.normal(size=512) for k in "ABN"}
+		base = {k: rng.normal(size=service.DIM) for k in "ABN"}
 		for k in base:
 			base[k] /= np.linalg.norm(base[k])
 
 		def face(k):
-			v = base[k] + rng.normal(size=512) * 0.012
+			v = base[k] + rng.normal(size=service.DIM) * 0.012
 			return v / np.linalg.norm(v)
 
 		assets = []
@@ -990,7 +1163,7 @@ class TestPeople(Base):
 		self.assertFalse(frappe.db.exists("Lens Face", {"asset": assets[3]}))
 		self.assertEqual(owner_client.post("/lens/faces/rescan", {"ids": [assets[0]]}).json()["count"], 1)
 		overview = service.admin_overview()
-		self.assertIn("buffalo_l", overview["model"]["name"])
+		self.assertEqual(overview["model"]["name"], "yunet-sface")
 
 
 def wait_state(asset_id: str, field: str = "", timeout: int = 90):
@@ -1439,13 +1612,15 @@ class TestManualFaces(Base):
 		self.assertTrue(owner)
 
 
-def wait_ocr(asset_id: str, timeout: int = 180):
-	"""The live OCR worker reads synthetic photos too: wait until it is done with this one."""
+def wait_ocr(asset_id: str, timeout: int = 420):
+	"""The live OCR worker reads synthetic photos and videos too: wait until it is done with this one. A
+	simulated report sent while the worker still holds the asset would be overwritten by the worker's own
+	report, so a timeout fails here rather than later on a missing text."""
 	wait_state(asset_id)
 	deadline = time.monotonic() + timeout
-	while time.monotonic() < deadline:
-		if frappe.db.get_value("Lens Asset", asset_id, "ocr_state") in ("done", "failed"):
-			break
+	while frappe.db.get_value("Lens Asset", asset_id, "ocr_state") not in ("done", "failed"):
+		if time.monotonic() > deadline:
+			raise AssertionError(f"the OCR worker did not finish {asset_id} within {timeout} s (backlog?)")
 		frappe.db.rollback()
 		time.sleep(1)
 	frappe.db.commit()
@@ -1584,6 +1759,26 @@ class TestExploreAndSearch(Base):
 		self.assertEqual(stranger.get("/lens/places/directory").json(), {"places": [], "total": 0})
 		self.assertEqual(ids(client.get("/lens/search?country=CH&region=Geneva&city=Geneva")), [geneva])
 		self.assertEqual(ids(client.get("/lens/search?country=-")), [], "located without a country name")
+		# A place as a timeline (the native Places collections): its months and items, the owner's only.
+		place = "/lens/timeline?view=place&place=CH%7CGeneva%7CGeneva"
+		buckets = client.get(place).json()["buckets"]
+		self.assertEqual(sum(b["count"] for b in buckets), 1, buckets)
+		self.assertEqual(
+			[
+				a["id"]
+				for a in client.get(place.replace("timeline?", f"timeline/{buckets[0]['month']}?")).json()[
+					"items"
+				]
+			],
+			[geneva],
+		)
+		self.assertEqual(stranger.get(place).json()["buckets"], [], "another library has nothing there")
+		self.assertEqual(
+			client.get("/lens/timeline?view=place&place=CH%7C%7CGeneva").json()["buckets"],
+			[],
+			"the region must match",
+		)
+		self.assertEqual(client.get("/lens/timeline?view=place&place=Geneva").status_code, 400)
 		options = client.get("/lens/search/options").json()
 		self.assertIn("Cam 1", str(options["cameras"]))
 		self.assertNotIn("Cam 1", str(stranger.get("/lens/search/options").json()))
@@ -1643,6 +1838,20 @@ class TestWorkerContracts(Base):
 		self.processed(client, clip["id"])
 		blob = frappe.db.get_value("Lens Asset", clip["id"], "blob")
 		frappe.db.rollback()
+		# "Ready" comes after the first task: the live worker may still run this item's other tasks (tile,
+		# metadata, playback, motion), which update the same row. Take the row over only once it has none left,
+		# or the writes below collide with the worker's (MariaDB 1020).
+		deadline = time.monotonic() + PROCESS_TIMEOUT
+		busy = ("pending", "processing")
+		while any(
+			v in busy
+			for v in frappe.db.get_value(
+				"Cloudy Media Item", blob, ["state", "playback", "motion", "meta", "tile"]
+			)
+		):
+			self.assertLess(time.monotonic(), deadline, "the worker did not finish this item's tasks")
+			time.sleep(1)
+			frappe.db.rollback()
 		# A job given back is not charged an attempt and waits for a compatible worker.
 		frappe.db.set_value(
 			"Cloudy Media Item",
@@ -1681,6 +1890,15 @@ class TestWorkerContracts(Base):
 
 		allowed = workers.check_in("media", "test-contract2", 2, ["derive", "play", "motion", "doc", "meta"])
 		self.assertNotIn("meta", allowed, "a contract-2 worker never gets metadata jobs")
+		allowed = workers.check_in("media", "test-contract8", 8, ["derive", "play", "motion", "doc", "meta"])
+		self.assertNotIn("meta", allowed, "metadata comes with video source marks from contract 9 (D-175)")
+		allowed = workers.check_in(
+			"media", "test-contract9", 9, ["derive", "play", "motion", "doc", "meta", "tile"]
+		)
+		self.assertTrue(
+			{"derive", "tile"}.isdisjoint(allowed) and "meta" in allowed,
+			"images and tiles keep colour profiles from contract 10 (D-181)",
+		)
 		frappe.db.set_value(
 			"Cloudy Media Item", blob, {"meta": "pending", "meta_attempts": 0, "motion": "ready"}
 		)
@@ -1726,6 +1944,182 @@ class TestWorkerContracts(Base):
 		self.assertTrue(view["tile"], "listings link the tile")
 
 
+class TestBackup(Base):
+	def assertMatchesSchema(self, method: str, route: str, body):
+		"""The answer matches the response schema in the OpenAPI document (what the apps decode)."""
+		import jsonschema
+		from cloudy_core.api.openapi import build
+
+		if not hasattr(TestBackup, "_spec"):
+			TestBackup._spec = build()
+		op = TestBackup._spec["paths"]["/" + route][method.lower()]
+		jsonschema.validate(body, op["responses"]["200"]["content"]["application/json"]["schema"])
+
+	"""Automatic photo backup from the native app: identity by source, reconciliation, Live Photo pairs."""
+
+	def test_source_identity_state_and_live_pairs(self):
+		def aid(answer):  # an upload answer's asset id (the helper returns the asset's view)
+			asset = answer["asset"]
+			return asset["id"] if isinstance(asset, dict) else asset
+
+		client, _ = self.person("backup")
+		other, _ = self.person("backup2")
+		photo = fixture("photo.jpg")
+		first = self.upload(client, "IMG_0001.HEIC.jpg", "image/jpeg", photo, source="ios:A1B2-C3D4.L0.001")
+		self.assertEqual(first["status"], "completed")
+		# The same library item again (a retry, a reinstall): answered from the source, no transfer.
+		again = client.post(
+			"/lens/uploads",
+			{
+				"filename": "IMG_0001.jpg",
+				"size": len(photo),
+				"content_type": "image/jpeg",
+				"source": "ios:A1B2-C3D4.L0.001",
+			},
+		)
+		self.assertEqual(again.status_code, 200, again.text)
+		self.assertEqual(again.json()["status"], "duplicate")
+		self.assertEqual(again.json()["asset"]["id"], aid(first))
+		# Content already in the library under no source takes the backup source (no second asset).
+		plain = fixture("burst.jpg")
+		manual = self.upload(client, "manual.jpg", "image/jpeg", plain)
+		adopted = self.upload(client, "IMG_0002.jpg", "image/jpeg", plain, source="ios:E5F6.L0.001")
+		self.assertEqual(adopted["status"], "duplicate")
+		self.assertEqual(aid(adopted), aid(manual))
+
+		state = client.post(
+			"/lens/backup/state", {"sources": ["ios:A1B2-C3D4.L0.001", "ios:E5F6.L0.001", "ios:NEW.L0.001"]}
+		)
+		self.assertEqual(state.status_code, 200, state.text)
+		self.assertEqual(
+			state.json()["assets"], {"ios:A1B2-C3D4.L0.001": aid(first), "ios:E5F6.L0.001": aid(manual)}
+		)
+		self.assertMatchesSchema("POST", "lens/backup/state", state.json())
+		self.assertMatchesSchema("GET", "lens/known-apps", client.get("/lens/known-apps").json())
+		# Sources are per library: another account sees none of them.
+		self.assertEqual(
+			other.post("/lens/backup/state", {"sources": ["ios:A1B2-C3D4.L0.001"]}).json()["assets"], {}
+		)
+		# Paths, spaces and other shapes are refused.
+		for bad in ("ios:../etc", "ios:a/b", "IOS:x", "ios:" + "x" * 65, "nosource"):
+			self.assertEqual(client.post("/lens/backup/state", {"sources": [bad]}).status_code, 400, bad)
+
+		# Live Photo: still and motion uploaded with their sources, then paired.
+		video = self.upload(
+			client, "IMG_0003.MOV", "video/quicktime", fixture("still.mov"), source="ios:LIVE.L0.001.motion"
+		)
+		still = self.upload(
+			client, "IMG_0003.jpg", "image/jpeg", fixture("plain.png"), source="ios:LIVE.L0.001"
+		)
+		r = client.post(
+			"/lens/backup/live",
+			{
+				"pairs": [
+					{"photo": "ios:LIVE.L0.001", "video": "ios:LIVE.L0.001.motion"},
+					{"photo": "ios:GONE.L0.001", "video": "ios:GONE.L0.001.motion"},
+				]
+			},
+		)
+		self.assertEqual(r.status_code, 200, r.text)
+		self.assertEqual(r.json(), {"linked": 1, "missing": 1})
+		self.assertMatchesSchema("POST", "lens/backup/live", r.json())
+		self.assertEqual(frappe.db.get_value("Lens Asset", aid(still), "live_video"), aid(video))
+		self.assertEqual(frappe.db.get_value("Lens Asset", aid(video), "hidden"), 1)
+		# Another account cannot pair (or learn about) these sources.
+		self.assertEqual(
+			other.post(
+				"/lens/backup/live",
+				{"pairs": [{"photo": "ios:LIVE.L0.001", "video": "ios:LIVE.L0.001.motion"}]},
+			).json(),
+			{"linked": 0, "missing": 1},
+		)
+
+		# Match: an item uploaded elsewhere (no source) is a likely match for a pending item of the same name
+		# taken within a time-zone difference; a different time, a different name or another library is not.
+		elsewhere = self.upload(client, "IMG_7001.MOV", "video/quicktime", fixture("recorded.mov"))
+		self.processed(client, aid(elsewhere))  # the time comes from the file's metadata
+		frappe.db.rollback()
+		taken = frappe.db.get_value("Lens Asset", aid(elsewhere), "taken_at")
+		self.assertTrue(taken)
+		near = (taken + dt.timedelta(hours=2)).isoformat() + "Z"
+		far = (taken + dt.timedelta(days=3)).isoformat() + "Z"
+		items = [
+			{"source": "ios:M1.L0.001", "name": "img_7001.mov", "taken": near},
+			{"source": "ios:M2.L0.001", "name": "IMG_7001.MOV", "taken": far},
+			{"source": "ios:M3.L0.001", "name": "IMG_7002.MOV", "taken": near},
+			{"source": "ios:M4.L0.001", "name": "IMG_7001.MOV", "taken": "not a time"},
+		]
+		r = client.post("/lens/backup/match", {"items": items})
+		self.assertEqual(r.status_code, 200, r.text)
+		self.assertEqual(r.json(), {"likely": ["ios:M1.L0.001"]})
+		self.assertMatchesSchema("POST", "lens/backup/match", r.json())
+		self.assertEqual(other.post("/lens/backup/match", {"items": items}).json(), {"likely": []})
+
+		# Alternates: a RAW file and the unedited original stay behind the photo; a later edit becomes the
+		# main photo, the earlier rendering stays in the stack.
+		photo = self.upload(
+			client, "IMG_0004.jpg", "image/jpeg", fixture("export.jpg"), source="ios:ALT.L0.001"
+		)
+		raw = self.upload(
+			client, "IMG_0004.dng", "image/jpeg", fixture("similar.jpg"), source="ios:ALT.L0.001.r"
+		)
+		r = client.post(
+			"/lens/backup/alternates",
+			{
+				"items": [
+					{"photo": "ios:ALT.L0.001", "part": "ios:ALT.L0.001.r", "kind": "raw"},
+					{"photo": "ios:NOPE.L0.001", "part": "ios:NOPE.L0.001.r", "kind": "raw"},
+				]
+			},
+		)
+		self.assertEqual(r.status_code, 200, r.text)
+		self.assertEqual(r.json(), {"stacked": 1, "missing": 1})
+		self.assertMatchesSchema("POST", "lens/backup/alternates", r.json())
+		frappe.db.rollback()  # a fresh snapshot: the server committed in its own transaction
+		stack = frappe.db.get_value("Lens Asset", aid(photo), "stack")
+		self.assertTrue(stack)
+		self.assertEqual(frappe.db.get_value("Lens Stack", stack, "cover"), aid(photo))
+		self.assertEqual(frappe.db.get_value("Lens Asset", aid(raw), "stack_hidden"), 1)
+		edit = self.upload(
+			client,
+			"IMG_0004 edited.jpg",
+			"image/png",
+			fixture("phone-screen.png"),
+			source="ios:ALT.L0.001.e1",
+		)
+		r = client.post(
+			"/lens/backup/alternates",
+			{"items": [{"photo": "ios:ALT.L0.001", "part": "ios:ALT.L0.001.e1", "kind": "edit"}]},
+		)
+		self.assertEqual(r.json(), {"stacked": 1, "missing": 0})
+		frappe.db.rollback()
+		self.assertEqual(frappe.db.get_value("Lens Stack", stack, "cover"), aid(edit))
+		self.assertEqual(frappe.db.get_value("Lens Stack", stack, "size"), 3)
+		self.assertEqual(frappe.db.get_value("Lens Asset", aid(photo), "stack_hidden"), 1)
+		# A RAW sent after the edit keeps the edit as the main photo.
+		r = client.post(
+			"/lens/backup/alternates",
+			{"items": [{"photo": "ios:ALT.L0.001", "part": "ios:ALT.L0.001.r", "kind": "raw"}]},
+		)
+		frappe.db.rollback()
+		self.assertEqual(frappe.db.get_value("Lens Stack", stack, "cover"), aid(edit))
+		# Another account cannot stack (or learn about) these sources; unknown kinds are refused.
+		self.assertEqual(
+			other.post(
+				"/lens/backup/alternates",
+				{"items": [{"photo": "ios:ALT.L0.001", "part": "ios:ALT.L0.001.r", "kind": "raw"}]},
+			).json(),
+			{"stacked": 0, "missing": 1},
+		)
+		self.assertEqual(
+			client.post(
+				"/lens/backup/alternates",
+				{"items": [{"photo": "ios:ALT.L0.001", "part": "ios:ALT.L0.001.r", "kind": "copy"}]},
+			).status_code,
+			400,
+		)
+
+
 class TestRules(Base):
 	def test_access_and_validation(self):
 		client, _ = self.person()
@@ -1752,3 +2146,466 @@ class TestRules(Base):
 
 if __name__ == "__main__":
 	unittest.main()
+
+
+class TestDeviceAlbumSync(Base):
+	"""D-175: device libraries, album synchronization and origin evidence, with synthetic photos only."""
+
+	def photos(self, client, count: int) -> list[str]:
+		base = fixture("photo.jpg")
+		out = []
+		for i in range(count):
+			data = base + f"cloudy-sync-test-{i}-{time.time_ns()}".encode()  # distinct bytes after EOI
+			got = self.upload(client, f"IMG_{i}.jpg", "image/jpeg", data, source=f"ios:SYNC-{i}")
+			out.append(asset_id(got))
+		return out
+
+	def apply(self, address):
+		from cloudy_lens import devicesync
+
+		frappe.db.commit()
+		# The site's worker may be applying the same account (the job is queued on every change): wait for it,
+		# then apply what is left, as the next job would.
+		deadline = time.monotonic() + 60
+		while devicesync.apply(address).get("busy") and time.monotonic() < deadline:
+			time.sleep(0.3)
+		frappe.db.commit()
+
+	def items(self, client, album) -> set[str]:
+		frappe.db.rollback()  # see the server's committed state
+		return set(frappe.get_all("Lens Album Item", filters={"album": album}, pluck="asset"))
+
+	def test_sync_keeps_manual_changes_and_never_deletes(self):
+		client, address = self.person("sync")
+		assets = self.photos(client, 4)
+		lib = str(uuid.uuid4())
+		r = client.call("PUT", f"/lens/device-libraries/{lib}", {"label": "Test iPhone", "platform": "ios"})
+		self.assertEqual(r.status_code, 200, r.text)
+		r = client.post(
+			f"/lens/device-libraries/{lib}/albums",
+			{"albums": [{"key": "LOCAL-1", "title": "Holidays", "count": 3, "selected": True}]},
+		)
+		self.assertEqual(r.status_code, 200, r.text)
+		dalbum = r.json()["albums"][0]
+		album = dalbum["album"]["id"]
+		path = f"/lens/device-libraries/{lib}/albums/{dalbum['id']}"
+		r = client.post(
+			path + "/members", {"base_version": 0, "add": [{"key": f"ios:SYNC-{i}"} for i in range(3)]}
+		)
+		self.assertEqual(r.status_code, 200, r.text)
+		self.apply(address)
+		self.assertEqual(self.items(client, album), set(assets[:3]))
+		# A stale diff is refused.
+		r = client.post(path + "/members", {"base_version": 0, "remove": ["ios:SYNC-0"]})
+		self.assertEqual(r.status_code, 409, r.text)
+		# Manual changes in Cloudy: remove one synced item (exclusion), add one by hand (manual).
+		self.assertEqual(
+			client.post(f"/lens/albums/{album}/assets/remove", {"ids": [assets[0]]}).status_code, 200
+		)
+		self.assertEqual(client.post(f"/lens/albums/{album}/assets", {"ids": [assets[3]]}).status_code, 200)
+		# The device now lists 0 and 1 only: 0 stays excluded, 2 leaves, 3 (manual) stays.
+		r = client.post(
+			path + "/members",
+			{"full": {"epoch": 2, "last": True}, "add": [{"key": "ios:SYNC-0"}, {"key": "ios:SYNC-1"}]},
+		)
+		self.assertEqual(r.status_code, 200, r.text)
+		self.apply(address)
+		self.assertEqual(self.items(client, album), {assets[1], assets[3]})
+		# Add back the excluded item.
+		r = client.post(path + "/action", {"action": "add_back"})
+		self.assertEqual(r.status_code, 200, r.text)
+		self.apply(address)
+		self.assertEqual(self.items(client, album), {assets[0], assets[1], assets[3]})
+		# Rename on the device follows; after a rename in Cloudy it is only offered.
+		client.post(
+			f"/lens/device-libraries/{lib}/albums", {"albums": [{"key": "LOCAL-1", "title": "Holidays 2026"}]}
+		)
+		frappe.db.rollback()
+		self.assertEqual(frappe.db.get_value("Lens Album", album, "title"), "Holidays 2026")
+		self.assertEqual(client.call("PATCH", f"/lens/albums/{album}", {"title": "Mine"}).status_code, 200)
+		r = client.post(
+			f"/lens/device-libraries/{lib}/albums", {"albums": [{"key": "LOCAL-1", "title": "Summer"}]}
+		)
+		self.assertEqual(r.json()["albums"][0]["renamed_on_device"], "Summer")
+		frappe.db.rollback()
+		self.assertEqual(frappe.db.get_value("Lens Album", album, "title"), "Mine")
+		# The album lists its device; the device disappears: everything stays.
+		listed = {a["id"]: a for a in client.get("/lens/albums").json()["albums"]}
+		self.assertEqual(listed[album]["synced_from"][0]["label"], "Test iPhone")
+		self.assertEqual(client.post(path + "/gone", {}).status_code, 200)
+		self.assertEqual(client.call("DELETE", f"/lens/device-libraries/{lib}").status_code, 200)
+		self.assertEqual(self.items(client, album), {assets[0], assets[1], assets[3]})
+		for a in assets:
+			self.assertEqual(frappe.db.get_value("Lens Asset", a, "trashed"), 0)
+		# Another account cannot see or claim the library id.
+		other, _ = self.person("sync-other")
+		self.assertEqual(other.get(f"/lens/device-libraries/{lib}/albums").status_code, 404)
+
+	def test_member_from_another_device_resolves_by_hash(self):
+		client, address = self.person("sync-hash")
+		data = fixture("photo.jpg") + f"hash-{time.time_ns()}".encode()
+		lib = str(uuid.uuid4())
+		client.call("PUT", f"/lens/device-libraries/{lib}", {"label": "Phone B"})
+		d = client.post(
+			f"/lens/device-libraries/{lib}/albums",
+			{"albums": [{"key": "K", "title": "Family", "selected": True}]},
+		).json()["albums"][0]
+		sha = hashlib.sha256(data).hexdigest()
+		client.post(
+			f"/lens/device-libraries/{lib}/albums/{d['id']}/members",
+			{"base_version": 0, "add": [{"key": "ios:OTHER-1", "sha256": sha}]},
+		)
+		# Backed up later from another phone under another key: the membership resolves, no second upload.
+		asset = asset_id(self.upload(client, "x.jpg", "image/jpeg", data, source="ios:FROM-PHONE-A"))
+		self.apply(address)
+		self.assertEqual(self.items(client, d["album"]["id"]), {asset})
+		# Deleting the album in Cloudy keeps the photo and stops syncing that device album.
+		self.assertEqual(client.call("DELETE", f"/lens/albums/{d['album']['id']}").status_code, 204)
+		again = client.get(f"/lens/device-libraries/{lib}/albums").json()["albums"][0]
+		self.assertTrue(again["never"])
+		self.assertIsNone(again["album"])
+		self.assertEqual(frappe.db.get_value("Lens Asset", asset, "trashed"), 0)
+
+	def test_origin_evidence(self):
+		client, _ = self.person("evidence")
+		self.assertEqual(client.get("/lens/known-apps").json()["version"], 1)
+		origin = {
+			"v": 1,
+			"client": "ios",
+			"subtypes": ["screenshot", "bogus"],
+			"app_albums": ["whatsapp", "nope"],
+		}
+		data = fixture("photo.jpg") + f"origin-{time.time_ns()}".encode()
+		asset = asset_id(
+			self.upload(client, "o.jpg", "image/jpeg", data, source="ios:ORIGIN-1", origin=origin)
+		)
+		frappe.db.rollback()
+		stored = frappe.db.get_value("Lens Asset", asset, "origin")
+		self.assertEqual(json_loads(stored)["subtypes"], ["screenshot"])
+		self.assertEqual(json_loads(stored)["app_albums"], ["whatsapp"])
+		r = client.post(
+			"/lens/backup/evidence",
+			{
+				"items": [
+					{"source": "ios:ORIGIN-1", "origin": {"v": 1, "subtypes": ["screen_recording"]}},
+					{"source": "ios:NONE", "origin": {"v": 1}},
+				]
+			},
+		)
+		self.assertEqual(r.json(), {"updated": 1, "unknown": 1})
+		frappe.db.rollback()
+		self.assertEqual(
+			json_loads(frappe.db.get_value("Lens Asset", asset, "origin"))["subtypes"], ["screen_recording"]
+		)
+		features = client.get("/discovery").json()["capabilities"]["features"]
+		self.assertIn("lens.album_sync_v1", features)
+
+
+def json_loads(value):
+	import json
+
+	return json.loads(value)
+
+
+def asset_id(got: dict) -> str:
+	a = got["asset"]
+	return a["id"] if isinstance(a, dict) else a
+
+
+class TestSmartAlbumsAndPins(TestDeviceAlbumSync):
+	"""D-196: iOS smart collections synced by their stable type, one Lens album for every iPhone of the account,
+	never a person's own album of the same name; pinned albums as the account's ordered preference."""
+
+	def library(self, client, label):
+		lib = str(uuid.uuid4())
+		self.assertEqual(
+			client.call(
+				"PUT", f"/lens/device-libraries/{lib}", {"label": label, "platform": "ios"}
+			).status_code,
+			200,
+		)
+		return lib
+
+	def smart(self, client, lib, key, title="Favoris", selected=True):
+		r = client.post(
+			f"/lens/device-libraries/{lib}/albums",
+			{"albums": [{"key": key, "title": title, "kind": "smart", "count": 2, "selected": selected}]},
+		)
+		self.assertEqual(r.status_code, 200, r.text)
+		return r.json()["albums"]
+
+	def test_one_album_per_collection_for_every_iphone(self):
+		client, address = self.person("smart")
+		assets = self.photos(client, 3)
+		own = client.post("/lens/albums", {"title": "Favorites"}).json()["id"]  # the person's own album
+		a, b = self.library(client, "iPhone A"), self.library(client, "iPhone B")
+		da = self.smart(client, a, "smart:favorites")[0]
+		db = self.smart(client, b, "smart:favorites", title="Favorites")[0]
+		album = da["album"]["id"]
+		self.assertEqual(db["album"]["id"], album, "the second iPhone feeds the same album")
+		self.assertNotEqual(album, own, "never an album found by its name")
+		frappe.db.rollback()
+		self.assertEqual(
+			frappe.db.get_value("Lens Album", album, "title"), "Favorites"
+		)  # the account's language
+		# Members from both phones; one leaves A but stays on B: it stays, and no photo is deleted.
+		pa, pb = (
+			f"/lens/device-libraries/{a}/albums/{da['id']}",
+			f"/lens/device-libraries/{b}/albums/{db['id']}",
+		)
+		client.post(
+			pa + "/members", {"base_version": 0, "add": [{"key": "ios:SYNC-0"}, {"key": "ios:SYNC-1"}]}
+		)
+		client.post(
+			pb + "/members", {"base_version": 0, "add": [{"key": "ios:SYNC-1"}, {"key": "ios:SYNC-2"}]}
+		)
+		self.apply(address)
+		self.assertEqual(self.items(client, album), set(assets))
+		client.post(pa + "/members", {"full": {"epoch": 2, "last": True}, "add": [{"key": "ios:SYNC-0"}]})
+		self.apply(address)
+		self.assertEqual(self.items(client, album), set(assets), "SYNC-1 is still a favourite on iPhone B")
+		client.post(pb + "/members", {"full": {"epoch": 2, "last": True}, "add": [{"key": "ios:SYNC-2"}]})
+		self.apply(address)
+		self.assertEqual(self.items(client, album), {assets[0], assets[2]})
+		for x in assets:
+			self.assertEqual(frappe.db.get_value("Lens Asset", x, "trashed"), 0)
+		# A title in another language from a phone never renames it; the list names the collection by type.
+		self.smart(client, b, "smart:favorites", title="المفضلة")
+		frappe.db.rollback()
+		self.assertEqual(frappe.db.get_value("Lens Album", album, "title"), "Favorites")
+		listed = {x["id"]: x for x in client.get("/lens/albums").json()["albums"]}
+		self.assertEqual(listed[album]["smart"], "favorites")
+		self.assertEqual(len(listed[album]["synced_from"]), 2)
+		self.assertIsNone(listed[own]["smart"])
+		# Deselected on A: what it brought stays; repeating the report creates nothing new.
+		self.smart(client, a, "smart:favorites", selected=False)
+		self.smart(client, b, "smart:favorites")
+		self.apply(address)
+		self.assertEqual(self.items(client, album), {assets[0], assets[2]})
+		frappe.db.rollback()
+		self.assertEqual(frappe.db.count("Lens Album", {"owner_user": address}), 2)
+		# Unknown, hidden or deleted collections are never accepted (not even as a regular album).
+		for key in ("smart:hidden", "smart:recently_deleted", "smart:whatever"):
+			self.assertEqual(self.smart(client, a, key), [])
+		frappe.db.rollback()
+		self.assertEqual(frappe.db.count("Lens Album", {"owner_user": address}), 2)
+		# Another account's iPhone never reaches this album.
+		other, _ = self.person("smart-other")
+		lo = self.library(other, "Other")
+		self.assertNotEqual(self.smart(other, lo, "smart:favorites")[0]["album"]["id"], album)
+
+	def test_screenshots_reuse_the_organize_album(self):
+		from cloudy_lens import organize
+
+		client, address = self.person("smart-shots")
+		organize.ensure_tables()
+		existing = client.post("/lens/albums", {"title": "Captures"}).json()["id"]
+		organize.adopt_album(address, "screenshot", existing)
+		frappe.db.commit()
+		lib = self.library(client, "iPhone")
+		shots = self.smart(client, lib, "smart:screenshots", title="Screenshots")[0]
+		self.assertEqual(shots["album"]["id"], existing, "one Screenshots album, not two")
+		# Screen recordings without an Organize album: a new one, which Organize then fills instead of a second.
+		rec = self.smart(client, lib, "smart:screen_recordings", title="Screen Recordings")[0]["album"]["id"]
+		frappe.db.rollback()
+		self.assertEqual(organize.album_of(address, "screenrec"), rec)
+
+	def test_pinned_albums(self):
+		client, _address = self.person("pins")
+		ids = [client.post("/lens/albums", {"title": f"Album {i}"}).json()["id"] for i in range(3)]
+
+		def pinned():
+			return {x["id"]: x["pinned"] for x in client.get("/lens/albums").json()["albums"]}
+
+		self.assertEqual(set(pinned().values()), {None})
+		r = client.call("PUT", "/lens/album-pins", {"albums": [ids[2], ids[0]]})
+		self.assertEqual(r.status_code, 200, r.text)
+		self.assertEqual(pinned(), {ids[2]: 0, ids[0]: 1, ids[1]: None})
+		client.call("PUT", "/lens/album-pins", {"albums": [ids[0], ids[2]]})  # reordered
+		self.assertEqual(pinned(), {ids[0]: 0, ids[2]: 1, ids[1]: None})
+		# Another account's album cannot be pinned; the list is unchanged.
+		other, _ = self.person("pins-other")
+		theirs = other.post("/lens/albums", {"title": "Theirs"}).json()["id"]
+		self.assertEqual(client.call("PUT", "/lens/album-pins", {"albums": [theirs]}).status_code, 404)
+		self.assertEqual(pinned()[ids[0]], 0)
+		# The preference is the account's own: the other account sees nothing pinned.
+		self.assertIsNone({x["id"]: x["pinned"] for x in other.get("/lens/albums").json()["albums"]}[theirs])
+		# A deleted album leaves the list; unpinning everything is an empty list.
+		self.assertEqual(client.call("DELETE", f"/lens/albums/{ids[0]}").status_code, 204)
+		self.assertEqual(pinned(), {ids[2]: 1, ids[1]: None})
+		client.call("PUT", "/lens/album-pins", {"albums": []})
+		self.assertEqual(set(pinned().values()), {None})
+
+
+class TestOrganize(Base):
+	"""D-175 part 4: library organisation keeps owner decisions (removed items, deleted and renamed albums) and
+	adopts the external classifier's ledger. Synthetic photos only; facts are set directly so the run does not
+	wait for the workers."""
+
+	def photo(self, client, name: str, **extra) -> str:
+		data = fixture("photo.jpg") + f"cloudy-organize-{name}-{time.time_ns()}".encode()
+		return asset_id(self.upload(client, name, "image/jpeg", data, **extra))
+
+	def ready(self, assets: list[str]) -> None:
+		frappe.db.commit()
+		frappe.db.sql(
+			"""update `tabCloudy Media Item` m join `tabLens Asset` a on a.`blob` = m.name
+			set m.state = 'ready', m.meta = 'ready', m.exif = '{}', m.camera_make = null, a.clip_state = null
+			where a.name in %s""",
+			(tuple(assets),),
+		)
+		frappe.db.commit()
+
+	def organize(self, address) -> dict:
+		from cloudy_lens import organize
+
+		for _ in range(30):  # the background job the switch scheduled may hold the lock briefly
+			frappe.db.commit()
+			out = organize.run(address)
+			if not out.get("busy"):
+				frappe.db.commit()
+				return out
+			time.sleep(1)
+		self.fail("organisation stayed busy")
+
+	def album_of(self, address, key) -> str | None:
+		frappe.db.rollback()
+		row = frappe.db.sql(
+			"select album from cloudy_lens_organize_album where user = %s and cat = %s and gone = 0",
+			(address, key),
+		)
+		return row[0][0] if row else None
+
+	def items(self, album) -> set[str]:
+		frappe.db.rollback()
+		return set(frappe.get_all("Lens Album Item", filters={"album": album}, pluck="asset"))
+
+	def forget_seen(self, address) -> None:
+		frappe.db.sql("delete from cloudy_lens_organize_seen where user = %s", address)
+		frappe.db.commit()
+
+	def test_organize_keeps_owner_decisions(self):
+		client, address = self.person("organize")
+		self.assertIn("lens.organize_v1", client.get("/discovery").json()["capabilities"]["features"])
+		wa = self.photo(client, "IMG-20240101-WA0001.jpg")
+		shot = self.photo(client, "Screenshot 2024-01-01 at 10.00.00.jpg")
+		tg = self.photo(
+			client,
+			"IMG_0001.jpg",
+			source="ios:ORG-1",
+			origin={"v": 1, "client": "ios", "app_albums": ["telegram"]},
+		)
+		self.ready([wa, shot, tg])
+		self.assertFalse(client.get("/lens/organize").json()["enabled"])
+		self.assertEqual(client.post("/lens/organize/run", {}).status_code, 409)  # off by default
+		r = client.call("PUT", "/lens/organize", {"enabled": True})
+		self.assertEqual(r.status_code, 200, r.text)
+		self.assertEqual(client.call("PUT", "/lens/organize", {"enabled": "yes"}).status_code, 400)
+		self.organize(address)
+		wa_album, shots, tg_album = (
+			self.album_of(address, k) for k in ("whatsapp", "screenshot", "telegram")
+		)
+		self.assertEqual(self.items(wa_album), {wa})
+		self.assertEqual(self.items(shots), {shot})
+		self.assertEqual(self.items(tg_album), {tg}, "device album evidence")
+		self.assertEqual(frappe.db.get_value("Lens Album", shots, "title"), "Screenshots")
+		status = client.get("/lens/organize").json()
+		keys = {a["key"] for a in status["albums"]}  # the synthetic photos also carry no camera data
+		self.assertLessEqual({"whatsapp", "screenshot", "telegram", "nocamera"}, keys)
+
+		# The owner removes an item, deletes an album and renames another: a full re-evaluation keeps all three.
+		self.assertEqual(
+			client.post(f"/lens/albums/{wa_album}/assets/remove", {"ids": [wa]}).status_code, 200
+		)
+		self.assertEqual(client.call("DELETE", f"/lens/albums/{shots}").status_code, 204)
+		r = client.call("PATCH", f"/lens/albums/{tg_album}", {"title": "Chats"})
+		self.assertIn(r.status_code, (200, 204), r.text)
+		tg2 = self.photo(client, "photo_2024-02-02_10-00-00.jpg")
+		self.ready([tg2])
+		self.forget_seen(address)
+		self.organize(address)
+		self.assertEqual(self.items(wa_album), set(), "an item the owner removed is never added back")
+		self.assertIsNone(self.album_of(address, "screenshot"), "a deleted album is never recreated")
+		self.assertFalse(frappe.db.exists("Lens Album", {"owner_user": address, "title": "Screenshots"}))
+		self.assertEqual(self.items(tg_album), {tg, tg2}, "a renamed album is followed by id")
+		self.assertEqual(frappe.db.get_value("Lens Album", tg_album, "title"), "Chats")
+
+		# Turned off: albums stay, nothing runs.
+		self.assertEqual(client.call("PUT", "/lens/organize", {"enabled": False}).status_code, 200)
+		self.assertEqual(client.post("/lens/organize/run", {}).status_code, 409)
+		self.assertTrue(frappe.db.exists("Lens Album", tg_album))
+
+	def test_organize_with_the_workers(self):
+		"""The whole pipeline: the media worker reads container marks (contract 9) and the classifier files
+		a TikTok save, an iPhone recording and a phone screenshot, without names that give them away."""
+		client, address = self.person("organize-live")
+		files = {
+			"tiktok": ("IMG_0004.MP4", "video/mp4", "saved-tiktok.mp4"),
+			"recorded": ("IMG_0006.MOV", "video/quicktime", "recorded.mov"),
+			"screen": ("IMG_0001.PNG", "image/png", "phone-screen.png"),
+		}
+		ids = {k: asset_id(self.upload(client, n, ct, fixture(f))) for k, (n, ct, f) in files.items()}
+		deadline = time.monotonic() + PROCESS_TIMEOUT * 2
+		while time.monotonic() < deadline:  # metadata (with the marks) is read after the previews
+			frappe.db.rollback()
+			rows = frappe.db.sql(
+				"""select a.name, m.meta, m.exif from `tabLens Asset` a join `tabCloudy Media Item` m
+				on m.name = a.`blob` where a.name in %s""",
+				(tuple(ids.values()),),
+				as_dict=True,
+			)
+			if len(rows) == 3 and all(r.meta in ("ready", "failed") for r in rows):
+				break
+			time.sleep(2)
+		marks = {r.name: frappe.parse_json(r.exif or "{}").get("video_marks") for r in rows}
+		self.assertEqual(marks[ids["tiktok"]], "tiktok_id,lavf", marks)
+		self.assertIn("apple_cam", marks[ids["recorded"]] or "", marks)
+		organize = __import__("cloudy_lens.organize", fromlist=["organize"])
+		organize.set_enabled(address, True)
+		decided, _ = organize.evaluate(address, list(ids.values()))
+		self.assertIn(ids["tiktok"], decided.sure["v_tiktok"], decided.why)
+		self.assertIn(ids["recorded"], decided.sure["v_personal"], decided.why)
+		self.assertIn(ids["screen"], decided.sure["screenshot"], decided.why)
+
+	def test_import_ledger_adopts_the_external_classifier(self):
+		import json
+		import tempfile
+
+		from cloudy_lens import lens, organize
+
+		client, address = self.person("ledger")
+		kept, removed = (
+			self.photo(client, "IMG-20240301-WA0001.jpg"),
+			self.photo(client, "IMG-20240301-WA0002.jpg"),
+		)
+		self.ready([kept, removed])
+		frappe.set_user("Administrator")
+		album = lens.create_album(address, "WhatsApp", [kept])  # as the external tool made it
+		frappe.db.commit()
+		ledger = {
+			"_albums": {"WhatsApp": album, "Instagram": str(uuid.uuid4()), "Holiday": str(uuid.uuid4())},
+			"WhatsApp": [kept, removed],  # `removed`: added by the tool, then removed by the owner
+		}
+		with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+			json.dump(ledger, f)
+		try:
+			plan = organize.import_ledger(address, [f.name])
+			self.assertEqual(plan["albums"], {"whatsapp": album})
+			self.assertEqual(plan["gone"], ["instagram"])
+			self.assertEqual(plan["unknown_titles"], ["Holiday"])
+			self.assertEqual(plan["pairs"], 2)
+			self.assertFalse(
+				frappe.db.sql("select 1 from cloudy_lens_organize_album where user = %s", address), "dry run"
+			)
+			organize.import_ledger(address, [f.name], apply=True)
+			organize.import_ledger(address, [f.name], apply=True)  # idempotent
+		finally:
+			os.unlink(f.name)
+		organize.set_enabled(address, True)
+		frappe.db.commit()
+		self.organize(address)
+		self.assertEqual(self.items(album), {kept}, "the owner's removal survives the adoption")
+		self.assertIsNone(self.album_of(address, "instagram"))
+		self.assertEqual(
+			frappe.db.count("Lens Album", {"owner_user": address, "title": "WhatsApp"}), 1, "no second album"
+		)

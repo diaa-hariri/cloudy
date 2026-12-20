@@ -1,4 +1,4 @@
-/* Animated Cloudy, Lens and Drive logos (design package 06-animations, "logo-anime.css"): 1.9 s. The keyframes
+/* Animated Cloudy, Lens, Drive, Basket, Agenda and Tempo logos (design packages, "logo-anime.css"): 1.9 s. The keyframes
    and curves are the design's own. Each element waits for --splash-delay: the start-up splash sets it to
    0.3 s, so a load that finishes sooner never shows the logo (design: "only if loading takes more than about
    300 ms"); the space switch splash mounts after that wait and uses 0 s. Reduced motion (system or account)
@@ -29,9 +29,15 @@ html:not([data-boot-space]) .cloudy-splash[data-boot] .splash-mark[data-space="c
 html[data-boot-space="cloudy"] .cloudy-splash[data-boot] .splash-mark[data-space="cloudy"],
 html[data-boot-space="lens"] .cloudy-splash[data-boot] .splash-mark[data-space="lens"],
 html[data-boot-space="drive"] .cloudy-splash[data-boot] .splash-mark[data-space="drive"],
+html[data-boot-space="basket"] .cloudy-splash[data-boot] .splash-mark[data-space="basket"],
+html[data-boot-space="agenda"] .cloudy-splash[data-boot] .splash-mark[data-space="agenda"],
+html[data-boot-space="tempo"] .cloudy-splash[data-boot] .splash-mark[data-space="tempo"],
 .cloudy-splash[data-space="cloudy"] .splash-mark[data-space="cloudy"],
 .cloudy-splash[data-space="lens"] .splash-mark[data-space="lens"],
-.cloudy-splash[data-space="drive"] .splash-mark[data-space="drive"] { display: contents; }
+.cloudy-splash[data-space="drive"] .splash-mark[data-space="drive"],
+.cloudy-splash[data-space="basket"] .splash-mark[data-space="basket"],
+.cloudy-splash[data-space="agenda"] .splash-mark[data-space="agenda"],
+.cloudy-splash[data-space="tempo"] .splash-mark[data-space="tempo"] { display: contents; }
 
 :is(.cloudy-splash, .cloudy-mark) .k { transform-box: fill-box; transform-origin: center; }
 :is(.cloudy-splash, .cloudy-mark) .s-tile { transform-box: view-box; transform-origin: 75px 25px; animation: s-tile 1.9s cubic-bezier(.2,.8,.2,1) var(--splash-delay) both; }
@@ -60,6 +66,40 @@ html[data-boot-space="drive"] .cloudy-splash[data-boot] .splash-mark[data-space=
 @keyframes s-bk { 0%, 36% { transform: translateY(-9px); opacity: 0 } 52%, 100% { transform: none; opacity: 1 } }
 @keyframes s-ft { 0%, 46% { transform: translateY(18px); opacity: 0 } 60% { transform: translateY(-1.5px); opacity: 1 } 68%, 100% { transform: none; opacity: 1 } }
 @keyframes s-wd { 0%, 55% { opacity: 0; transform: translateY(8px) } 75%, 100% { opacity: 1; transform: none } }
+
+/* Basket, Agenda and Tempo (design package cloudy-basket-agenda-tempo-design, 02-animations/logo-anime.css): the tile,
+   dot, glow and word are the family's (s-tile, s-dot, s-glow, s-wd above); the glyph keyframes are the design's own.
+   Basket: the basket rises, the handle is drawn, bread then orange drop in, the tick is drawn. */
+.cloudy-splash .b-b { transform-box: fill-box; transform-origin: 50% 100%; animation: s-b-b 1.9s cubic-bezier(.2,.8,.2,1) var(--splash-delay) both; }
+.cloudy-splash .b-h { stroke-dasharray: 100; animation: s-b-h 1.9s cubic-bezier(.6,0,.2,1) var(--splash-delay) both; }
+.cloudy-splash .b-i1 { transform-box: fill-box; transform-origin: 50% 100%; animation: s-b-i1 1.9s cubic-bezier(.3,.7,.3,1) var(--splash-delay) both; }
+.cloudy-splash .b-i2 { transform-box: fill-box; transform-origin: 50% 100%; animation: s-b-i2 1.9s cubic-bezier(.3,.7,.3,1) var(--splash-delay) both; }
+.cloudy-splash .b-c { stroke-dasharray: 100; animation: s-b-c 1.9s cubic-bezier(.65,0,.35,1) var(--splash-delay) both; }
+@keyframes s-b-b { 0%, 36% { transform: translateY(20px) scaleY(.6); opacity: 0 } 50% { transform: translateY(-2px) scaleY(1.04); opacity: 1 } 58%, 100% { transform: none; opacity: 1 } }
+@keyframes s-b-h { 0%, 44% { stroke-dashoffset: 100 } 58%, 100% { stroke-dashoffset: 0 } }
+@keyframes s-b-i1 { 0%, 50% { transform: translateY(-30px) rotate(-8deg); opacity: 0 } 60% { transform: translateY(3px); opacity: 1 } 66% { transform: translateY(-1.5px) } 71%, 100% { transform: none; opacity: 1 } }
+@keyframes s-b-i2 { 0%, 56% { transform: translateY(-30px); opacity: 0 } 65% { transform: translateY(3px) scale(1.06,.92); opacity: 1 } 71% { transform: translateY(-1.5px) } 76%, 100% { transform: none; opacity: 1 } }
+@keyframes s-b-c { 0%, 64% { stroke-dashoffset: 100 } 80%, 100% { stroke-dashoffset: 0 } }
+/* Agenda: the page unfolds from the bottom, the band comes down, the rings settle, the dot stamps the date. */
+.cloudy-splash .g-b { transform-box: fill-box; transform-origin: 50% 100%; animation: s-g-b 1.9s cubic-bezier(.2,.8,.2,1) var(--splash-delay) both; }
+.cloudy-splash .g-band { transform-box: fill-box; transform-origin: 50% 0; animation: s-g-band 1.9s cubic-bezier(.2,.8,.2,1) var(--splash-delay) both; }
+.cloudy-splash .g-r { animation: s-g-r 1.9s cubic-bezier(.3,.7,.3,1) var(--splash-delay) both; }
+.cloudy-splash .g-d { transform-box: fill-box; transform-origin: center; animation: s-g-d 1.9s cubic-bezier(.2,.8,.2,1) var(--splash-delay) both; }
+@keyframes s-g-b { 0%, 36% { transform: scaleY(.2); opacity: 0 } 50% { transform: scaleY(1.04); opacity: 1 } 56%, 100% { transform: none; opacity: 1 } }
+@keyframes s-g-band { 0%, 46% { transform: scaleY(0) } 58%, 100% { transform: none } }
+@keyframes s-g-r { 0%, 50% { transform: translateY(-12px); opacity: 0 } 60% { transform: translateY(1.5px); opacity: 1 } 65%, 100% { transform: none; opacity: 1 } }
+@keyframes s-g-d { 0%, 62% { transform: scale(2.6); opacity: 0 } 72% { transform: scale(.84); opacity: 1 } 78%, 100% { transform: scale(1); opacity: 1 } }
+/* Tempo: the bars stretch, the glass appears, the sand runs calmly down through a thin stream. */
+.cloudy-splash .t-bar { transform-box: fill-box; transform-origin: center; animation: s-t-bar 1.9s cubic-bezier(.2,.8,.2,1) var(--splash-delay) both; }
+.cloudy-splash .t-b { transform-box: fill-box; transform-origin: center; animation: s-t-b 1.9s cubic-bezier(.2,.8,.2,1) var(--splash-delay) both; }
+.cloudy-splash .t-st { transform-box: fill-box; transform-origin: 50% 100%; animation: s-t-st 1.9s cubic-bezier(.45,0,.55,1) var(--splash-delay) both; }
+.cloudy-splash .t-sb { transform-box: fill-box; transform-origin: 50% 100%; animation: s-t-sb 1.9s cubic-bezier(.45,0,.55,1) var(--splash-delay) both; }
+.cloudy-splash .t-sm { animation: s-t-sm 1.9s linear var(--splash-delay) both; }
+@keyframes s-t-bar { 0%, 36% { transform: scaleX(0) } 50%, 100% { transform: scaleX(1) } }
+@keyframes s-t-b { 0%, 42% { transform: scaleY(.1); opacity: 0 } 54%, 100% { transform: none; opacity: 1 } }
+@keyframes s-t-st { 0%, 50% { transform: scale(1.9,1.9); opacity: 0 } 54% { opacity: 1 } 86%, 100% { transform: none; opacity: 1 } }
+@keyframes s-t-sb { 0%, 54% { transform: scaleY(0) } 86%, 100% { transform: none } }
+@keyframes s-t-sm { 0%, 54% { opacity: 0 } 58%, 80% { opacity: 1 } 86%, 100% { opacity: 0 } }
 
 /* The same Lens logo, small, inside a gallery section that is still loading (components/lens/LoadingMark):
    it appears after 0.4 s, so quick loads never show it. */

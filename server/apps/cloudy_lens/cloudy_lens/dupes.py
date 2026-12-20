@@ -16,6 +16,12 @@ library and kind, incrementally per new asset) and decides with every signal it 
 - the shape (aspect ratio) and, for videos, the duration;
 - the SHA-256 of the files (identical files cannot become two assets of one library: Core stores one).
 
+Candidates come from the nearest embeddings and, so that the vector index (approximate in large
+libraries) cannot hide a copy, from two more sources: the same file name in the database (case, extension
+and copy suffixes such as " (1)" ignored) and, in large libraries, a close perceptual hash (64-bit dHash).
+These only propose pairs: every candidate is judged by `classify` like any other, so two different
+pictures with the same name are never grouped.
+
 Each candidate pair gets a level: `exact`, `identical` (same picture, other file, format or compression),
 `near` (resized, cropped or lightly edited copy of the same capture), or `similar` (different shots of one
 moment: offered for stacking, never for deletion). Pairs persist in `cloudy_lens_dup_pair`; groups are
@@ -31,17 +37,26 @@ others first (conflicts are reported, never overwritten).
 from __future__ import annotations
 
 import json
+import time
 import uuid
 
 import frappe
+from cloudy_core import jobs
 from cloudy_core.api.router import ApiError
+from cloudy_core.apps import when_enabled
 from frappe.utils import cint, flt, now_datetime
+from rq.timeouts import JobTimeoutException
+
+from cloudy_lens import lens_settings
 
 PAIRS = "cloudy_lens_dup_pair"
 SETTINGS_KEY = "cloudy_lens_duplicates"
 UNDO_SECONDS = 15 * 60
 NEIGHBOURS = 24  # nearest embeddings examined per new item (per library and kind after filtering)
-BATCH = 400  # items examined per detection run
+BATCH = (
+	25  # items examined, then committed (a long transaction slows every read while workers update the rows)
+)
+RUN_SECONDS = 15 * 60  # one run's share; the rest is resumed (below the 25-minute job limit, never killed)
 # Libraries up to this many items are compared exactly within the owner's own embeddings (about 6 µs per
 # embedding compared, so 60 ms per item at the limit); larger ones use the vector index. The index is
 # approximate: measured on this server it missed 19 of 3,734 near pairs of the owner's libraries after the
@@ -122,7 +137,7 @@ def save_settings(changes: dict) -> dict:
 		current[key] = value
 	if current["near_pixels"] < current["identical_pixels"]:
 		raise _invalid("near_pixels", "at least the identical threshold")
-	frappe.db.set_global(SETTINGS_KEY, json.dumps(current))
+	lens_settings.save(SETTINGS_KEY, json.dumps(current))
 	if detect_again:
 		queue()  # new thresholds: examine every item again (review states and dismissals stay)
 	return current
@@ -152,12 +167,14 @@ def queue(user: str | None = None) -> int:
 
 
 def schedule(user: str, detect: bool = False) -> None:
-	"""Detection (new embeddings) and grouping run in the background, once per library at a time."""
-	frappe.enqueue(
+	"""Detection (new embeddings) and grouping run in the background, once per library at a time. Always on the
+	long queue: a run examines whatever is pending (up to RUN_SECONDS), so the short queue's 5-minute limit
+	killed runs started after a deletion and failed the item in hand (Production 2026-12-17). `detect` is kept
+	for callers."""
+	jobs.enqueue_once(
 		"cloudy_lens.dupes.run",
-		queue="long" if detect else "short",
-		job_id=f"cloudy-dupes-{user}",
-		deduplicate=True,
+		f"cloudy-dupes-{user}",
+		queue="long",
 		enqueue_after_commit=True,
 		user=user,
 	)
@@ -171,15 +188,20 @@ def run(user: str) -> dict:
 		schedule(user)  # still busy after two minutes: try again later
 		return {"examined": 0, "groups": None}
 	try:
-		examined = 0
+		examined, started = 0, time.monotonic()
 		while settings()["enabled"]:
 			n = detect(user)
-			frappe.db.commit()
+			frappe.db.commit()  # every batch is kept, whatever happens to the run
 			examined += n
 			if n < BATCH:
 				break
+			if time.monotonic() - started > RUN_SECONDS:
+				_log(user, examined, started, "paused (resumed within 10 minutes)")
+				return {"examined": examined, "groups": None}
 		groups = regroup(user)
 		frappe.db.commit()
+		if examined:
+			_log(user, examined, started, f"done, {groups} groups")
 		return {"examined": examined, "groups": groups}
 	except frappe.QueryDeadlockError:
 		# A worker report or the owner changed one of these rows meanwhile: start over a little later.
@@ -188,6 +210,27 @@ def run(user: str) -> dict:
 		return {"examined": 0, "groups": None}
 	finally:
 		frappe.db.sql("select release_lock(%s)", lock)
+
+
+def _log(user: str, examined: int, started: float, state: str) -> None:
+	left = frappe.db.sql(
+		"select count(*) from `tabLens Asset` where owner_user = %s and dup_state = 'pending'", user
+	)[0][0]
+	frappe.logger("cloudy").info(
+		f"dupes_progress examined={examined} pending={left} seconds={time.monotonic() - started:.0f} {state}"
+	)
+
+
+@when_enabled("lens")
+def resume() -> None:
+	"""Scheduler (every 10 minutes): libraries with items still to examine get a run; a running one is not
+	queued twice (one job per library) and two never run at once (database lock)."""
+	if not settings()["enabled"]:
+		return
+	for (user,) in frappe.db.sql(
+		"select distinct owner_user from `tabLens Asset` where dup_state = 'pending' and trashed = 0"
+	):
+		schedule(user, detect=True)
 
 
 def forget_assets(asset_ids: list[str]) -> None:
@@ -258,7 +301,90 @@ def classify(a, b, distance: float, pixels: float | None, s: dict) -> str | None
 	return None
 
 
-ROW_FIELDS = "a.name, a.owner_user, a.kind, a.width, a.height, a.duration, a.sha256, a.taken_at, a.taken_source, a.stack"
+ROW_FIELDS = (
+	"a.name, a.owner_user, a.kind, a.width, a.height, a.duration, a.sha256, a.taken_at, a.taken_source, a.stack,"
+	" a.filename, a.phash"
+)
+NAME_CANDIDATES = 24  # same-name items examined per new item
+PHASH_BITS = 8  # of 64: re-encoded and resized copies differ by a few bits, other pictures by ~32
+_COPY_SUFFIX = None
+
+
+def stem_key(filename: str | None) -> str:
+	"""A file name as copies of one file share it: Unicode-normalised, case-folded, without the extension
+	and without copy suffixes (" (1)", " copy", " - Copie 2", "-1")."""
+	import re
+	import unicodedata
+
+	global _COPY_SUFFIX
+	if _COPY_SUFFIX is None:
+		_COPY_SUFFIX = re.compile(
+			r"(\s*\(\d{1,3}\)|\s*[-_]?\s*(copy|copie|kopie|copia)(\s*\d{1,3})?|-\d{1,2})$", re.IGNORECASE
+		)
+	name = unicodedata.normalize("NFC", (filename or "").strip()).casefold()
+	stem = name.rsplit(".", 1)[0] if "." in name.strip(".") else name
+	previous = None
+	while stem and stem != previous:  # "IMG_1 (1) copy" loses both
+		previous, stem = stem, _COPY_SUFFIX.sub("", stem).strip()
+	return stem
+
+
+def name_candidates(a, user: str) -> list[str]:
+	"""The owner's items of the same kind whose database file name matches this one's (a candidate only)."""
+	key = stem_key(a.filename)
+	if len(key) < 3:
+		return []
+	prefix = key[:24].replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+	rows = frappe.db.sql(
+		"""select name, filename from `tabLens Asset`
+		where owner_user = %s and filename like %s and name <> %s and kind = %s
+			and trashed = 0 and hidden = 0 and locked = 0
+		limit 500""",
+		(user, prefix, a.name, a.kind),
+	)
+	return [name for name, filename in rows if stem_key(filename) == key][:NAME_CANDIDATES]
+
+
+def phash_candidates(a, user: str) -> list[str]:
+	"""The owner's items whose perceptual hash is within PHASH_BITS of this one's (large libraries)."""
+	import re
+
+	if not a.phash or not re.fullmatch(r"[0-9a-f]{16}", a.phash):
+		return []
+	return [
+		r[0]
+		for r in frappe.db.sql(
+			"""select name from `tabLens Asset`
+			where owner_user = %(user)s and name <> %(asset)s and kind = %(kind)s and phash is not null
+				and trashed = 0 and hidden = 0 and locked = 0
+				and bit_count(cast(conv(phash, 16, 10) as unsigned) ^ cast(conv(%(phash)s, 16, 10) as unsigned)) <= %(bits)s
+			limit %(k)s""",
+			{
+				"user": user,
+				"asset": a.name,
+				"kind": a.kind,
+				"phash": a.phash,
+				"bits": PHASH_BITS,
+				"k": NEIGHBOURS,
+			},
+		)
+	]
+
+
+def _distances(asset: str, others: list[str]) -> list:
+	"""Cosine distances from this item's embedding to the given items' (those that have one)."""
+	from cloudy_lens import clip
+
+	if not others:
+		return []
+	return frappe.db.sql(
+		f"""select c.asset, vec_distance_cosine(c.embedding, q.e) as distance
+		from `{clip.TABLE}` c ignore index (embedding)
+		join (select embedding as e from `{clip.TABLE}` where asset = %(asset)s) q
+		where c.asset in %(others)s""",
+		{"asset": asset, "others": tuple(others)},
+		as_dict=True,
+	)
 
 
 def _exact_neighbours(asset: str, user: str, reach: float) -> list:
@@ -315,48 +441,70 @@ def detect(user: str, limit: int = BATCH) -> int:
 		<= EXACT_LIMIT
 	)
 	for a in pending:
-		near = _exact_neighbours(a.name, user, reach) if exact else _indexed_neighbours(a.name, user, reach)
-		levels: dict[str, tuple] = {}
-		if near:
-			others = frappe.db.sql(
-				f"""select {ROW_FIELDS}, c.signature from `tabLens Asset` a join `{clip.TABLE}` c on c.asset = a.name
-				where a.name in %s and a.kind = %s and a.owner_user = %s and a.trashed = 0 and a.hidden = 0 and a.locked = 0""",
-				(tuple(n.asset for n in near), a.kind, user),
-				as_dict=True,
-			)
-			by_id = {o.name: o for o in others}
-			sig_a = _signature(a.signature)
-			for n in near[:NEIGHBOURS]:
-				b = by_id.get(n.asset)
-				if not b:
-					continue
-				pixels = pixel_difference(sig_a, _signature(b.signature))
-				level = classify(a, b, flt(n.distance), pixels, s)
-				if level:
-					levels[b.name] = (level, flt(n.distance), pixels)
-		# Replace this item's pairs; a pair the owner dismissed stays dismissed.
-		dismissed = {
-			(x, y)
-			for x, y in frappe.db.sql(
-				f"select a, b from `{PAIRS}` where (a = %s or b = %s) and dismissed = 1", (a.name, a.name)
-			)
-		}
-		frappe.db.sql(f"delete from `{PAIRS}` where (a = %s or b = %s) and dismissed = 0", (a.name, a.name))
-		for other, (level, distance, pixels) in levels.items():
-			x, y = sorted((a.name, other))
-			if (x, y) in dismissed:
-				frappe.db.sql(
-					f"update `{PAIRS}` set level = %s, distance = %s, pixels = %s where a = %s and b = %s",
-					(level, distance, pixels, x, y),
-				)
-				continue
-			frappe.db.sql(
-				f"""insert into `{PAIRS}` (a, b, owner_user, level, distance, pixels, dismissed, created)
-				values (%s, %s, %s, %s, %s, %s, 0, %s)""",
-				(x, y, user, level, distance, pixels, now),
-			)
-		frappe.db.set_value("Lens Asset", a.name, "dup_state", "done", update_modified=False)
+		try:
+			_examine(a, user, s, reach, exact, now)
+		except frappe.QueryDeadlockError, frappe.QueryTimeoutError, JobTimeoutException:
+			raise  # the run stops; the item stays pending for the next one
+		except Exception:  # one unreadable item never blocks the others or loops
+			frappe.db.rollback(save_point="dupes_item")
+			frappe.logger("cloudy").exception(f"dupes_item_failed asset={a.name}")
+			frappe.db.set_value("Lens Asset", a.name, "dup_state", "failed", update_modified=False)
 	return len(pending)
+
+
+def _examine(a, user: str, s: dict, reach: float, exact: bool, now) -> None:
+	"""Compare one item with its nearest neighbours and replace its candidate pairs."""
+	from cloudy_lens import clip
+
+	frappe.db.savepoint("dupes_item")
+	near = (_exact_neighbours(a.name, user, reach) if exact else _indexed_neighbours(a.name, user, reach))[
+		:NEIGHBOURS
+	]
+	seen = {n.asset for n in near}
+	extra = [x for x in name_candidates(a, user) if x not in seen]
+	if not exact:  # the index is approximate: a close perceptual hash proposes more
+		extra += [x for x in phash_candidates(a, user) if x not in seen and x not in extra]
+	near += _distances(a.name, extra)
+	levels: dict[str, tuple] = {}
+	if near:
+		others = frappe.db.sql(
+			f"""select {ROW_FIELDS}, c.signature from `tabLens Asset` a join `{clip.TABLE}` c on c.asset = a.name
+			where a.name in %s and a.kind = %s and a.owner_user = %s and a.trashed = 0 and a.hidden = 0 and a.locked = 0""",
+			(tuple(n.asset for n in near), a.kind, user),
+			as_dict=True,
+		)
+		by_id = {o.name: o for o in others}
+		sig_a = _signature(a.signature)
+		for n in near:
+			b = by_id.get(n.asset)
+			if not b:
+				continue
+			pixels = pixel_difference(sig_a, _signature(b.signature))
+			level = classify(a, b, flt(n.distance), pixels, s)
+			if level:
+				levels[b.name] = (level, flt(n.distance), pixels)
+	# Replace this item's pairs; a pair the owner dismissed stays dismissed.
+	dismissed = {
+		(x, y)
+		for x, y in frappe.db.sql(
+			f"select a, b from `{PAIRS}` where (a = %s or b = %s) and dismissed = 1", (a.name, a.name)
+		)
+	}
+	frappe.db.sql(f"delete from `{PAIRS}` where (a = %s or b = %s) and dismissed = 0", (a.name, a.name))
+	for other, (level, distance, pixels) in levels.items():
+		x, y = sorted((a.name, other))
+		if (x, y) in dismissed:
+			frappe.db.sql(
+				f"update `{PAIRS}` set level = %s, distance = %s, pixels = %s where a = %s and b = %s",
+				(level, distance, pixels, x, y),
+			)
+			continue
+		frappe.db.sql(
+			f"""insert into `{PAIRS}` (a, b, owner_user, level, distance, pixels, dismissed, created)
+			values (%s, %s, %s, %s, %s, %s, 0, %s)""",
+			(x, y, user, level, distance, pixels, now),
+		)
+	frappe.db.set_value("Lens Asset", a.name, "dup_state", "done", update_modified=False)
 
 
 # --- groups -----------------------------------------------------------------------------------------------

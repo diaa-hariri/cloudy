@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -20,7 +21,7 @@ import (
 	"cloudy/transfer/internal/objects"
 )
 
-const version = "0.4.0"
+const version = "0.8.0"
 
 func env(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
@@ -55,6 +56,9 @@ func main() {
 	}
 	root := env("CLOUDY_STORAGE_ROOT", "/storage")
 	g, err := guard.New(root, os.Getenv("CLOUDY_STORAGE_FS_UUID"), 0)
+	if err == nil {
+		g.ExpectStorageID(os.Getenv("CLOUDY_STORAGE_ID"))
+	}
 	if err != nil {
 		log.Error("config", "error", err.Error())
 		os.Exit(1)
@@ -69,12 +73,20 @@ func main() {
 		Log:     log,
 		Run:     media.ExecRunner,
 		Poll:    5 * time.Second,
-		Lanes:   strings.Split(env("CLOUDY_MEDIA_LANES", "derive,play"), ","),
+		// Two thumbnail lanes: a photo's thumbnails use one core (HEIC decoding), so a second lane nearly
+		// doubles how fast a large backup becomes visible within the worker's two CPUs (12 HEIC photos:
+		// 23.4 s with one lane, 12.4 s with two, 27.9 s with three; N-037).
+		Lanes:   strings.Split(env("CLOUDY_MEDIA_LANES", "derive,derive,play"), ","),
 		Version: version,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	log.Info("started", "version", version, "contract", media.Contract)
+	// The GPU (render node only, D-170) serves the conversion lane; CLOUDY_MEDIA_HWACCEL=off keeps software.
+	if slices.Contains(w.Lanes, "play") && env("CLOUDY_MEDIA_HWACCEL", "auto") != "off" {
+		w.Accel = media.DetectAccel(ctx, media.ExecRunner, env("CLOUDY_MEDIA_RENDER_NODE", "/dev/dri/renderD128"), log)
+		w.Version = version + w.Accel.Suffix()
+	}
+	log.Info("started", "version", w.Version, "contract", media.Contract)
 	w.Loop(ctx)
 	log.Info("stopped")
 }

@@ -6,7 +6,7 @@ import type { LensAsset, LensSearchFilters, LensSearchPage } from '~/utils/types
 // order of relevance; the other searches are ordered by date (or as chosen). Full width, as in Immich.
 definePageMeta({ layout: 'app' })
 const { t, locale } = useI18n()
-useHead({ title: () => `${t('lens.search.results')} · Lens` })
+useHead({ title: () => `${t('lens.search.results')} · ${t('apps.lens.name')}` })
 const searchSheet = useState('lens-search-sheet', () => false)
 const route = useRoute()
 const router = useRouter()
@@ -122,7 +122,11 @@ const chips = computed(() => {
     out.push({ key: 'people', icon: 'i-lucide-users-round', label: names.join(fl.people_match === 'all' ? ' + ' : ` ${t('lens.search.or')} `), remove: { people: undefined, people_match: undefined } })
   }
   if (fl.city || fl.region || fl.country) {
-    const parts = [fl.city, fl.region && fl.region !== fl.city ? fl.region : undefined, fl.country ? countryName(fl.country) : undefined].filter(Boolean)
+    // The filter holds stored names; the chip shows them in the interface language when the options know them.
+    const known = options.value?.places
+    const city = (fl.city && known?.find((p) => p.name === fl.city && (!fl.region || p.region === fl.region))?.label) || fl.city
+    const region = (fl.region && known?.find((p) => p.region === fl.region)?.region_label) || fl.region
+    const parts = [city, fl.region && fl.region !== fl.city ? region : undefined, fl.country ? countryName(fl.country) : undefined].filter(Boolean)
     out.push({ key: 'place', icon: 'i-lucide-map-pin', label: parts.join(', '), remove: { city: undefined, region: undefined, country: undefined } })
   }
   if (fl.location) out.push({ key: 'location', icon: 'i-lucide-map-pin', label: t(fl.location === 'with' ? 'lens.search.withPlace' : 'lens.search.withoutPlace'), remove: { location: undefined } })
@@ -210,7 +214,7 @@ function label(a: LensAsset) {
       </p>
       <div v-if="page?.suggestions && (page.suggestions.people.length || page.suggestions.places.length)" class="mb-4 flex flex-wrap gap-1.5">
         <UButton v-for="p in page.suggestions.people" :key="p.id" size="xs" color="neutral" variant="soft" icon="i-lucide-user-round" @click="set({ q: undefined, mode: undefined, people: p.id })">{{ $t('lens.search.photosOf', { name: p.label }) }}</UButton>
-        <UButton v-for="p in page.suggestions.places" :key="`${p.name}:${p.country}`" size="xs" color="neutral" variant="soft" icon="i-lucide-map-pin" @click="set({ q: undefined, mode: undefined, city: p.name, country: p.country ?? undefined })">{{ [p.name, p.country ? countryName(p.country) : ''].filter(Boolean).join(', ') }}</UButton>
+        <UButton v-for="p in page.suggestions.places" :key="`${p.name}:${p.country}`" size="xs" color="neutral" variant="soft" icon="i-lucide-map-pin" @click="set({ q: undefined, mode: undefined, city: p.original_name ?? p.name, region: (p.original_region ?? p.region) || undefined, country: p.country ?? undefined })">{{ [p.name, p.country ? countryName(p.country) : ''].filter(Boolean).join(', ') }}</UButton>
       </div>
 
       <div v-if="failed" class="py-24 text-center">

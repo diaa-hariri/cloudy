@@ -35,14 +35,16 @@ const groups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => {
     pages.push(
       page(t('lens.nav.photos'), 'i-lucide-images', '/lens'),
       page(t('lens.nav.explore'), 'i-lucide-compass', '/lens/explore'),
+      page(t('lens.nav.memories'), 'i-lucide-calendar-heart', '/lens/memories'),
       page(t('lens.nav.people'), 'i-lucide-users-round', '/lens/people'),
       page(t('lens.nav.map'), 'i-lucide-map', '/lens/places'),
       page(t('lens.nav.albums'), 'i-lucide-book-image', '/lens/albums'),
+      page(t('lens.nav.folders'), 'i-lucide-folder-tree', '/lens/folders'),
       page(t('lens.nav.favorites'), 'i-lucide-heart', '/lens/favorites'),
       page(t('lens.nav.utilities'), 'i-lucide-toolbox', '/lens/utilities'),
       page(t('lens.nav.sharing'), 'i-lucide-users-round', '/lens/sharing'),
       page(t('lens.nav.locked'), 'i-lucide-shield', '/lens/locked'),
-      page(t('lens.nav.trash') + ' · Lens', 'i-lucide-trash-2', '/lens/trash'),
+      page(`${t('lens.nav.trash')} · ${t('apps.lens.name')}`, 'i-lucide-trash-2', '/lens/trash'),
     )
   }
   if (s?.apps.drive) {
@@ -50,7 +52,7 @@ const groups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => {
       page(t('drive.nav.mine'), 'i-lucide-hard-drive', '/drive'),
       page(t('drive.nav.recent'), 'i-lucide-clock', '/drive/recent'),
       page(t('drive.nav.shared'), 'i-lucide-users', '/drive/shared'),
-      page(t('drive.nav.trash') + ' · Drive', 'i-lucide-trash-2', '/drive/trash'),
+      page(`${t('drive.nav.trash')} · ${t('apps.drive.name')}`, 'i-lucide-trash-2', '/drive/trash'),
     )
   }
   pages.push(page(t('nav.account'), 'i-lucide-settings', '/account'))

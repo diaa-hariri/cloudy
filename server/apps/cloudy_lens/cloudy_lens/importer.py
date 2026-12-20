@@ -15,7 +15,7 @@ import frappe
 from cloudy_core.api.router import ApiError
 from frappe.utils import add_to_date, cint, now_datetime
 
-from cloudy_lens import lens
+from cloudy_lens import lens, placement
 
 SOURCE = re.compile(r"^[a-z]{2,16}:[A-Za-z0-9._-]{1,64}$")
 MAX_BATCH = 1000
@@ -136,6 +136,7 @@ def link(b: dict) -> dict:
 		if photo and video and photo != video:
 			frappe.db.set_value("Lens Asset", photo, "live_video", video, update_modified=False)
 			frappe.db.set_value("Lens Asset", video, "hidden", 1, update_modified=False)
+			placement.relocate_assets([photo])
 			linked += 1
 	made = 0
 	for a in albums:

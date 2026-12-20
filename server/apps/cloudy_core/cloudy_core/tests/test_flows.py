@@ -1,5 +1,6 @@
 """Guest flows (recovery, activation, invitations, registration) through the real router, in-process."""
 
+import json
 import re
 from datetime import timedelta
 
@@ -90,13 +91,19 @@ class TestInvitationFlow(FlowCase):
 		email = address("invitee")
 		_, raw = self.invite(email, apps={"lens": False, "drive": True})
 		self.assertEqual(
-			call("POST", "auth/invitations/check", {"token": raw})[1]["apps"], {"lens": False, "drive": True}
+			call("POST", "auth/invitations/check", {"token": raw})[1]["apps"],
+			{"lens": False, "drive": True, "basket": False, "agenda": False, "tempo": False},
 		)
 		status, body = call(
 			"POST", "auth/invitations/accept", {"token": raw, "full_name": "In Vitee", "password": PASSWORD}
 		)
 		self.assertEqual(status, 201, body)
-		self.assertEqual(accounts.access(email), {"apps": {"lens": False, "drive": True}, "admin": False})
+		access = accounts.access(email)
+		# Exactly what was invited; apps added later (Basket, Agenda, Tempo) are never granted automatically.
+		self.assertEqual(
+			(access["apps"], access["admin"]),
+			({"lens": False, "drive": True, "basket": False, "agenda": False, "tempo": False}, False),
+		)
 		self.assertTrue(accounts.get_account(email).email_verified)
 		self.assertEqual(
 			call("POST", "auth/invitations/accept", {"token": raw, "full_name": "X", "password": PASSWORD})[
@@ -104,6 +111,46 @@ class TestInvitationFlow(FlowCase):
 			],
 			410,
 		)
+
+	def test_new_apps_are_granted_only_when_invited(self):
+		# D-190: an invitation can grant Basket, Agenda and Tempo; only what the administrator ticked.
+		email = address("invitee")
+		doc, raw = self.invite(email, apps={"lens": True, "drive": False, "basket": True, "tempo": True})
+		self.assertEqual(json.loads(doc.grant_apps), ["basket", "tempo"])
+		self.assertEqual((doc.grant_lens, doc.grant_drive), (1, 0), "Lens and Drive keep their own columns")
+		call("POST", "auth/invitations/accept", {"token": raw, "full_name": "In Vitee", "password": PASSWORD})
+		self.assertEqual(
+			accounts.access(email, effective=False)["apps"],  # granted roles; the apps may be off
+			{"lens": True, "drive": False, "basket": True, "agenda": False, "tempo": True},
+		)
+
+	def test_invitation_from_before_the_new_apps_still_works(self):
+		# Rows created before `grant_apps` existed have it empty: they grant Lens and Drive as stored, nothing else.
+		email = address("invitee")
+		doc, raw = self.invite(email, apps={"lens": True, "drive": True})
+		frappe.db.set_value("Cloudy Invitation", doc.name, "grant_apps", None)
+		self.assertEqual(
+			call("POST", "auth/invitations/check", {"token": raw})[1]["apps"],
+			{"lens": True, "drive": True, "basket": False, "agenda": False, "tempo": False},
+		)
+		status, _ = call(
+			"POST", "auth/invitations/accept", {"token": raw, "full_name": "Old Invite", "password": PASSWORD}
+		)
+		self.assertEqual(status, 201)
+		self.assertEqual(
+			accounts.access(email, effective=False)["apps"],
+			{"lens": True, "drive": True, "basket": False, "agenda": False, "tempo": False},
+		)
+
+	def test_only_administrators_invite_with_apps(self):
+		member = make_user("invmember")
+		status, _ = call(
+			"POST",
+			"admin/invitations",
+			{"email": address("invitee"), "apps": {"basket": True}},
+			as_user=member,
+		)
+		self.assertEqual(status, 403)
 
 	def test_revoked_and_expired(self):
 		email = address("invitee")

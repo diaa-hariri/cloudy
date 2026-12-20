@@ -24,6 +24,40 @@ from cloudy_core.settings import get_settings
 
 NIL_UUID = "00000000-0000-0000-0000-000000000000"
 TOUCH_INTERVAL = 300
+CONFLICT_ERRORS = (1020, 1205, 1213)  # record changed since read, lock wait timeout, deadlock
+START_ATTEMPTS = 3
+
+
+def is_conflict(error: BaseException) -> bool:
+	"""A concurrency conflict anywhere in the exception chain. Frappe wraps the driver's error
+	(QueryDeadlockError), and its savepoint recovery in update_user_metadata then fails with 1305: under
+	MariaDB's snapshot isolation error 1020 ends the whole transaction, savepoints included."""
+	seen = 0
+	while error is not None and seen < 6:
+		code = error.args[0] if error.args else None
+		if isinstance(code, int) and code in CONFLICT_ERRORS:
+			return True
+		error = error.__cause__ or error.__context__ or (code if isinstance(code, BaseException) else None)
+		seen += 1
+	return False
+
+
+def start_retrying(user: str, device_info: dict | None):
+	"""start(), again in a fresh transaction when a concurrent request of the same account (another
+	device's sign-in or activity) changed the user row first. Nothing of a failed attempt remains: the
+	rollback removes its rows, and cookies and audit events come after start()."""
+	import random
+	import time
+
+	for attempt in range(START_ATTEMPTS):
+		try:
+			return start(user, device_info)
+		except Exception as e:
+			if attempt == START_ATTEMPTS - 1 or not is_conflict(e):
+				raise
+			frappe.db.rollback()
+			time.sleep(random.uniform(0.02, 0.1) * (attempt + 1))
+	raise AssertionError("unreachable")
 
 
 def start(user: str, device_info: dict | None):

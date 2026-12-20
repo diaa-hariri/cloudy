@@ -21,7 +21,7 @@ from frappe.utils import now_datetime
 
 from cloudy_core import audit
 from cloudy_core.api.router import ApiError
-from cloudy_core.identity import accounts
+from cloudy_core.identity import accounts, devices
 from cloudy_core.timeutil import to_iso
 
 GRACE_DAYS = 7
@@ -31,6 +31,7 @@ PROTECTED = frozenset({"Administrator", "Guest"})
 CORE_ROWS = (
 	("Cloudy Share Link", "owner_user"),
 	("Cloudy Notification", "user"),
+	("Cloudy Push Token", "user"),
 	("Cloudy Token", "user"),
 	("Cloudy App Token", "user"),
 	("Cloudy Upload Session", "user"),
@@ -83,6 +84,9 @@ def schedule(user: str, requested_by: str) -> dict:
 	due = now_datetime() + timedelta(days=GRACE_DAYS)
 	account = accounts.get_account(user)
 	account.db_set({"deletion_due_at": due, "deletion_requested_by": requested_by}, update_modified=False)
+	# Every device signed in to the account is revoked, not only its sessions: none stays listed as active.
+	for name in frappe.get_all("Cloudy Device", filters={"user": user, "status": "active"}, pluck="name"):
+		devices.revoke(frappe.get_doc("Cloudy Device", name), reason="account_deletion")
 	accounts.set_enabled(user, False)
 	audit.record("account.deletion_scheduled", actor=requested_by, subject=user, due_at=to_iso(due))
 	return status(user) or {}

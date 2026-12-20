@@ -1,18 +1,26 @@
-export type AppId = 'lens' | 'drive'
+import type { LinkedDocument } from '~/utils/scanprefill'
+/** Apps of the registry (D-189). Lens and Drive exist everywhere; the others only where installed. */
+export type AppId = 'lens' | 'drive' | 'basket' | 'agenda' | 'tempo'
+export type CoreAppId = 'lens' | 'drive'
+export const APP_ORDER: AppId[] = ['lens', 'drive', 'basket', 'agenda', 'tempo']
+/** Per app: usable by this person (`apps`) or turned on for the server (`app_states`). Absent: not installed. */
+export type AppsMap = Partial<Record<AppId, boolean>>
 export type Theme = 'system' | 'light' | 'dark'
-export type StartApp = 'launcher' | AppId
+export type StartApp = 'launcher' | CoreAppId
 
 export interface Session {
   authenticated: true
   user: { id: string; email: string; full_name: string; language: string | null; time_zone: string | null }
-  apps: Record<AppId, boolean>
+  apps: AppsMap
+  /** D-189: the app is on for this server (absent from servers before apps_v1). */
+  app_states?: AppsMap
   admin: boolean
   two_factor: boolean
   session: { device_id: string; authenticated_at: string; expires_at: string; idle_timeout_seconds: number }
   realtime?: { path: string; namespace: string }
 }
 
-export type NotificationCategory = 'transfers' | 'sharing' | 'memories' | 'processing' | 'storage' | 'security' | 'system'
+export type NotificationCategory = 'transfers' | 'sharing' | 'memories' | 'processing' | 'storage' | 'security' | 'system' | 'lists' | 'appointments' | 'reminders'
 
 export interface CloudyNotification {
   id: string
@@ -33,6 +41,8 @@ export interface Activity {
   server_time: string
   storage_ready: boolean
   counters: Record<string, number>
+  /** Items the server could not process (never work in progress); absent on older servers. */
+  problems?: Record<string, number>
 }
 
 export interface Account {
@@ -41,7 +51,7 @@ export interface Account {
   full_name: string
   preferences: { language: string | null; time_zone: string | null; theme: Theme; start_app: StartApp; hover_video: boolean; hover_live: boolean }
   two_factor: boolean
-  apps: Record<AppId, boolean>
+  apps: AppsMap
   admin: boolean
 }
 
@@ -100,6 +110,8 @@ export interface Usage {
     other: number
     trash?: { lens: number; drive: number }
     kinds?: { lens: { photos: number; videos: number }; drive: { documents: number; media: number } }
+    /** The split could not be computed in time (all figures 0): show none (D-166). */
+    unavailable?: boolean
   }
   /** Garbage collection. `bytes`/`files`/`freed_by`: files deleted before the current policy (or by an account
    *  deletion), still counted until collected. `releasing_*`: permanently deleted files being removed from
@@ -116,6 +128,51 @@ export interface Usage {
   /** The server disk (free and total bytes) while storage is ready. */
   disk?: { free_bytes: number | null; total_bytes: number | null } | null
   storage: { configured: boolean; ready: boolean; writable: boolean; reason: string | null }
+  /** Storage summary v2 (feature `storage_summary_v2`); absent on older servers. */
+  summary?: StorageSummary
+}
+
+export interface StorageSummary {
+  version: 2
+  account: {
+    /** Stored bytes, each file once (what the quota counts). */
+    used_bytes: number
+    reserved_bytes: number
+    quota_bytes: number | null
+    /** What the account can still add: the smaller of the quota's room and the server's room. */
+    available_bytes: number
+    limited_by: 'quota' | 'server'
+    storage_writable: boolean
+    /** Items added up before deduplication, and what storing duplicates once saves; null when not computed. */
+    logical_bytes: number | null
+    saved_bytes: number | null
+    apps: Record<'lens' | 'drive', { stored_bytes: number; logical_bytes: number | null; trash_bytes: number }>
+    other_bytes: number
+    split_available: boolean
+  }
+  /** Administrators only. */
+  server?: ServerStorage
+}
+
+export interface ServerVolume {
+  id: string
+  role: 'primary'
+  ready: boolean
+  writable: boolean
+  total_bytes: number | null
+  /** Null when the transfer service does not report them (older version). */
+  used_bytes: number | null
+  fs_reserved_bytes: number | null
+  available_bytes: number | null
+  floor_bytes: number
+  uploads_reserved_bytes: number
+  originals_bytes: number
+  other_bytes: number | null
+}
+
+export interface ServerStorage {
+  volumes: ServerVolume[]
+  backup_disk: { configured: boolean; counted_as_space: boolean }
 }
 
 export interface NavItem {
@@ -128,6 +185,8 @@ export interface NavItem {
   badge?: string | number
   /** The badge asks for attention (Lens Utilities, design 10). */
   alert?: boolean
+  /** Overrides the path match: pages that switch views with a query (Basket's lists, Agenda's views). */
+  current?: boolean
   /** Overline of the sidebar group the item starts (items without one continue the current group). */
   section?: string
   /** Shorter label for the phone tab bar. */
@@ -135,7 +194,7 @@ export interface NavItem {
 }
 
 /** The four spaces of the shell: each has its own sidebar, search and accent. */
-export type Space = 'home' | 'lens' | 'drive' | 'admin'
+export type Space = 'home' | 'admin' | AppId
 
 export interface AdminUser {
   id: string
@@ -143,7 +202,7 @@ export interface AdminUser {
   full_name: string
   enabled: boolean
   protected: boolean
-  apps: Record<AppId, boolean>
+  apps: AppsMap
   admin: boolean
   two_factor: boolean
   email_verified: boolean
@@ -160,7 +219,7 @@ export interface Invitation {
   id: string
   email: string
   status: 'pending' | 'accepted' | 'revoked' | 'expired'
-  apps: Record<AppId, boolean>
+  apps: AppsMap
   admin: boolean
   invited_by: string
   created_at: string
@@ -185,7 +244,7 @@ export interface AuditEvent {
 export interface PlatformSettings {
   server_name: string
   registration_policy: 'invitation' | 'admin' | 'open'
-  default_app_access: Record<AppId, boolean>
+  default_app_access: Record<CoreAppId, boolean>
   invitation_ttl_hours: number
   verification_ttl_hours: number
   recovery_ttl_minutes: number
@@ -218,6 +277,7 @@ export interface AdminStorage {
   stored_bytes: number
   active_uploads: number
   reserved_bytes: number
+  server?: ServerStorage
 }
 
 export type DriveRole = 'viewer' | 'editor' | 'owner'
@@ -248,6 +308,11 @@ export interface DriveNode {
   updated_by: string | null
   updated_at: string
   created_at: string
+  /** The file's own times (D-176): from the device or the original source, kept on copies and moves. */
+  file_modified_at?: string | null
+  file_created_at?: string | null
+  /** How the file arrived: scan, upload, sync, share or import (D-174, D-176). */
+  source_kind?: string | null
   breadcrumbs?: { id: string; name: string; is_root: boolean }[]
   /** Folders above the item, in lists that mix folders (search, recent, starred, trash, largest files). */
   location?: { id: string; name: string; is_root: boolean }[]
@@ -278,7 +343,7 @@ export interface DriveGrant {
   created_at: string
 }
 
-export type LensView = 'timeline' | 'favorites' | 'archive' | 'trash' | 'album' | 'person' | 'locked' | 'partner'
+export type LensView = 'timeline' | 'favorites' | 'archive' | 'trash' | 'album' | 'person' | 'locked' | 'partner' | 'day'
 // Locked folder (design 34, 35): the count is given only once it is unlocked in this session.
 export type LensLockedStatus = { configured: boolean; pin_length: number | null; unlocked: boolean; count: number | null }
 // Partner sharing (design 36): one library shared with one account.
@@ -450,7 +515,7 @@ export interface LensAssetDetail extends LensAsset {
     file_location: boolean
     taken_offset: string | null
     date_source: 'metadata' | 'file' | 'upload'
-    place: { name: string; region: string | null; country: string } | null
+    place: { key?: string; name: string; region: string | null; country: string; original_name?: string; original_region?: string } | null
   }
   albums: { id: string; title: string }[]
   uploaded_at: string
@@ -472,6 +537,11 @@ export interface LensAlbum {
   owner_name: string | null
   shared_with: number
   shared_names?: string[] // the owner's view: the first two people it is shared with
+  synced_from?: { device_album: string; label: string; state: 'active' | 'gone'; synced_at: string | null; applying: boolean }[]
+  /** The iOS smart collection it follows (D-196), by stable type: favorites, videos, screenshots… */
+  smart?: string | null
+  /** Its place among the person's pinned albums (0 first), null when not pinned (D-196). */
+  pinned?: number | null
 }
 
 export interface LensShare {
@@ -507,7 +577,7 @@ export interface LensSearchPage {
   pending?: number
   /** Number of results (structured searches, first page). */
   total?: number
-  suggestions?: { people: { id: string; label: string }[]; places: { name: string; country: string | null; count: number }[] }
+  suggestions?: { people: { id: string; label: string }[]; places: { name: string; region: string | null; country: string | null; count: number; original_name?: string; original_region?: string }[] }
 }
 
 /** The search filter contract (server: cloudy_lens/discover.py), as URL query values. */
@@ -538,7 +608,8 @@ export interface LensSearchFilters {
 
 export interface LensSearchOptions {
   people: { id: string; name: string; thumb: string | null; assets: number }[]
-  places: { country: string; region: string; name: string; count: number }[]
+  // name and region: stored names (filter values); label and region_label: shown, in the interface language
+  places: { country: string; region: string; name: string; count: number; label: string; region_label: string }[]
   cameras: { make: string; model: string; count: number }[]
   lenses: { lens: string; count: number }[]
   albums: { id: string; title: string }[]
@@ -552,6 +623,8 @@ export interface LensPlaceCard {
   name: string
   region: string
   country: string
+  original_name?: string
+  original_region?: string
   count: number
   thumb: string | null
   tile: string | null
@@ -561,6 +634,13 @@ export interface LensExplore {
   people: { id: string; name: string; thumb: string | null; assets: number; favorite: boolean }[]
   places: LensPlaceCard[]
   recent: LensAsset[]
+}
+
+// Folders: a year (YYYY), month (YYYY-MM) or day (YYYY-MM-DD) of capture with its count and cover.
+export interface LensFolder {
+  folder: string
+  count: number
+  cover: LensAsset | null
 }
 
 export interface LensBucket {
@@ -595,7 +675,22 @@ export interface LensPerson {
   faces: number
   assets: number
   thumb: string | null
+  // 'manual': the picture the user chose (kept until reset); 'auto': the best-rated face.
+  cover?: 'manual' | 'auto'
   updated_at: string
+}
+
+// A person's group check (background job): progress while active, then the result and Undo.
+export interface LensReview {
+  run?: string
+  state: 'queued' | 'computing' | 'applying' | 'finishing' | 'done' | 'failed' | 'undone' | null
+  active: boolean
+  done?: number
+  total?: number
+  result?: { split: boolean; moved: number; unassigned: number; people: number } | null
+  error?: string | null
+  seen?: boolean
+  undo?: boolean
 }
 
 export interface LensFacesStatus {
@@ -635,13 +730,14 @@ export type LensMapPoint = [string, number, number, number, number, number]
 
 export interface LensPlaces {
   points: LensMapPoint[]
-  places: [string, string, string][] // name, region, country code ('' when unknown)
+  // Shown name, region, country code ('' when unknown), stable key ("CC|region|name" of the stored names)
+  places: [string, string, string, string][]
   counts: { total: number; located: number; unlocated: number; removed: number; corrected: number }
 }
 
 export interface LensPlaceCollections {
   countries: { country: string; count: number; thumb: string | null }[]
-  cities: { name: string; region: string | null; country: string; count: number; latitude: number; longitude: number; latest: string; thumb: string | null }[]
+  cities: { key: string; name: string; region: string | null; country: string; original_name?: string; original_region?: string; count: number; latitude: number; longitude: number; latest: string; thumb: string | null }[]
 }
 
 export interface GeoPlace {
@@ -649,6 +745,8 @@ export interface GeoPlace {
   name: string
   region: string
   country: string
+  original_name?: string
+  original_region?: string
   latitude: number
   longitude: number
   population: number
@@ -715,4 +813,177 @@ export interface AdminOverview {
     storage: AdminStorage['volume']
     queue: { pending: number; failed: number }
   }
+}
+
+/** An integrated eSCL scanner (D-178), as Administration › Scanners shows it. */
+export interface ScannerStatus {
+  version?: string
+  scanner?: string | null
+  feeder?: string | null
+  armed?: boolean | null
+  identity?: string | null
+  scanning?: boolean
+  pending?: number
+  hold?: number
+  incomplete?: number
+  verified?: number
+  last_scan_at?: string | null
+  last_error?: string | null
+}
+export interface Scanner {
+  id: string
+  label: string
+  address: string
+  device_uuid: string
+  make_model: string | null
+  account: string
+  folder: string
+  resolution: number
+  color_mode: 'RGB24' | 'Grayscale8'
+  ocr_languages: string
+  naming: 'account' | 'off'
+  state: 'active' | 'paused' | 'disabled'
+  paused_until: string | null
+  worker_online: boolean
+  status: ScannerStatus | null
+  status_at: string | null
+  created: string
+}
+/** The scanner integration (D-188): the administrator's switch and the health of its two services. */
+export interface ScannerService {
+  enabled: boolean
+  changed_by: string | null
+  changed_at: string | null
+  worker: { online: boolean; version: string | null; seen_at: string | null }
+  ocr: { online: boolean }
+}
+/** What a probe of an address (or a discovery) found about a device. */
+export interface ScannerDevice {
+  address: string
+  uuid: string
+  make_model: string
+  feeder: boolean
+  duplex: boolean
+  resolutions: number[]
+  color_modes: string[]
+  tls_sha256: string | null
+}
+export interface ScannerTask {
+  id: string
+  kind: 'discover' | 'probe' | 'test'
+  state: 'pending' | 'running' | 'done' | 'failed'
+  result: Record<string, unknown> | null
+}
+
+/** GET apps: the launcher, and Settings > Applications for members (D-189). */
+export interface LauncherApps {
+  apps: { id: AppId; name: string; path: string; enabled: boolean; on?: boolean }[]
+  admins?: string[]
+}
+
+/** GET admin/apps (D-189). */
+export interface AdminApp {
+  id: AppId
+  name: string
+  path: string
+  enabled: boolean
+  changed_by: string | null
+  changed_at: string | null
+  members: number
+  items: number | null
+}
+
+// --- Basket, Agenda, Tempo (D-190) -------------------------------------------------------------------------
+export interface Person { id: string; name: string; initials: string; me?: boolean }
+// An account the shared recipient picker offers (D-193).
+export interface Recipient extends Person { email: string }
+export type ShareRole = 'viewer' | 'editor'
+export interface Member extends Person { role: ShareRole }
+export type ItemRole = 'owner' | ShareRole
+
+export interface BasketList {
+  id: string
+  name: string
+  role: ItemRole
+  owner: Person | null
+  members: Member[]
+  remaining: number
+  purchased: number
+  shopping: { person: Person | null; since: string } | null
+  updated_at: string
+  seq: number
+}
+export interface BasketItem {
+  id: string
+  name: string
+  quantity: number | null
+  unit: 'g' | 'kg' | 'l' | 'cl' | 'ml' | 'pc' | null
+  note: string | null
+  purchased: boolean
+  purchased_by: Person | null
+  purchased_at: string | null
+  added_by: Person | null
+  created_at: string
+  updated_at: string
+  seq: number
+  deleted: false
+  /** Client state of a change not yet confirmed by the server. */
+  state?: 'pending' | 'failed'
+}
+export type BasketItemOrTombstone = BasketItem | { id: string; deleted: true; seq: number }
+export interface BasketDetail { list: BasketList; items: BasketItemOrTombstone[]; full: boolean; seq: number }
+
+export interface AgendaEvent {
+  id: string
+  title: string
+  location: string | null
+  notes: string | null
+  all_day: boolean
+  start_at: string
+  end_at: string
+  start_local: string
+  end_local: string
+  start_date: string | null
+  end_date: string | null
+  time_zone: string
+  reminders: number[]
+  role: ItemRole
+  owner: Person | null
+  people: Member[]
+  updated_at: string
+  seq: number
+  /** Smart Scan (D-192): saved before it was complete; no day or time yet (start fields null), no reminders. */
+  draft?: boolean
+  /** A Drive document linked to it, as this viewer can see it. */
+  document?: LinkedDocument | null
+}
+export interface AgendaConflict { id: string; title: string | null; start_at: string; end_at: string }
+
+export interface TempoDone { occurrence: string; status: 'done' | 'paid'; at: string; by: Person | null }
+export interface TempoItem {
+  id: string
+  title: string
+  notes: string | null
+  amount: number | null
+  currency: string | null
+  /** Null for a draft without a date yet (D-192). */
+  anchor: string | null
+  repeat: { freq: 'daily' | 'weekly' | 'monthly' | 'yearly'; interval: number; until: string | null } | null
+  occurrence: string | null
+  due: string | null
+  snoozed: boolean
+  days_left: number | null
+  finished: boolean
+  last: TempoDone | null
+  remind_days: number[]
+  remind_time: string
+  time_zone: string
+  role: ItemRole
+  owner: Person | null
+  people: Member[]
+  updated_at: string
+  seq: number
+  history?: TempoDone[]
+  draft?: boolean
+  document?: LinkedDocument | null
 }

@@ -83,6 +83,14 @@ class TestNotifications(IntegrationTestCase):
 		self.assertFalse(body["categories"]["sharing"])
 		self.assertTrue(body["categories"]["security"])
 		self.assertEqual(body["always_on"], ["security"])
+		# Only categories that can receive something are offered (memories and server have no kinds yet).
+		self.assertEqual(body["available"], notifications.available_categories(self.user))
+		self.assertNotIn("lists", body["available"])  # Basket is not part of this account (D-190)
+		self.assertIn("processing", body["available"])
+		self.assertNotIn("memories", body["available"])
+		self.assertEqual(
+			call("GET", "notifications/preferences", as_user=self.user)[1]["available"], body["available"]
+		)
 		self.assertIsNone(notifications.notify(self.user, "lens.album.shared", {"owner": "A", "album": "B"}))
 		self.assertIsNotNone(notifications.notify(self.user, "security.password.changed"))
 
@@ -147,6 +155,11 @@ class TestNotifications(IntegrationTestCase):
 		self.assertIsInstance(body["storage_ready"], bool)
 		self.assertIsInstance(body["counters"], dict)
 		self.assertTrue(all(isinstance(v, int) for v in body["counters"].values()))
+		# Failures are reported apart: they are not work in progress.
+		self.assertIsInstance(body["problems"], dict)
+		self.assertFalse([k for k in body["counters"] if k.endswith("_failed")])
+		if "cloudy_lens" in frappe.get_installed_apps():
+			self.assertEqual(body["problems"].get("lens_failed"), 0)
 
 
 class TestAccountDeletion(IntegrationTestCase):

@@ -54,7 +54,7 @@ async function save() {
   <div class="flex flex-col gap-3">
     <div class="flex items-center gap-3">
       <div class="min-w-0 flex-1">
-        <p class="truncate font-medium text-(--ui-text-highlighted)">{{ name }}</p>
+        <p class="truncate font-medium text-(--ui-text-highlighted)"><bdi>{{ name }}</bdi></p>
         <p v-if="item.size" class="text-xs text-(--ui-text-muted)">{{ f.bytes(item.size) }}</p>
       </div>
       <UButton v-if="item.live_play" size="sm" color="neutral" variant="outline" icon="i-lucide-circle-play" :aria-pressed="live" @click="live = !live">{{ $t('lens.viewer.live') }}</UButton>

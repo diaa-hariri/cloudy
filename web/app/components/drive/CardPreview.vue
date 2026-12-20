@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import type { DriveNode } from '~/utils/types'
-import { fileKind, KIND_ICON, KIND_TINT, toneStyle, type Tone } from '~/utils/files'
+import { DEFAULT_FOLDER_TONE, fileKind, KIND_ICON, KIND_TINT, toneStyle, type Tone } from '~/utils/files'
 
 // The preview area of a Drive card (design 40/41): a photo or video frame when the server made one, a
 // folder on its colour, a sheet for spreadsheets, a page for other documents, otherwise the kind's icon.
 const props = defineProps<{ node: DriveNode }>()
 const kind = computed(() => fileKind(props.node))
-const tone = computed<Tone>(() => (kind.value === 'folder' ? (props.node.color as Tone) || 'ok' : KIND_TINT[kind.value]))
+const tone = computed<Tone>(() => (kind.value === 'folder' ? (props.node.color as Tone) || DEFAULT_FOLDER_TONE : KIND_TINT[kind.value]))
 const page = computed(() => ['pdf', 'document', 'text', 'code', 'slides'].includes(kind.value))
 </script>
 

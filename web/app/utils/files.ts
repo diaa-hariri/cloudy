@@ -38,6 +38,9 @@ export const KIND_ICON: Record<FileKind, string> = {
 
 // Design tint per kind (prototype DT map): a tinted tile with the matching foreground, from the tokens.
 export type Tone = 'ok' | 'info' | 'vio' | 'mem' | 'err' | 'gray'
+// Folder colours, in the pickers' order; a folder without one is green on every client (D-114).
+export const FOLDER_TONES: Tone[] = ['ok', 'info', 'vio', 'mem', 'err', 'gray']
+export const DEFAULT_FOLDER_TONE: Tone = 'ok'
 export const KIND_TINT: Record<FileKind, Tone> = {
   folder: 'ok',
   image: 'vio',

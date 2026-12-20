@@ -1,8 +1,10 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"mime"
 	"net/http"
 	"os"
@@ -56,12 +58,17 @@ func (s *Service) serveDownload(w http.ResponseWriter, r *http.Request) {
 		writeTusError(w, store.StorageProblem(err))
 		return
 	}
-	path, err := s.objects.Path(t.Key)
+	path, err := s.objects.Resolve(t.Key, t.Path)
 	if err != nil {
 		problem(w, 404, "not_found", "Not found")
 		return
 	}
 	f, err := os.Open(path)
+	if err != nil && errors.Is(err, fs.ErrNotExist) { // moved after the link was issued (relocation)
+		if p, lerr := s.locate(r.Context(), t.Key); lerr == nil {
+			f, err = os.Open(p)
+		}
+	}
 	if err != nil {
 		s.log.Error("object_missing", "object_key", t.Key)
 		problem(w, 404, "not_found", "Not found")
@@ -91,6 +98,17 @@ func (s *Service) serveDownload(w http.ResponseWriter, r *http.Request) {
 	cw := &countingWriter{ResponseWriter: w}
 	http.ServeContent(cw, r, "", fi.ModTime(), f) // Range, If-Range, multipart ranges, 206/416
 	s.stats.BytesServed.Add(cw.n)
+}
+
+// locate asks Cloudy Core for the current recorded name of a live object.
+func (s *Service) locate(ctx context.Context, key string) (string, error) {
+	var out struct {
+		Path string `json:"path"`
+	}
+	if err := s.core.Call(ctx, "internal/storage/locate", map[string]any{"key": key}, &out); err != nil {
+		return "", err
+	}
+	return s.objects.Resolve(key, out.Path)
 }
 
 // safeName keeps a display name usable in Content-Disposition without path or control characters.

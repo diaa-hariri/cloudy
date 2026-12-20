@@ -14,9 +14,10 @@ import (
 )
 
 type intentResult struct {
-	BlobID    string `json:"blob_id"`
-	ObjectKey string `json:"object_key"`
-	Dedup     bool   `json:"dedup"`
+	BlobID     string `json:"blob_id"`
+	ObjectKey  string `json:"object_key"`
+	ObjectPath string `json:"object_path"`
+	Dedup      bool   `json:"dedup"`
 }
 
 type commitResult struct {
@@ -82,8 +83,8 @@ func (s *Service) finalize(ctx context.Context, id string) (store.Finalized, *ha
 	staged := s.store.DataPath(id)
 	if intent.Dedup {
 		s.stats.Deduplicated.Add(1)
-	} else if err := s.objects.Place(staged, intent.ObjectKey); err != nil {
-		if !s.objectIntact(intent.ObjectKey, prog.Info.Size, sum) { // not a resumed, already placed object
+	} else if err := s.objects.Place(staged, intent.ObjectKey, intent.ObjectPath); err != nil {
+		if !s.objectIntact(intent.ObjectKey, intent.ObjectPath, prog.Info.Size, sum) { // not a resumed, already placed object
 			return fail(store.StorageProblem(err))
 		}
 	}
@@ -95,7 +96,7 @@ func (s *Service) finalize(ctx context.Context, id string) (store.Finalized, *ha
 			// Authorisation was lost (device or account revoked) between upload and commit: nothing
 			// is committed; the bytes go to quarantine, never to an object that could be served.
 			if !intent.Dedup {
-				_ = s.objects.Quarantine(intent.ObjectKey, "refused")
+				_ = s.objects.Quarantine(intent.ObjectKey, intent.ObjectPath, "refused")
 			}
 			return fail(s.rejectUpload(ctx, id, "refused", s.authProblem(err)))
 		}
@@ -116,8 +117,8 @@ func (s *Service) finalize(ctx context.Context, id string) (store.Finalized, *ha
 }
 
 // objectIntact reports whether a placed object already holds exactly the expected bytes.
-func (s *Service) objectIntact(key string, size int64, sum string) bool {
-	p, err := s.objects.Path(key)
+func (s *Service) objectIntact(key, rel string, size int64, sum string) bool {
+	p, err := s.objects.Resolve(key, rel)
 	if err != nil {
 		return false
 	}

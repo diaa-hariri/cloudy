@@ -76,7 +76,7 @@ func (w *Worker) makeTile(ctx context.Context, job Job, final, preview string) e
 	defer os.RemoveAll(work)
 	out := filepath.Join(work, "tile.webp")
 	size := fmt.Sprintf("%dx%d", TileMaxWidth, TileHeight)
-	if _, err := w.Run(ctx, "vipsthumbnail", preview, "--size", size, "-o", out+"[Q=74,strip]"); err != nil {
+	if _, err := w.Run(ctx, "vipsthumbnail", w.imageArgs(ctx, preview, out, 74, "--size", size)...); err != nil {
 		return err
 	}
 	if fi, err := os.Stat(out); err != nil || fi.Size() == 0 {
@@ -118,6 +118,32 @@ func placeholder(tile string) (string, error) {
 	hash := base64.StdEncoding.EncodeToString(thumbhash.EncodeImage(img))
 	if len(hash) > MaxPlaceholder {
 		return "", errors.New("placeholder too long")
+	}
+	return hash, nil
+}
+
+// Recolour makes the preview, square thumbnail and tile of a photo again from its original, as derive does
+// from contract 10 (colour profile kept), and returns the new tile's ThumbHash. Used once for photos
+// processed before contract 10 (D-181); the photo's metadata, faces and other analyses are not touched, and
+// each file is replaced atomically, so the gallery shows the earlier images until the new ones are in place.
+func (w *Worker) Recolour(ctx context.Context, job Job) (string, error) {
+	if job.Kind != "image" {
+		return "", errUnsupported
+	}
+	if _, err := w.Process(ctx, job); err != nil {
+		return "", err
+	}
+	final, err := w.Objects.DerivedDir(job.Key)
+	if err != nil {
+		return "", err
+	}
+	if err := w.makeTile(ctx, job, final, filepath.Join(final, "preview.webp")); err != nil {
+		return "", err
+	}
+	hash, err := placeholder(filepath.Join(final, "tile.webp"))
+	if err != nil {
+		w.Log.Warn("placeholder_failed", "job", job.ID, "error", err.Error())
+		return "", nil
 	}
 	return hash, nil
 }

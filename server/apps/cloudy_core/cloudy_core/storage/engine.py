@@ -34,7 +34,7 @@ from frappe.utils import add_to_date, cint, get_datetime, now_datetime
 from cloudy_core import audit
 from cloudy_core.api.router import ApiError
 from cloudy_core.settings import get_settings
-from cloudy_core.storage import VOLUME, volume_state
+from cloudy_core.storage import VOLUME, layout, relocate, volume_state
 from cloudy_core.timeutil import to_system
 
 GB = 1_000_000_000
@@ -88,11 +88,75 @@ def _lock(doctype: str, name: str, fields: str = "name") -> dict | None:
 	return rows[0] if rows else None
 
 
+ACCOUNT_FIELDS = "name, user, quota_bytes, used_bytes, session_epoch"
+
+
 def _lock_account(user: str) -> dict:
 	from cloudy_core.identity.accounts import get_account
 
 	account = get_account(user)  # created on first use (outside the lock is fine: unique on user)
-	return _lock("Cloudy Account", account.name, "name, user, quota_bytes, used_bytes, session_epoch")
+	return _lock("Cloudy Account", account.name, ACCOUNT_FIELDS)
+
+
+def _lock_owner(user: str | None) -> dict | None:
+	"""Lock a Blob owner's account for the collector, keeping the lock order (account, then Blob).
+
+	Unlike _lock_account it never creates an account for a user that no longer exists: an erased
+	account's files (account_deletion.purge deletes the User and its account after dropping the
+	references) are still collected, with no usage left to adjust. Creating one failed the Link
+	validation and stopped every GC pass (storage review of 2026-12-12)."""
+	name = frappe.db.get_value("Cloudy Account", {"user": user}) if user else None
+	if name:
+		return _lock("Cloudy Account", name, ACCOUNT_FIELDS)
+	if user and frappe.db.exists("User", user):
+		return _lock_account(user)
+	return None
+
+
+def _isolated(step):
+	"""Run one collector item in a savepoint: (result, None), or (None, (error, traceback)).
+
+	A concurrency conflict still retries the whole transaction (`transactional`). Any other failure
+	undoes this item only, with the audit events it queued, so one bad record cannot block the
+	others."""
+	queue = getattr(frappe.local, "cloudy_audit_queue", None)
+	queued = len(queue) if queue is not None else 0
+	frappe.db.savepoint("cloudy_gc_item")
+	try:
+		return step(), None
+	except Exception as e:
+		code = getattr(getattr(e, "__cause__", None) or e, "args", (None,))[0]
+		if code in RETRY_ERRORS:
+			raise
+		trace = frappe.get_traceback()
+		frappe.db.rollback(save_point="cloudy_gc_item")
+		if queue is not None:
+			del queue[queued:]
+		return None, (e, trace)
+
+
+def _item_failed(stage: str, name: str, failure) -> None:
+	"""Record a collector item that failed and move it behind the others. A candidate waits a new
+	grace period; a released file counts one more attempt (claims are ordered by attempts)."""
+	error, trace = failure
+	message = f"{type(error).__name__}: {error}"[:500]
+	if stage == "candidate":
+		frappe.db.sql(
+			"update `tabCloudy Blob` set gc_marked_at = %s where name = %s and state = 'gc_candidate'",
+			(now_datetime(), name),
+		)
+	else:
+		frappe.db.sql(
+			"""update `tabCloudy Blob` set release_attempts = release_attempts + 1, release_error = %s
+			where name = %s and state = 'releasing'""",
+			(message, name),
+		)
+	frappe.log_error(
+		title="Cloudy GC item failed", message=trace, reference_doctype="Cloudy Blob", reference_name=name
+	)
+	audit.record(
+		"storage.gc_item_failed", outcome="failure", subject=name, stage=stage, error=type(error).__name__
+	)
 
 
 def quota_for(account: dict) -> int:
@@ -123,9 +187,97 @@ def usage(user: str) -> dict:
 		"quota_bytes": quota or None,
 		"used_bytes": cint(account.used_bytes),
 		"reserved_bytes": _active_reserved("user", user),
-		"by_app": usage_by_app(user),
+		"by_app": cached_usage_by_app(user),
 		"cleanup": pending_cleanup(user),
 	}
+
+
+def summary(user: str, usage_now: dict, admin: bool) -> dict:
+	"""Storage summary v2 (feature `storage_summary_v2`): one consistent answer for the web and the apps.
+
+	- `account`: what the account stores (`used_bytes`, each stored file once, as the quota counts it), what its
+	  items add up to before deduplication (`logical_bytes`) and the difference (`saved_bytes`), the quota, and
+	  `available_bytes`: what the account can still add, the smaller of what its quota leaves and what the
+	  server can still accept (free space above Cloudy's reserve floor, less uploads in progress). `limited_by`
+	  says which of the two applies. The server's own figures are not part of it.
+	- `server` (administrators only): each storage volume as the filesystem reports it (capacity, in use,
+	  reserved for the system, available), Cloudy's reserve floor, the originals Cloudy stores on it, and the
+	  rest (previews, backups kept on the same disk, other files). Backup disks are never counted as space for
+	  Cloudy's files."""
+	by_app = usage_now["by_app"]
+	used = cint(usage_now["used_bytes"])
+	reserved = cint(usage_now["reserved_bytes"])
+	quota = cint(usage_now["quota_bytes"])
+	v = volume_state()
+	server_room = 0
+	if v["writable"]:
+		server_room = max(
+			0, cint(v.get("free_bytes")) - cint(v.get("floor_bytes")) - _active_reserved("volume", VOLUME)
+		)
+	quota_room = max(0, quota - used - reserved) if quota else None
+	limited_by = "quota" if quota_room is not None and quota_room <= server_room else "server"
+	available = quota_room if limited_by == "quota" else server_room
+	unavailable = bool(by_app.get("unavailable"))
+	logical = by_app.get("logical") or {}
+	logical_total = sum(logical.values()) + cint(by_app.get("other"))
+	account = {
+		"used_bytes": used,
+		"reserved_bytes": reserved,
+		"quota_bytes": quota or None,
+		"available_bytes": available,
+		"limited_by": limited_by,
+		"storage_writable": bool(v["writable"]),
+		"logical_bytes": None if unavailable else max(logical_total, used),
+		"saved_bytes": None if unavailable else max(0, logical_total - used),
+		"apps": {
+			app: {
+				"stored_bytes": cint(by_app.get(app)),
+				"logical_bytes": None if unavailable else cint(logical.get(app)),
+				"trash_bytes": cint((by_app.get("trash") or {}).get(app)),
+			}
+			for app in ("lens", "drive")
+		},
+		"other_bytes": cint(by_app.get("other")),
+		"split_available": not unavailable,
+	}
+	out = {"version": 2, "account": account}
+	if admin:
+		out["server"] = server_storage()
+	return out
+
+
+def server_storage() -> dict:
+	"""Server-wide storage for administrators: volumes as the filesystem reports them and Cloudy's share."""
+	v = volume_state()
+	originals = cint(
+		frappe.db.sql(
+			"""select coalesce(sum(size), 0) from `tabCloudy Blob`
+			where state in ('committed', 'gc_candidate', 'pending', 'releasing', 'quarantining')"""
+		)[0][0]
+	)
+	total, used, fs_reserved = (
+		cint(v.get("total_bytes")),
+		cint(v.get("used_bytes")),
+		cint(v.get("fs_reserved_bytes")),
+	)
+	reported = bool(v["ready"]) and total > 0 and used > 0
+	volume = {
+		"id": VOLUME,
+		"role": "primary",
+		"ready": bool(v["ready"]),
+		"writable": bool(v["writable"]),
+		"total_bytes": total or None,
+		"used_bytes": used if reported else None,
+		"fs_reserved_bytes": fs_reserved if reported else None,
+		"available_bytes": cint(v.get("free_bytes")) if v["ready"] else None,
+		"floor_bytes": cint(v.get("floor_bytes")),
+		"uploads_reserved_bytes": _active_reserved("volume", VOLUME),
+		"originals_bytes": originals,
+		# Everything else on the volume: previews and playback copies, backups kept on the same disk, the
+		# filesystem's own metadata and any other files.
+		"other_bytes": max(0, used - originals) if reported else None,
+	}
+	return {"volumes": [volume], "backup_disk": {"configured": False, "counted_as_space": False}}
 
 
 def pending_cleanup(user: str) -> dict:
@@ -162,6 +314,68 @@ def pending_cleanup(user: str) -> dict:
 	}
 
 
+USAGE_CACHE_SECONDS = 60
+USAGE_STATEMENT_SECONDS = 20
+
+
+def _usage_key(user: str) -> str:
+	return f"cloudy:usage-by-app:{user}"
+
+
+def usage_changed(user: str) -> None:
+	"""The account's stored files or their place changed (a reference added or removed, a file released,
+	an app's trash moved): its next storage answer computes the split again. Dropped now and once more
+	after the commit, so a request that read the old rows meanwhile cannot keep them cached. Changes made
+	by the collector in the background show within USAGE_CACHE_SECONDS."""
+	key = _usage_key(user)
+	frappe.cache.delete_value(key)
+	frappe.db.after_commit.add(lambda: frappe.cache.delete_value(key))
+
+
+def unavailable_usage_by_app() -> dict:
+	"""The split's shape with no figures, marked `unavailable`: clients that require the object (the iPhone
+	app of build 92 cannot decode a storage answer without it) still load; they show no split."""
+	return {
+		"lens": 0,
+		"drive": 0,
+		"other": 0,
+		"trash": {"lens": 0, "drive": 0},
+		"kinds": {"lens": {"photos": 0, "videos": 0}, "drive": {"documents": 0, "media": 0}},
+		"unavailable": True,
+	}
+
+
+def cached_usage_by_app(user: str) -> dict:
+	"""usage_by_app, computed at most once a minute per account and never twice at the same time (D-166):
+	pages ask for it on every navigation and tab switch, on several devices. While one request computes it,
+	the others answer with the last result (or wait a few seconds for the first one). `used_bytes` and the
+	quota stay live; only this split can be up to a minute old. The split never fails the storage answer:
+	without a result in time it is the last one computed (kept a day), else `unavailable_usage_by_app`."""
+	key = _usage_key(user)
+	cached = frappe.cache.get_value(key)
+	if cached and time.time() - cached["at"] < USAGE_CACHE_SECONDS:
+		return cached["value"]
+	stale = cached["value"] if cached else unavailable_usage_by_app()
+	lock = frappe.cache.make_key(f"cloudy:usage-by-app-lock:{user}")
+	if not frappe.cache.set(lock, 1, nx=True, ex=USAGE_STATEMENT_SECONDS + 5):
+		if cached:
+			return stale
+		for _ in range(20):  # the first computation for this account is under way
+			time.sleep(0.25)
+			if fresh := frappe.cache.get_value(key):
+				return fresh["value"]
+		return stale
+	try:
+		value = usage_by_app(user)
+	except Exception:
+		frappe.log_error(title="Cloudy storage split failed")
+		return stale
+	finally:
+		frappe.cache.delete(lock)
+	frappe.cache.set_value(key, {"at": time.time(), "value": value}, expires_in_sec=86400)
+	return value
+
+
 def usage_by_app(user: str) -> dict:
 	"""The account's stored bytes split by app, from the same rows `used_bytes` counts (each stored
 	file once). A file belongs to the app that uses it outside the trash (Lens first), otherwise to
@@ -175,8 +389,11 @@ def usage_by_app(user: str) -> dict:
 		if trashed
 		else "left join (select null as ref) t on 1 = 0"
 	)
+	# Bounded on the server: a statement over the limit is stopped by MariaDB (the caller keeps its
+	# last result) instead of running on after the client has gone.
 	rows = frappe.db.sql(
-		f"""select x.owner_app, x.kind, coalesce(sum(x.size), 0) from (
+		f"""set statement max_statement_time = {USAGE_STATEMENT_SECONDS} for
+		select x.owner_app, x.kind, coalesce(sum(x.size), 0) from (
 			select b.size,
 				case
 					when max(r.app = 'lens' and t.ref is null) then 'lens'
@@ -208,6 +425,14 @@ def usage_by_app(user: str) -> dict:
 			kinds["lens"]["videos" if kind == "video" else "photos"] += size
 		elif owner_app == "drive":
 			kinds["drive"]["documents" if kind == "document" else "media"] += size
+	logical = {}
+	for hook in frappe.get_hooks("cloudy_logical_usage"):
+		app, query = frappe.get_attr(hook)()
+		logical[app] = cint(
+			frappe.db.sql(
+				f"set statement max_statement_time = {USAGE_STATEMENT_SECONDS} for {query}", {"user": user}
+			)[0][0]
+		)
 	return {
 		# Each app's share includes its trash (trash counts until it is emptied or expires).
 		"lens": total["lens"] + total["lens_trash"],
@@ -215,6 +440,8 @@ def usage_by_app(user: str) -> dict:
 		"other": total["other"],
 		"trash": {"lens": total["lens_trash"], "drive": total["drive_trash"]},
 		"kinds": kinds,
+		# What each app's items add up to before deduplication (Drive: every version), for the summary.
+		"logical": logical,
 	}
 
 
@@ -228,6 +455,7 @@ def recount_usage(user: str, reason: str = "check") -> dict:
 
 def _recount_usage(user: str, reason: str) -> dict:
 	"""recount_usage inside the caller's transaction (account provisioning)."""
+	usage_changed(user)
 	account = _lock_account(user)
 	actual = cint(
 		frappe.db.sql(
@@ -278,6 +506,11 @@ def upload_problem(session: dict) -> str | None:
 		return "upload_revoked"
 	if cint(r.session_epoch) != cint(session.get("epoch")):
 		return "upload_revoked"
+	if session["app"] == "scan":
+		# Smart Scan's temporary files (D-192): allowed while the person can use Agenda, Tempo or Drive.
+		from cloudy_core.docintel import service
+
+		return None if service.destinations(session["user"]) else "upload_revoked"
 	from cloudy_core.apps import app_role
 
 	if app_role(session["app"]) not in frappe.get_roles(session["user"]):
@@ -319,6 +552,9 @@ def _refuse(status: int, code: str, title: str):
 	raise ApiError(status, code, title)
 
 
+# Upload sessions counted against the parallel-uploads cap (N-035).
+LIVE_TICKET_MINUTES = 2
+LIVE_UPLOAD_MINUTES = 5
 SESSION_FIELDS = "name, user, device, epoch, app, filename, content_type, size, sha256, state, reservation, ticket_expires_at, last_activity_at, blob, ref"
 
 
@@ -372,10 +608,20 @@ def create_upload(
 		if ref:
 			return {"deduplicated": True, "ref": ref}
 
+	# The cap limits uploads in progress, not reservations: a ticket a client never used (its answer was lost
+	# when the app went to the background) or an open upload left idle no longer blocks new ones. Both stay
+	# valid (resumable, reserved) until they expire. Open uploads report activity at most once a minute.
+	now = now_datetime()
 	active = cint(
 		frappe.db.sql(
-			"select count(*) from `tabCloudy Upload Session` where user = %s and state in ('ticketed', 'open') for update",
-			user,
+			"""select count(*) from `tabCloudy Upload Session` where user = %s and (
+				(state = 'ticketed' and creation >= %s) or (state = 'open' and last_activity_at >= %s)
+			) for update""",
+			(
+				user,
+				add_to_date(now, minutes=-LIVE_TICKET_MINUTES),
+				add_to_date(now, minutes=-LIVE_UPLOAD_MINUTES),
+			),
 		)[0][0]
 	)
 	if active >= cint(settings.max_parallel_uploads):
@@ -510,6 +756,7 @@ def _add_ref(blob: dict, user: str, app: str, filename, content_type, source: st
 		}
 	).insert(ignore_permissions=True)
 	_recount(blob["name"])
+	usage_changed(user)
 	from cloudy_core.storage import media
 
 	object_key = blob.get("object_key") or frappe.db.get_value("Cloudy Blob", blob["name"], "object_key")
@@ -582,6 +829,7 @@ def drop_ref(user: str, ref_id: str, release: bool = False) -> None:
 	if not blob:
 		raise ApiError(404, "not_found", "Not found")
 	frappe.db.delete("Cloudy Object Ref", ref.name)
+	usage_changed(user)
 	count = _recount(ref.blob)
 	audit.record("storage.ref_deleted", subject=ref.name, app=ref.app)
 	if release and not count and blob["user"] == user:
@@ -604,6 +852,7 @@ def _release_blob(blob: dict) -> None:
 		(cint(blob["size"]), blob["user"]),
 	)
 	audit.record("storage.released", subject=blob["name"], size=cint(blob["size"]))
+	usage_changed(blob["user"])
 
 
 @transactional
@@ -617,7 +866,7 @@ def release_unreferenced(user: str | None = None, limit: int = 1000) -> dict:
 		filters.append(["user", "=", user])
 	released, kept, size = 0, 0, 0
 	for row in frappe.get_all("Cloudy Blob", filters=filters, fields=["name", "user"], limit=limit):
-		_lock_account(row.user)
+		_lock_owner(row.user)
 		blob = _lock("Cloudy Blob", row.name, "name, user, size, state")
 		if not blob or blob["state"] != "gc_candidate":
 			continue
@@ -713,9 +962,14 @@ def intent(upload_id: str, size: int, sha256: str, server_hashed: bool) -> dict:
 	session = _lock_session(upload_id)
 	if session["blob"]:
 		blob = frappe.db.get_value(
-			"Cloudy Blob", session["blob"], ["name", "object_key", "upload"], as_dict=True
+			"Cloudy Blob", session["blob"], ["name", "object_key", "upload", "storage_path"], as_dict=True
 		)
-		return {"blob_id": blob.name, "object_key": blob.object_key, "dedup": blob.upload != upload_id}
+		return {
+			"blob_id": blob.name,
+			"object_key": blob.object_key,
+			"object_path": layout.effective(blob.object_key, blob.storage_path),
+			"dedup": blob.upload != upload_id,
+		}
 	problem = upload_problem(session)
 	if problem:
 		_close_session(session, "revoked", problem)
@@ -723,7 +977,7 @@ def intent(upload_id: str, size: int, sha256: str, server_hashed: bool) -> dict:
 	if cint(size) != cint(session["size"]):
 		raise ApiError(400, "size_mismatch", "Size does not match the upload")
 	rows = frappe.db.sql(
-		"""select name, object_key from `tabCloudy Blob` where user = %s and sha256 = %s and size = %s
+		"""select name, object_key, storage_path from `tabCloudy Blob` where user = %s and sha256 = %s and size = %s
 		and state in ('committed', 'gc_candidate') limit 1 for update""",
 		(session["user"], sha256, size),
 		as_dict=True,
@@ -731,12 +985,21 @@ def intent(upload_id: str, size: int, sha256: str, server_hashed: bool) -> dict:
 	existing = rows[0] if rows else None
 	if existing:
 		frappe.db.set_value("Cloudy Upload Session", upload_id, "blob", existing.name)
-		return {"blob_id": existing.name, "object_key": existing.object_key, "dedup": True}
+		return {
+			"blob_id": existing.name,
+			"object_key": existing.object_key,
+			"object_path": layout.effective(existing.object_key, existing.storage_path),
+			"dedup": True,
+		}
+	key = str(uuid.uuid7())
 	blob = frappe.get_doc(
 		{
 			"doctype": "Cloudy Blob",
 			"user": session["user"],
-			"object_key": str(uuid.uuid7()),
+			"object_key": key,
+			"storage_path": layout.target_rel(
+				key, session["user"], session["content_type"], session["filename"], upload=upload_id
+			),
 			"size": size,
 			"sha256": sha256,
 			"state": "pending",
@@ -747,7 +1010,12 @@ def intent(upload_id: str, size: int, sha256: str, server_hashed: bool) -> dict:
 		}
 	).insert(ignore_permissions=True)
 	frappe.db.set_value("Cloudy Upload Session", upload_id, "blob", blob.name)
-	return {"blob_id": blob.name, "object_key": blob.object_key, "dedup": False}
+	return {
+		"blob_id": blob.name,
+		"object_key": blob.object_key,
+		"object_path": blob.storage_path,
+		"dedup": False,
+	}
 
 
 @transactional
@@ -779,6 +1047,20 @@ def commit(upload_id: str, blob_id: str, reconciled: bool = False) -> dict:
 	if blob["upload"] == upload_id:
 		if blob["state"] != "pending":
 			raise ApiError(409, "blob_unavailable", "Blob is not pending")
+		twin = _committed_twin(blob)
+		if twin:
+			# The same bytes, uploaded at the same time, were committed after this upload's intent (D-167):
+			# the reference goes to that file and this copy, never counted, is deleted by the collector.
+			frappe.db.set_value(
+				"Cloudy Blob",
+				blob_id,
+				{"state": "releasing", "released_at": now, "release_attempts": 0, "release_error": None},
+			)
+			frappe.db.set_value("Cloudy Upload Session", upload_id, "blob", twin)
+			audit.record("storage.dedup_late", subject=twin, redundant=blob_id, size=cint(blob["size"]))
+			blob_id = twin
+			blob = _lock("Cloudy Blob", twin, "name, state, size, sha256, upload, user")
+	if blob["upload"] == upload_id:
 		frappe.db.set_value("Cloudy Blob", blob_id, {"state": "committed", "committed_at": now})
 		frappe.db.set_value(
 			"Cloudy Account", account["name"], "used_bytes", cint(account["used_bytes"]) + cint(blob["size"])
@@ -814,6 +1096,18 @@ def commit(upload_id: str, blob_id: str, reconciled: bool = False) -> dict:
 	)
 	_notify_commit(session, account, cint(blob["size"]) if source == "upload" else 0)
 	return {"ref_id": ref.name, "blob_id": blob_id, "sha256": blob["sha256"]}
+
+
+def _committed_twin(blob: dict) -> str | None:
+	"""A live stored file of the same owner with the same bytes (SHA-256 verified by transfer, and size),
+	oldest first. The caller holds the owner's account lock, which serialises finalisations: of two
+	uploads of the same bytes, the second to commit finds the first."""
+	rows = frappe.db.sql(
+		"""select name from `tabCloudy Blob` where user = %s and sha256 = %s and size = %s and name <> %s
+		and state in ('committed', 'gc_candidate') order by committed_at, name limit 1 for update""",
+		(blob["user"], blob["sha256"], blob["size"], blob["name"]),
+	)
+	return rows[0][0] if rows else None
 
 
 QUOTA_WARNING_PERCENT = 90
@@ -891,7 +1185,7 @@ def pending_blobs() -> list[dict]:
 	rows = frappe.get_all(
 		"Cloudy Blob",
 		filters={"state": "pending"},
-		fields=["name", "upload", "object_key", "size", "sha256", "creation"],
+		fields=["name", "upload", "object_key", "storage_path", "size", "sha256", "creation"],
 		limit=500,
 	)
 	return [
@@ -899,6 +1193,7 @@ def pending_blobs() -> list[dict]:
 			"blob_id": r.name,
 			"upload_id": r.upload,
 			"object_key": r.object_key,
+			"object_path": layout.effective(r.object_key, r.storage_path),
 			"size": r.size,
 			"sha256": r.sha256,
 			"age_seconds": int((now - get_datetime(r.creation)).total_seconds()),
@@ -934,51 +1229,89 @@ def reconcile_objects(keys: list[str], started_at) -> dict:
 	return {"unknown": unknown, "missing": missing}
 
 
-GC_PAUSE_KEY = "cloudy:storage:gc_paused_until"
+GC_PAUSE_KEY = "cloudy:storage:gc_paused_until"  # legacy cache pause, read only to honour an old one
 
 
-def pause_gc(seconds: int) -> None:
-	"""Backups pause garbage collection so a snapshot never misses an object the dump references."""
-	frappe.cache.set_value(GC_PAUSE_KEY, time.time() + seconds, expires_in_sec=seconds)
+def pause_gc(seconds: int) -> dict:
+	"""Backups and maintenance stop the collector with a durable hold (storage/holds.py)."""
+	from cloudy_core.storage import holds
+
+	return holds.acquire("maintenance", seconds, name=holds.MAINTENANCE_HOLD, note="pause_gc")
 
 
 def resume_gc() -> None:
+	from cloudy_core.storage import holds
+
+	holds.release(holds.MAINTENANCE_HOLD)
 	frappe.cache.delete_value(GC_PAUSE_KEY)
+
+
+def gc_held() -> bool:
+	"""`cloudy_gc_hold` in site_config.json stops the collector durably: set before deploying a
+	collector change, removed once its backlog is approved."""
+	return bool(cint(frappe.conf.get("cloudy_gc_hold")))
 
 
 @transactional
 def gc_claim(limit: int) -> dict:
-	until = frappe.cache.get_value(GC_PAUSE_KEY)
-	if until and float(until) > time.time():
-		return {"quarantine": [], "purge": [], "paused": True}
+	from cloudy_core.storage import holds
+
+	idle = {"quarantine": [], "purge": [], "delete": [], "paused": True}
+	if gc_held():
+		return {**idle, "held": True}
+	if not holds.claim_lock():  # another claim is running
+		return idle
+	try:
+		until = frappe.cache.get_value(GC_PAUSE_KEY)
+		if holds.active() or (until and float(until) > time.time()):
+			return idle
+		return _gc_claim(limit)
+	finally:
+		holds.claim_unlock()
+
+
+def _gc_claim(limit: int) -> dict:
+	from cloudy_core.storage import holds
+
 	settings = get_settings()
 	grace = add_to_date(now_datetime(), hours=-cint(settings.gc_grace_hours))
-	quarantine = []
+	# Claims whose result never came back (transfer or Core restarted mid-batch) are handed out again;
+	# transfer reports a file it had already moved as quarantined (idempotent).
+	quarantine = [
+		{
+			"blob_id": r.name,
+			"object_key": r.object_key,
+			"object_path": layout.effective(r.object_key, r.storage_path),
+		}
+		for r in frappe.db.sql(
+			"""select name, object_key, storage_path from `tabCloudy Blob`
+			where state = 'quarantining' and modified < %s order by modified limit %s""",
+			(add_to_date(now_datetime(), minutes=-holds.CLAIM_TTL_MINUTES), limit),
+			as_dict=True,
+		)
+	]
+	if quarantine:  # in flight again: a hold waits for this batch like any other
+		frappe.db.sql(
+			"update `tabCloudy Blob` set modified = %s where name in %s and state = 'quarantining'",
+			(now_datetime(), tuple(q["blob_id"] for q in quarantine)),
+		)
 	for name in frappe.get_all(
 		"Cloudy Blob",
 		filters=[
 			["state", "=", "gc_candidate"],
 			["gc_marked_at", "is", "set"],
 			["gc_marked_at", "<=", grace],
+			["storage_prev", "is", "not set"],
 		],
 		pluck="name",
+		order_by="gc_marked_at asc, name asc",
 		limit=limit,
 	):
-		owner = frappe.db.get_value("Cloudy Blob", name, "user")
-		account = _lock_account(owner)
-		blob = _lock("Cloudy Blob", name, "name, state, size, object_key")
-		if not blob or blob["state"] != "gc_candidate":
-			continue
-		if _recount(name):  # a reference appeared after the candidate was marked: keep it (I-REF)
-			continue
-		frappe.db.set_value("Cloudy Blob", name, "state", "quarantining")
-		frappe.db.set_value(
-			"Cloudy Account",
-			account["name"],
-			"used_bytes",
-			max(0, cint(account["used_bytes"]) - cint(blob["size"])),
-		)
-		quarantine.append({"blob_id": name, "object_key": blob["object_key"]})
+		item, failure = _isolated(lambda name=name: _claim_candidate(name))
+		if failure:
+			_item_failed("candidate", name, failure)
+		elif item:
+			quarantine.append(item)
 	delete = _claim_released(limit)
 	retention = add_to_date(now_datetime(), days=-cint(settings.quarantine_retention_days))
 	purge = [
@@ -991,10 +1324,38 @@ def gc_claim(limit: int) -> dict:
 				["quarantined_at", "<=", retention],
 			],
 			fields=["name", "object_key"],
+			order_by="quarantined_at asc, name asc",
 			limit=limit,
 		)
 	]
 	return {"quarantine": quarantine, "purge": purge, "delete": delete, "paused": False}
+
+
+def _claim_candidate(name: str) -> dict | None:
+	"""Move one unreferenced Blob past its grace period to quarantine (the bytes stay recoverable
+	for `quarantine_retention_days`). Its owner's usage drops now; an erased owner has none."""
+	owner = frappe.db.get_value("Cloudy Blob", name, "user")
+	account = _lock_owner(owner)
+	blob = _lock("Cloudy Blob", name, "name, state, size, object_key, storage_path")
+	if not blob or blob["state"] != "gc_candidate":
+		return None
+	if relocate.busy_for_gc(name):  # being moved: collected once the move has finished
+		return None
+	if _recount(name):  # a reference appeared after the candidate was marked: keep it (I-REF)
+		return None
+	frappe.db.set_value("Cloudy Blob", name, "state", "quarantining")
+	if account:
+		frappe.db.set_value(
+			"Cloudy Account",
+			account["name"],
+			"used_bytes",
+			max(0, cint(account["used_bytes"]) - cint(blob["size"])),
+		)
+	return {
+		"blob_id": name,
+		"object_key": blob["object_key"],
+		"object_path": layout.effective(blob["object_key"], blob["storage_path"]),
+	}
 
 
 MEDIA_LEASES = (
@@ -1014,32 +1375,42 @@ def _claim_released(limit: int) -> list[dict]:
 	leased = " or ".join(f"m.`{c}` > %(now)s" for c in MEDIA_LEASES)
 	names = frappe.db.sql(
 		f"""select b.name from `tabCloudy Blob` b left join `tabCloudy Media Item` m on m.name = b.name
-		where b.state = 'releasing' and not coalesce({leased}, 0)
-		order by b.release_attempts, b.released_at limit %(limit)s""",
+		where b.state = 'releasing' and coalesce(b.storage_prev, '') = '' and not coalesce({leased}, 0)
+		order by b.release_attempts, b.released_at, b.name limit %(limit)s""",
 		{"now": now, "limit": cint(limit)},
 		pluck=True,
 	)
 	out = []
 	for name in names:
-		_lock_account(frappe.db.get_value("Cloudy Blob", name, "user"))  # lock order: account, then Blob
-		blob = _lock("Cloudy Blob", name, "name, user, state, size, object_key")
-		if not blob or blob["state"] != "releasing":
-			continue
-		if cint(
-			frappe.db.sql("select count(*) from `tabCloudy Object Ref` where `blob` = %s for update", name)[
-				0
-			][0]
-		):
-			frappe.db.set_value("Cloudy Blob", name, {"state": "gc_candidate", "released_at": None})
-			_recount(name)
-			frappe.db.sql(
-				"update `tabCloudy Account` set used_bytes = used_bytes + %s where user = %s",
-				(cint(blob["size"]), blob["user"]),
-			)
-			audit.record("storage.release_reverted", outcome="failure", subject=name)
-			continue
-		out.append({"blob_id": name, "object_key": blob["object_key"]})
+		item, failure = _isolated(lambda name=name: _claim_release(name))
+		if failure:
+			_item_failed("released", name, failure)
+		elif item:
+			out.append(item)
 	return out
+
+
+def _claim_release(name: str) -> dict | None:
+	_lock_owner(frappe.db.get_value("Cloudy Blob", name, "user"))  # lock order: account, then Blob
+	blob = _lock("Cloudy Blob", name, "name, user, state, size, object_key, storage_path")
+	if not blob or blob["state"] != "releasing" or relocate.busy_for_gc(name):
+		return None
+	if cint(
+		frappe.db.sql("select count(*) from `tabCloudy Object Ref` where `blob` = %s for update", name)[0][0]
+	):
+		frappe.db.set_value("Cloudy Blob", name, {"state": "gc_candidate", "released_at": None})
+		_recount(name)
+		frappe.db.sql(
+			"update `tabCloudy Account` set used_bytes = used_bytes + %s where user = %s",
+			(cint(blob["size"]), blob["user"]),
+		)
+		audit.record("storage.release_reverted", outcome="failure", subject=name)
+		return None
+	return {
+		"blob_id": name,
+		"object_key": blob["object_key"],
+		"object_path": layout.effective(blob["object_key"], blob["storage_path"]),
+	}
 
 
 @transactional
@@ -1113,6 +1484,9 @@ def report_volume(report: dict) -> None:
 		"total_bytes": cint(report.get("total_bytes")),
 		"free_bytes": cint(report.get("free_bytes")),
 		"floor_bytes": cint(report.get("floor_bytes")),
+		# Older transfer services do not send these; 0 then means "not reported".
+		"used_bytes": cint(report.get("used_bytes")),
+		"fs_reserved_bytes": cint(report.get("reserved_bytes")),
 		"checked_at": now_datetime(),
 	}
 	if frappe.db.exists("Cloudy Storage Volume", VOLUME):
@@ -1153,16 +1527,18 @@ def _session_live(device: str, user: str, tag: str) -> bool:
 	marker = frappe.db.get_value(
 		"Cloudy Device", {"name": device, "user": user, "status": "active"}, "session_hash"
 	)
-	if marker and marker.startswith("app:"):  # native app: its refresh-token family is still live
+	if marker and marker.startswith("app:"):
+		# Native app: the link's token family is still live. It is the app's own family or a companion
+		# family of the same device (the Files extension, oauth.companion), never another device's.
 		from cloudy_core.identity import oauth
 
-		return (
-			bool(tag)
-			and oauth.family_live(marker[4:])
-			and hmac.compare_digest(
-				hashlib.sha256(b"cloudy-link-session\n" + marker.encode()).hexdigest()[:32], tag
-			)
-		)
+		if not tag:
+			return False
+		for family in oauth.live_families(device):
+			digest = hashlib.sha256(b"cloudy-link-session\napp:" + family.encode()).hexdigest()[:32]
+			if hmac.compare_digest(digest, tag):
+				return True
+		return False
 	row = frappe.db.sql(
 		"""select d.session_hash from `tabCloudy Device` d join `tabSessions` s on s.sid = d.session_hash
 		where d.name = %s and d.user = %s and s.lastupdate > %s""",

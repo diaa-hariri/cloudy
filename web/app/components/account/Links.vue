@@ -14,7 +14,7 @@ async function load() {
 }
 onMounted(load)
 const shown = computed(() => (list.value ?? []).filter((l) => showRevoked.value || l.status !== 'revoked'))
-const where = (l: ShareLink) => (l.target_type === 'drive_node' ? 'Drive' : 'Lens')
+const where = (l: ShareLink) => t(l.target_type === 'drive_node' ? 'apps.drive.name' : 'apps.lens.name')
 const icon = (l: ShareLink) => (l.target_type === 'drive_node' ? 'i-lucide-folder' : l.target_type === 'lens_album' ? 'i-lucide-book-image' : 'i-lucide-image')
 async function copy(l: ShareLink) {
   if (!l.url) return
