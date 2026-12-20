@@ -6,7 +6,7 @@
 onnxruntime==1.32.0
 numpy==2.5.5
 opencv-python-headless==5.1.0.95
-tokenizers==0.23.3
+tokenizers==1.0.0
 pillow==13.0.0
 rapidocr[rtl]==3.10.0
 pyclipper==1.4.0
