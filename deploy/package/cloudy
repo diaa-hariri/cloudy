@@ -347,7 +347,8 @@ Cloudy $(version) is running.
   Data:           $DATA_DIR    storage: $STORAGE_DIR    backups: $BACKUP_DIR
   Next steps:     open the invitation link above, choose a password, then enrol two-factor
                   authentication (required for administrators). Add users in Administration.
-  Mobile apps:    in development; they will connect to $PUBLIC_URL
+  iPhone app:     sign in with $PUBLIC_URL
+  Scanners:       idle until enabled in Administration › Scanners
   Health check:   sudo ./cloudy doctor
 EOF
 }

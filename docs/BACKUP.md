@@ -44,6 +44,10 @@ administrator invitation needed), copy your storage files back (or use a `--stor
 `./cloudy restore`. This exact sequence (complete loss, fresh installation, restore) is part of every release's
 automated test.
 
+Not in backups: the push notification key (`$CLOUDY_DATA_DIR/apns`; keep your own copy of the `.p8` file safe,
+and run `sudo ./cloudy apns set ...` again on a new machine) and pages still waiting in the scanner spool volume
+(a scan is in Drive once it is verified there).
+
 ## Test your backups
 
 Restore to a spare machine or virtual machine from time to time. The hourly dumps are checked for completeness

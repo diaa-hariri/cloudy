@@ -31,8 +31,23 @@ The update:
 2. makes a backup (database dump, settings and secrets) in `$CLOUDY_BACKUP_DIR/snapshots`;
 3. keeps the previous package files in `releases/<old version>/`;
 4. installs the new package files (your `.env`, `secrets/` and data are untouched);
-5. downloads the new images, stops the application (the database keeps running), runs the database migrations,
-   starts everything and waits until Cloudy answers.
+5. downloads the new images, creates what the new release needs (folders, volumes), stops the application (the
+   database keeps running), installs new apps, runs the database migrations, starts everything and waits until
+   Cloudy answers.
+
+## Updating from 0.1.x to 1.1.0
+
+The same command, `sudo ./cloudy update cloudy-server-v1.1.0.tar.gz`, from 0.1.0 or 0.1.1. In addition to the
+steps above, it:
+
+- downloads the new `cloudy-scanner` image and creates the scanner services' spool volume
+  (`cloudy_scanner-spool`, owned by uid 1000); the scanner services start idle;
+- installs the new Basket, Agenda and Tempo apps on your site before the migrations;
+- raises the media service's memory limit to 2048m if `.env` still has the old default (1536m);
+- creates the empty push notification key folder `$CLOUDY_DATA_DIR/apns` (push stays off).
+
+Plan a little more downtime than usual: the migrations of this release are larger. Your `.env` settings are kept;
+new optional settings (scanner memory, for example) use their defaults until you add them from `.env.example`.
 
 Then run `sudo ./cloudy doctor`. Updates can take a few minutes of downtime.
 
@@ -47,7 +62,7 @@ Report the problem with the output of `./cloudy update` and `./cloudy logs` (see
 
 ## Version compatibility
 
-- Versions follow [Semantic Versioning](https://semver.org). During the 0.x preview, a minor version (0.2, 0.3)
-  may contain breaking changes; the release notes say so.
+- Versions follow [Semantic Versioning](https://semver.org). From 1.0 on, breaking changes need a new major
+  version; the release notes always state them. (During the 0.x preview a minor version could break.)
 - Each package names the oldest version it can update from (`UPGRADE-FROM`); skip no required intermediate release.
 - The API used by the web app and the mobile apps is versioned (`/api/cloudy/v1`); see [MOBILE.md](MOBILE.md).
