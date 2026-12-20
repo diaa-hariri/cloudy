@@ -184,6 +184,7 @@ def private_host(address: str) -> bool:
         return False
     for info in infos:
         ip = ipaddress.ip_address(info[4][0])
+        ip = getattr(ip, "ipv4_mapped", None) or ip  # ::ffff:a.b.c.d is checked as a.b.c.d
         if not (ip.is_private or ip.is_link_local) or ip.is_loopback or ip.is_multicast:
             return False
         if any(ip in net for net in METADATA_NETS):  # cloud instance metadata (IPv4 link-local, AWS's IPv6 endpoint)
