@@ -1,7 +1,7 @@
 # Installing Cloudy Server
 
-This guide installs Cloudy Server v0.1.1 from its release package on a Linux server. It takes about
-15 minutes, most of it downloading container images (about 4 GB).
+This guide installs Cloudy Server v1.1.0 from its release package on a Linux server. It takes about
+15 minutes, most of it downloading container images (about 5 GB).
 
 ## 1. Prerequisites
 
@@ -20,10 +20,10 @@ This guide installs Cloudy Server v0.1.1 from its release package on a Linux ser
 
 ```bash
 sudo mkdir -p /opt/cloudy && cd /opt/cloudy
-sudo curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v0.1.1/cloudy-server-v0.1.1.tar.gz
-sudo curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v0.1.1/cloudy-server-v0.1.1.tar.gz.sha256
-sha256sum -c cloudy-server-v0.1.1.tar.gz.sha256        # must print: OK
-sudo tar -xzf cloudy-server-v0.1.1.tar.gz && cd cloudy-server
+sudo curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.1.0/cloudy-server-v1.1.0.tar.gz
+sudo curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.1.0/cloudy-server-v1.1.0.tar.gz.sha256
+sha256sum -c cloudy-server-v1.1.0.tar.gz.sha256        # must print: OK
+sudo tar -xzf cloudy-server-v1.1.0.tar.gz && cd cloudy-server
 ```
 
 The package contains `compose.yaml`, `images.env` (the container images of this release, pinned by digest),
@@ -44,9 +44,10 @@ The installer:
    `.env.example` beforehand; values already in `.env` are not asked again);
 3. checks that the storage folder is on ext4 with enough free space, creates the folders with the right owners
    and marks the storage volume;
-4. generates the secrets once (database passwords, transfer keys) in `secrets/`, readable by root only;
-5. downloads the images, creates the database and the site, runs the migrations;
-6. starts every service, waits until Cloudy answers, and asks for the **first administrator's e-mail address**.
+4. downloads the images and creates the scanner services' spool volume (`cloudy_scanner-spool`);
+5. generates the secrets once (database passwords, transfer keys) in `secrets/`, readable by root only;
+6. creates the database and the site with its six apps, runs the migrations;
+7. starts every service, waits until Cloudy answers, and asks for the **first administrator's e-mail address**.
 
 At the end it prints a one-time **invitation link** for that administrator. Open it, choose a name and a
 password, then enrol **two-factor authentication** (an authenticator app): Cloudy requires it before giving
@@ -90,7 +91,10 @@ Then open your address in a browser, sign in, upload a photo in Lens and a file 
 - **Backups**: set up copies to another machine now. See [BACKUP.md](BACKUP.md).
 - **Optional features**: `sudo ./cloudy ml enable` (smart search and text in photos, needs about 3 GB more memory)
   and `sudo ./cloudy places` (offline place names). See [CONFIGURATION.md](CONFIGURATION.md).
-- **Mobile apps**: not released yet; when they are, sign in with your server's public address.
+- **Apps**: administrators choose which apps (Lens, Drive, Basket, Agenda, Tempo) are offered, in Administration.
+- **Network scanners**: the scanner services run idle until you turn the integration on in
+  **Administration › Scanners**; see [CONFIGURATION.md](CONFIGURATION.md#integrated-network-scanners).
+- **iPhone app**: sign in with your server's public address (HTTPS required).
 - **Updates**: [UPGRADE.md](UPGRADE.md).
 
 ## Uninstall

@@ -9,8 +9,9 @@ Cloudy is an independent, personal, non-commercial, self-hosted cloud. You insta
 machine you control; it keeps your photos, videos and documents in your own storage, with your own accounts,
 and nothing is sent to anyone else. There is no hosted Cloudy service and no subscription.
 
-> **Status: preview (v0.1.1).** A security maintenance release of the first public release (v0.1.0 users: update now, see the release notes). It is used and tested, but it is young software
-> maintained by one person: keep independent backups and expect changes between releases.
+> **Status: v1.1.0.** Basket, Agenda and Tempo join Lens and Drive; Smart Scan and integrated network scanners
+> (see the [release notes](docs/releases/v1.1.0.md)). Cloudy is used and tested, but it is maintained by one
+> person: keep independent backups.
 
 ![Cloudy Lens](docs/images/lens-photos-light-1440.webp)
 <sub>Screenshots with synthetic sample content, from the official website. Face recognition ("People") is not enabled in this release.</sub>
@@ -22,7 +23,14 @@ albums, favourites, archive, a locked folder, places on a map, sharing links, du
 smart search ("beach at sunset") and text recognition in photos, running on your server.
 
 **Cloudy Drive**: files and folders. Uploads and downloads of any size, previews of photos, videos, PDF and
-office documents, search, sharing links with expiry, trash and restore.
+office documents, search, sharing with people of your Cloudy and links with expiry, trash and restore. Files keep
+their original modification times. Network scanners can send their documents straight into Drive as searchable
+PDFs, read on your server.
+
+**Cloudy Basket, Agenda and Tempo**: shared shopping lists, appointments for the household, and reminders and
+due dates. Administrators choose which apps are available. **Smart Scan** reads a letter or an appointment card
+(on the iPhone, or on your server) and proposes the appointment, the reminder or a readable file name; no
+external AI service is involved.
 
 **Cloudy Core**: accounts and security. Invitations or administrator-created accounts, two-factor authentication
 (required for administrators), devices and sessions, storage quotas, an audit log, and a sign-in for native apps
@@ -35,9 +43,10 @@ office documents, search, sharing links with expiry, trash and restore.
 ## How it works
 
 Each installation is independent: its own address, database, storage, accounts, security settings and backups.
-Cloudy Server is a set of containers started by Docker Compose: Cloudy Core, Lens and Drive (Frappe v16 apps),
-MariaDB, Valkey, a transfer service for uploads and downloads (Go, tus), isolated workers for thumbnails, video
-and document previews, an edge serving the web app, and optional HTTPS with automatic certificates (Caddy).
+Cloudy Server is a set of containers started by Docker Compose: Cloudy Core, Lens, Drive, Basket, Agenda and
+Tempo (Frappe v16 apps), MariaDB, Valkey, a transfer service for uploads and downloads (Go, tus), isolated workers
+for thumbnails, video and document previews, the integrated scanner services (idle until enabled), an edge
+serving the web app, and optional HTTPS with automatic certificates (Caddy).
 Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Requirements (summary)
@@ -57,10 +66,10 @@ On a server with Docker installed, as root:
 
 ```bash
 mkdir -p /opt/cloudy && cd /opt/cloudy
-curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v0.1.1/cloudy-server-v0.1.1.tar.gz
-curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v0.1.1/cloudy-server-v0.1.1.tar.gz.sha256
-sha256sum -c cloudy-server-v0.1.1.tar.gz.sha256
-tar -xzf cloudy-server-v0.1.1.tar.gz && cd cloudy-server
+curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.1.0/cloudy-server-v1.1.0.tar.gz
+curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.1.0/cloudy-server-v1.1.0.tar.gz.sha256
+sha256sum -c cloudy-server-v1.1.0.tar.gz.sha256
+tar -xzf cloudy-server-v1.1.0.tar.gz && cd cloudy-server
 less cloudy                 # read what you are about to run
 sudo ./cloudy install
 ```
@@ -77,9 +86,11 @@ the database migrations. See [docs/UPGRADE.md](docs/UPGRADE.md). Watch the repos
 
 ## Mobile apps
 
-Native Cloudy apps for iPhone (and later Android) are **in development and not released yet**. They will connect
-to your own server's address. Release announcements will appear on [cloudy.hariri.ch](https://cloudy.hariri.ch).
-Until then, the web app works in mobile browsers.
+The Cloudy iPhone app connects to your own server's address; it is distributed separately through Apple, and
+availability is announced on [cloudy.hariri.ch](https://cloudy.hariri.ch). Its 1.1 version uses the new apps
+of server 1.1.0. Lock-screen notifications reach it only from servers configured with its publisher's key
+(`./cloudy apns`, see [CONFIGURATION.md](docs/CONFIGURATION.md)); other installations show notifications in the
+app. The web app works in mobile browsers; an Android app is planned for later.
 
 ## Documentation
 

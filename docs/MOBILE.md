@@ -1,7 +1,7 @@
 # Mobile apps and server compatibility
 
-The native Cloudy apps (iPhone first, Android later) are **in development and not released**. This page
-describes what the server already provides for them, so a Cloudy Server installed today will work with them.
+The native Cloudy app for iPhone is distributed separately through Apple (Android later). This page describes
+what the server provides for it.
 
 ## How an app finds and talks to a server
 
@@ -22,9 +22,10 @@ These steps are part of every release's automated test (tests/release/verify_ins
   a transition. Additions (new fields, new endpoints) do not change the version.
 - Apps must read `api.versions` and `version` from discovery and refuse, with a clear message, a server that
   does not offer the API version they need.
-- During the 0.x preview, apps and server are released together and the release notes state the minimum
-  server version each app needs.
+- Apps and server are released together and the release notes state the minimum server version each app needs.
+- Lock-screen notifications: see [CONFIGURATION.md](CONFIGURATION.md#push-notifications-iphone).
 
 | Cloudy Server | API | Native apps |
 |---|---|---|
 | 0.1.0, 0.1.1 | v1 | none released yet (iPhone app in development) |
+| 1.1.0 | v1 | iPhone app 1.1 (Basket, Agenda, Tempo, Smart Scan); discovery lists the optional features (for example `push`) and the app builds the server supports |
