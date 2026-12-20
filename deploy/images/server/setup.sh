@@ -7,7 +7,9 @@
 set -euo pipefail
 
 SITE=cloudy.localhost
-APPS=(cloudy_core cloudy_lens cloudy_drive)
+# Order matters: Core first (the others require it). An installation from before 1.1.0 gets the new apps
+# installed here, before the migrations.
+APPS=(cloudy_core cloudy_lens cloudy_drive cloudy_basket cloudy_agenda cloudy_tempo)
 STATE=sites/.cloudy
 : "${CLOUDY_PUBLIC_URL:?CLOUDY_PUBLIC_URL is not set}"
 : "${CLOUDY_BACKEND_SCOPE:?CLOUDY_BACKEND_SCOPE is not set}"
@@ -65,6 +67,8 @@ PY
 
 step "site settings (production)"
 bench --site "$SITE" set-config cloudy_environment production
+# Test and clean-up tooling refuses a protected site, whatever its other settings.
+bench --site "$SITE" set-config cloudy_protected 1 --parse
 bench --site "$SITE" set-config cloudy_mail_mode disabled
 bench --site "$SITE" set-config mute_emails 1 --parse
 bench --site "$SITE" set-config cloudy_public_url "$CLOUDY_PUBLIC_URL"
