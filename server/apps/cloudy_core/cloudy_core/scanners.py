@@ -121,6 +121,7 @@ def clean_address(value: str) -> str:
 		raise _invalid("address", "invalid port")
 	try:
 		ip = ipaddress.ip_address(host.strip("[]"))
+		ip = getattr(ip, "ipv4_mapped", None) or ip  # ::ffff:a.b.c.d is checked as a.b.c.d
 		if not (ip.is_private or ip.is_link_local) or ip.is_loopback or ip.is_multicast or ip.is_unspecified:
 			raise _invalid("address", "the scanner must be on a private network")
 		if any(ip in net for net in METADATA_NETS):  # cloud instance metadata, never a scanner
