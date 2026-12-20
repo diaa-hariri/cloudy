@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import type { LensPartner, LensPartners, ShareLink } from '~/utils/types'
+import type { LensPartner, LensPartners, Recipient, ShareLink } from '~/utils/types'
 
 // Sharing (design 36): partners (libraries shared both ways, one direction per row) and the account's
 // public links to Lens photos and albums, with their expiry, visits, download and password settings.
 definePageMeta({ layout: 'app' })
-const { t } = useI18n()
-useHead({ title: () => `${t('lens.partners.title')} · Lens` })
+const { t, locale } = useI18n()
+useHead({ title: () => `${t('lens.partners.title')} · ${t('apps.lens.name')}` })
 const lens = useLens()
 const links = useLinks()
 const f = useFormat()
@@ -35,24 +35,38 @@ const rows = computed(() => [
 ])
 const initials = (name: string) => name.split(/[\s@.]+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase()
 
-// Add a partner: my library becomes visible to them.
+// Add partners: my library becomes visible to them, one-way (they do not share theirs back). The picker only
+// selects; sharing happens on the explicit "Share my library" confirmation, which names everyone chosen.
 const adding = ref(false)
-const email = ref('')
+const picked = ref<Recipient[]>([])
 const addError = ref<string | null>(null)
 const saving = ref(false)
+const pickedNames = computed(() => new Intl.ListFormat(locale.value, { type: 'conjunction' }).format(picked.value.map((r) => r.name || r.email)))
+watch(adding, (v) => {
+  if (!v) {
+    picked.value = []
+    addError.value = null
+  }
+})
 async function add() {
+  if (!picked.value.length) return
   saving.value = true
   addError.value = null
-  try {
-    partners.value = await lens.addPartner(email.value.trim())
-    toast.add({ title: t('lens.partners.added', { name: email.value.trim() }), color: 'success' })
-    adding.value = false
-    email.value = ''
-  } catch (e) {
-    addError.value = errorText(e, { recipient_not_found: t('lens.partners.notFound'), share_self: t('lens.partners.self') })
-  } finally {
-    saving.value = false
+  const failed: Recipient[] = []
+  const done: string[] = []
+  for (const r of picked.value) {
+    try {
+      partners.value = await lens.addPartner(r.email)
+      done.push(r.name || r.email)
+    } catch (e) {
+      failed.push(r)
+      addError.value = errorText(e, { recipient_not_found: t('lens.partners.notFound'), share_self: t('lens.partners.self') })
+    }
   }
+  if (done.length) toast.add({ title: t('lens.partners.added', { name: new Intl.ListFormat(locale.value, { type: 'conjunction' }).format(done) }), color: 'success' })
+  picked.value = failed
+  saving.value = false
+  if (!failed.length) adding.value = false
 }
 const stopping = ref<(LensPartner & { theirs: boolean }) | null>(null)
 async function stop() {
@@ -165,16 +179,19 @@ const host = (url: string) => links.absolute(url).replace(/^https?:\/\//, '')
 
       <UModal v-model:open="adding" :title="$t('lens.partners.addTitle')" :description="$t('lens.partners.addBody')">
         <template #body>
-          <form id="partner-form" @submit.prevent="add">
-            <UFormField :label="$t('common.email')" :error="addError || undefined">
-              <UInput v-model="email" type="email" autocomplete="off" required class="w-full" autofocus />
-            </UFormField>
+          <form id="partner-form" class="flex flex-col gap-3" @submit.prevent="add">
+            <CollabRecipientPicker v-model="picked" app="lens" :exclude="partners?.shared_by_me.map((p) => p.email) ?? []" :disabled="saving" />
+            <p v-if="picked.length" class="flex gap-2 rounded-xl bg-(--ui-bg-elevated) p-3 text-sm text-(--ui-text-toned)" data-testid="partner-confirm">
+              <UIcon name="i-lucide-shield-check" class="mt-0.5 size-4 shrink-0" />
+              <span>{{ $t('lens.partners.confirm', { names: pickedNames }, picked.length) }}</span>
+            </p>
+            <p v-if="addError" class="text-sm text-(--ui-error)" role="alert">{{ addError }}</p>
           </form>
         </template>
         <template #footer>
           <div class="flex w-full justify-end gap-2">
             <UButton color="neutral" variant="ghost" @click="adding = false">{{ $t('common.cancel') }}</UButton>
-            <UButton type="submit" form="partner-form" :loading="saving" :disabled="!email.trim()">{{ $t('lens.partners.share') }}</UButton>
+            <UButton type="submit" form="partner-form" :loading="saving" :disabled="!picked.length" data-testid="partner-share">{{ $t('lens.partners.share') }}</UButton>
           </div>
         </template>
       </UModal>

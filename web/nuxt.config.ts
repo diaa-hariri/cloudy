@@ -74,6 +74,8 @@ export default defineNuxtConfig({
     ],
     // Guests: browser language, remembered in a cookie. Signed-in users: their account preference.
     detectBrowserLanguage: { useCookie: true, cookieKey: 'cloudy_lang', cookieSecure: false, fallbackLocale: 'en' },
+    // CLDR plural forms for Arabic (six) and French (0 is singular): i18n/plurals.ts.
+    vueI18n: './i18n.config.ts',
   },
   // The entry import map must be inline (browsers ignore `src` on import maps), which the CSP forbids.
   experimental: { entryImportMap: false },

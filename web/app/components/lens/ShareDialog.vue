@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { LensShare } from '~/utils/types'
+import type { LensShare, Recipient } from '~/utils/types'
 
 // Owner's sharing dialog for one album: people with access, their role, adding and removing.
 const props = defineProps<{ albumId: string; title: string }>()
@@ -10,7 +10,7 @@ const errorText = useErrorText()
 const { t } = useI18n()
 
 const shares = ref<LensShare[] | null>(null)
-const email = ref('')
+const picked = ref<Recipient[]>([])
 const role = ref<LensShare['role']>('viewer')
 const busy = ref(false)
 const roles = computed(() => [
@@ -27,17 +27,22 @@ onMounted(async () => {
   }
 })
 
+// The picked accounts go through the existing album share request one by one; any that fail stay selected.
 async function add() {
+  if (!picked.value.length) return
   busy.value = true
-  try {
-    shares.value = (await lens.share(props.albumId, email.value.trim(), role.value)).shares
-    email.value = ''
-    emit('changed')
-  } catch (e) {
-    toast.add({ title: errorText(e), color: 'error' })
-  } finally {
-    busy.value = false
+  const failed: Recipient[] = []
+  for (const r of picked.value) {
+    try {
+      shares.value = (await lens.share(props.albumId, r.email, role.value)).shares
+    } catch (e) {
+      failed.push(r)
+      toast.add({ title: errorText(e), color: 'error' })
+    }
   }
+  if (failed.length < picked.value.length) emit('changed')
+  picked.value = failed
+  busy.value = false
 }
 async function change(s: LensShare, next: LensShare['role']) {
   try {
@@ -60,10 +65,14 @@ async function remove(s: LensShare) {
 <template>
   <UModal :open="true" :title="$t('lens.shared.shareTitle', { title })" :description="$t('lens.shared.shareHint')" @update:open="(v: boolean) => !v && emit('close')">
     <template #body>
-      <form class="flex flex-col gap-2 sm:flex-row" @submit.prevent="add">
-        <UInput v-model="email" type="email" required autocomplete="off" :placeholder="$t('lens.shared.emailPlaceholder')" :aria-label="$t('lens.shared.email')" class="flex-1" />
-        <USelect v-model="role" :items="roles" class="sm:w-40" :aria-label="$t('lens.shared.role')" />
-        <UButton type="submit" :loading="busy" :disabled="!email.trim()">{{ $t('lens.shared.add') }}</UButton>
+      <form class="flex flex-col gap-2" @submit.prevent="add">
+        <CollabRecipientPicker v-model="picked" app="lens" :exclude="shares?.map((s) => s.email) ?? []" :disabled="busy" />
+        <div class="flex flex-wrap items-center justify-end gap-2">
+          <USelect v-model="role" :items="roles" class="w-40" :aria-label="$t('lens.shared.role')" />
+          <UButton type="submit" :loading="busy" :disabled="!picked.length" data-testid="share-picked">
+            {{ picked.length > 1 ? $t('recipients.shareWith', picked.length) : $t('lens.shared.add') }}
+          </UButton>
+        </div>
       </form>
       <div v-if="!shares" class="flex justify-center py-6" role="status"><UIcon name="i-lucide-loader-circle" class="size-5 animate-spin text-(--ui-text-muted)" /></div>
       <p v-else-if="!shares.length" class="py-6 text-center text-sm text-(--ui-text-muted)">{{ $t('lens.shared.nobody') }}</p>

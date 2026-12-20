@@ -29,6 +29,9 @@
   "created_by_user",
   "updated_by_user",
   "updated_at",
+  "file_modified_at",
+  "file_created_at",
+  "source",
   "client_op_id"
  ],
  "fields": [
@@ -200,6 +203,24 @@
    "fieldtype": "Datetime",
    "label": "Updated at",
    "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "file_modified_at",
+   "fieldtype": "Datetime",
+   "label": "File modified at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "file_created_at",
+   "fieldtype": "Datetime",
+   "label": "File created at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Small Text",
+   "label": "Source",
    "read_only": 1
   },
   {

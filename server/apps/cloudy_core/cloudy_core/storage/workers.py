@@ -20,17 +20,47 @@ from frappe.utils import cint
 CONTRACTS: dict[str, dict] = {
 	# 3: "meta", the full embedded metadata of an original (duplicate review); 4: "tile", gallery thumbnails in
 	# the picture's proportions; 5: "tile" also returns the tile's ThumbHash placeholder. Older workers keep
-	# the rest.
+	# the rest. 6: jobs carry the object's recorded path (library layout, storage review of 2026-12-12) and
+	# derived files use the random-tail sharding: older images would read and write the wrong places.
+	# 7: bounded memory (decoder threads), ASF durations without preroll, damaged JPEGs decoded with
+	# concealment (D-169): older images run 4K conversions out of memory, so they stop working.
+	# 8: conversions at most 30 fps with HDR mapped to SDR, on the GPU when there is one, under a progress-aware
+	# budget that keeps its lease with internal/media/extend (D-170). Contract-7 workers still convert, with
+	# the long fixed lease. 9: "meta" also reports a video's source marks and the signals version (Lens
+	# classifier, D-175): only contract-9 workers read metadata, so every video read from now on has them.
+	# 10: images with a colour profile keep their colours (Display P3 previews, thumbnails and tiles with their
+	# profile) and HDR video posters are mapped to SDR: only contract-10 workers derive and make tiles (D-181).
+	# 11: "recolour" makes the preview, thumbnail and tile of a photo again from its original, with its colour
+	# profile, for photos processed before contract 10 (D-181); nothing else about the photo changes.
+	# 12: "doctext" reads the text layer of a PDF (lines with position and size) for an app, in the office
+	# worker's sandbox (scanned document names, D-182). 13: "docpages" renders the pages of a PDF without a text
+	# layer as pictures for the OCR worker, in the office worker's sandbox (Smart Scan, D-194).
 	"media": {
-		"contract": 5,
-		"min": 2,
-		"tasks": {"derive": 1, "play": 1, "doc": 1, "motion": 2, "meta": 3, "tile": 5},
+		"contract": 13,
+		"min": 7,
+		"tasks": {
+			"derive": 10,
+			"play": 1,
+			"doc": 1,
+			"motion": 2,
+			"meta": 9,
+			"tile": 10,
+			"recolour": 11,
+			"doctext": 12,
+			"docpages": 13,
+		},
 	},
 	# 2: thumbnails for drawn faces ("crop"), and scans keep the thumbnails Core lists (older images pruned them).
-	"faces": {"contract": 2, "min": 2, "tasks": {"faces": 1, "crop": 2}},
+	# 3 (faces, clip; ocr 2): derived files use the random-tail sharding (storage review of 2026-12-12).
+	# 4: YuNet + SFace (128-number embeddings, D-163); older workers would report embeddings of another model.
+	# 5: each face's picture quality, and the "quality" task rating faces found earlier (D-172). Contract-4
+	# workers still detect; covers then use detection confidence and size until a newer worker rates them.
+	"faces": {"contract": 5, "min": 4, "tasks": {"faces": 1, "crop": 2, "quality": 5}},
 	# 2: every embedding comes with the preview's pixel signature (duplicate review needs both).
-	"clip": {"contract": 2, "min": 2, "tasks": {"clip": 2}},
-	"ocr": {"contract": 1, "min": 1, "tasks": {"ocr": 1}},
+	"clip": {"contract": 3, "min": 3, "tasks": {"clip": 2}},
+	# ocr 3: a Smart Scan job may name a rendered PDF page (`image`, D-194) instead of the item's preview; such
+	# jobs go only to contract-3 workers, the rest to every compatible one.
+	"ocr": {"contract": 3, "min": 2, "tasks": {"ocr": 1}},
 }
 REGISTRY = "cloudy:workers"
 SEEN_SECONDS = 15 * 60  # a worker not heard from for this long is no longer listed
@@ -72,7 +102,16 @@ def check_in(family: str, worker: str, contract, tasks, version: str = "", lane:
 		)
 	entry["unsupported"] = cint((previous or {}).get("unsupported"))
 	frappe.cache.hset(REGISTRY, key, entry)
+	if allowed and migrating():
+		return set()  # a storage migration moves derived directories: no worker writes meanwhile
 	return allowed
+
+
+def migrating() -> bool:
+	"""A storage migration holds the object area: claims answer "paused" (not "outdated")."""
+	from cloudy_core.storage import holds
+
+	return bool(holds.active("migration"))
 
 
 def refused(family: str, worker: str, lane: str, task: str) -> None:

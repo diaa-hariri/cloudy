@@ -9,6 +9,8 @@ const f = useFormat()
 const errorText = useErrorText()
 const toast = useToast()
 const { session } = useSession()
+const adminApps = useAdminApps()
+const appIds = adminApps.ids
 
 const query = ref('')
 const filter = ref<'all' | 'enabled' | 'disabled'>('all')
@@ -32,12 +34,14 @@ const filters = computed(() => [
 
 // --- create ---------------------------------------------------------------------------------------
 const creating = ref(false)
-const form = reactive({ email: '', full_name: '', drive: true, lens: true, admin: false })
+// New accounts: Drive and Lens on as before; Basket, Agenda and Tempo only when ticked (never granted by default).
+const newApps = () => adminApps.map({}, (a) => a === 'drive' || a === 'lens')
+const form = reactive({ email: '', full_name: '', apps: newApps(), admin: false })
 const createBusy = ref(false)
 const createError = ref('')
 const activationLink = ref<{ url: string; delivered: boolean } | null>(null)
 function openCreate() {
-  Object.assign(form, { email: '', full_name: '', drive: true, lens: true, admin: false })
+  Object.assign(form, { email: '', full_name: '', apps: newApps(), admin: false })
   createError.value = ''
   activationLink.value = null
   creating.value = true
@@ -49,7 +53,7 @@ async function create() {
     const r = await api.post<{ activation_url: string; delivered: boolean }>('/admin/users', {
       email: form.email.trim(),
       full_name: form.full_name.trim(),
-      apps: { drive: form.drive, lens: form.lens },
+      apps: { ...form.apps },
       admin: form.admin,
     })
     activationLink.value = { url: r.activation_url, delivered: r.delivered }
@@ -63,7 +67,7 @@ async function create() {
 
 // --- details --------------------------------------------------------------------------------------
 const selected = ref<AdminUser | null>(null)
-const edit = reactive({ full_name: '', drive: false, lens: false, admin: false, enabled: true, quotaGb: 0 })
+const edit = reactive({ full_name: '', apps: {} as Record<AppId, boolean>, admin: false, enabled: true, quotaGb: 0 })
 const saving = ref(false)
 const detailLink = ref<string | null>(null)
 const GB = 1e9
@@ -72,8 +76,7 @@ function openUser(u: AdminUser) {
   detailLink.value = null
   Object.assign(edit, {
     full_name: u.full_name,
-    drive: u.apps.drive,
-    lens: u.apps.lens,
+    apps: adminApps.map(u.apps, () => false),
     admin: u.admin,
     enabled: u.enabled,
     quotaGb: Math.round((u.quota_bytes / GB) * 10) / 10,
@@ -84,7 +87,9 @@ async function save() {
   const u = selected.value!
   const body: Record<string, unknown> = {}
   if (edit.full_name.trim() !== u.full_name) body.full_name = edit.full_name.trim()
-  if (edit.drive !== u.apps.drive || edit.lens !== u.apps.lens) body.apps = { drive: edit.drive, lens: edit.lens }
+  // Only the apps whose switch changed: the others keep their access exactly as it is.
+  const changed = appIds.value.filter((a) => edit.apps[a] !== !!u.apps[a])
+  if (changed.length) body.apps = Object.fromEntries(changed.map((a) => [a, edit.apps[a]]))
   if (edit.admin !== u.admin) body.admin = edit.admin
   if (edit.enabled !== u.enabled) body.enabled = edit.enabled
   const quota = Math.max(0, Math.round(Number(edit.quotaGb || 0) * GB))
@@ -152,7 +157,6 @@ async function action(kind: 'sessions' | 'twofactor' | 'activation') {
     toast.add({ title: errorText(e, { account_disabled: t('admin.users.disabledFirst') }), color: 'error' })
   }
 }
-const appIds: AppId[] = ['drive', 'lens']
 </script>
 
 <template>
@@ -224,8 +228,7 @@ const appIds: AppId[] = ['drive', 'lens']
           <UFormField :label="$t('common.email')" required><UInput v-model="form.email" type="email" class="w-full" /></UFormField>
           <fieldset class="space-y-2">
             <legend class="mb-1 text-sm font-medium text-(--ui-text)">{{ $t('admin.users.apps') }}</legend>
-            <UCheckbox v-model="form.drive" :label="$t('apps.drive.name')" />
-            <UCheckbox v-model="form.lens" :label="$t('apps.lens.name')" />
+            <UCheckbox v-for="a in appIds" :key="a" v-model="form.apps[a]" :label="$t(`apps.${a}.name`)" :description="adminApps.isOff(a) ? $t('admin.users.appOff') : undefined" />
           </fieldset>
           <USwitch v-model="form.admin" :label="$t('admin.users.makeAdmin')" :description="$t('admin.users.adminHelp')" />
         </form>
@@ -252,8 +255,7 @@ const appIds: AppId[] = ['drive', 'lens']
             <UFormField :label="$t('account.fullName')"><UInput v-model="edit.full_name" class="w-full" maxlength="140" /></UFormField>
             <div class="space-y-2">
               <p class="text-sm font-medium">{{ $t('admin.users.apps') }}</p>
-              <USwitch v-model="edit.drive" :label="$t('apps.drive.name')" />
-              <USwitch v-model="edit.lens" :label="$t('apps.lens.name')" />
+              <USwitch v-for="a in appIds" :key="a" v-model="edit.apps[a]" :label="$t(`apps.${a}.name`)" :description="adminApps.isOff(a) ? $t('admin.users.appOff') : undefined" />
             </div>
             <USwitch v-model="edit.admin" :label="$t('admin.users.makeAdmin')" :disabled="isSelf" />
             <USwitch v-model="edit.enabled" :label="$t('admin.users.enabled')" :description="$t('admin.users.enabledHelp')" :disabled="isSelf" />

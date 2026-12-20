@@ -5,6 +5,7 @@ from datetime import timedelta
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from cloudy_core import apps
 from cloudy_core.api.router import ApiError
 from cloudy_core.identity import accounts, passwords, tokens
 from cloudy_core.tests.utils import PASSWORD, address, cleanup, make_user
@@ -76,7 +77,14 @@ class TestAccounts(IntegrationTestCase):
 		self.assertNotIn("Drive User", roles)
 		self.assertNotIn(accounts.ROLE_ADMIN, roles)
 		self.assertNotIn("System Manager", roles)
-		self.assertEqual(accounts.access(email), {"apps": {"lens": True, "drive": False}, "admin": False})
+		self.assertEqual(
+			accounts.access(email),
+			{
+				"apps": {**dict.fromkeys(accounts.app_roles(), False), "lens": True},
+				"app_states": apps.states(),
+				"admin": False,
+			},
+		)
 		self.assertTrue(accounts.can_sign_in(email))
 		self.assertEqual(accounts.get_account(email).session_epoch, 1)
 
@@ -96,7 +104,14 @@ class TestAccounts(IntegrationTestCase):
 		email = make_user(apps=())
 		changes = accounts.set_access(email, apps={"lens": True, "drive": False}, admin=True)
 		self.assertEqual(sorted(changes["granted"]), ["Cloudy Admin", "Lens User"])
-		self.assertEqual(accounts.access(email), {"apps": {"lens": True, "drive": False}, "admin": True})
+		self.assertEqual(
+			accounts.access(email),
+			{
+				"apps": {**dict.fromkeys(accounts.app_roles(), False), "lens": True},
+				"app_states": apps.states(),
+				"admin": True,
+			},
+		)
 		self.assertEqual(accounts.set_access(email, apps={"lens": True}), {"granted": [], "removed": []})
 		self.assertEqual(frappe.db.get_value("User", email, "user_type"), "Website User")
 

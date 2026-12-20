@@ -1,5 +1,5 @@
 // The animated logo (design 06-animations): shown at start-up and when moving to another space (Cloudy,
-// Lens, Drive), only while the destination cannot show anything for more than about 300 ms, then the
+// Lens, Drive, Basket, Agenda, Tempo), only while the destination cannot show anything for more than about 300 ms, then the
 // interface arrives with "appswitch". It covers a blank screen, never a page that has rendered:
 //
 // - Start-up: the boot logo is on screen from the first paint; it leaves once the page has resolved and
@@ -13,13 +13,13 @@
 //
 // Work that hangs is not waited for beyond HOLD_LIMIT_MS: the page then shows its own loading state.
 // Never decided by a fixed timer alone, and the same in every engine.
-export type Space = 'cloudy' | 'lens' | 'drive'
+export type Space = 'cloudy' | 'lens' | 'drive' | 'basket' | 'agenda' | 'tempo'
 const SHOW_AFTER_MS = 300
 const EXIT_MS = 266 // the design's fade: the last 14 % of 1.9 s
 const HOLD_LIMIT_MS = 8000
 
 export const spaceOf = (path: string): Space | null =>
-  /^\/lens(\/|$)/.test(path) ? 'lens' : /^\/drive(\/|$)/.test(path) ? 'drive' : /^\/((account|admin)(\/.*)?)?$/.test(path) ? 'cloudy' : null
+  (/^\/(lens|drive|basket|agenda|tempo)(\/|$)/.exec(path)?.[1] as Space | undefined) ?? (/^\/((account|admin)(\/.*)?)?$/.test(path) ? 'cloudy' : null)
 
 type Shown = { splash: HTMLElement; node: HTMLElement; limit: ReturnType<typeof setTimeout> }
 

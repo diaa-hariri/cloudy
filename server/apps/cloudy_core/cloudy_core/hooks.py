@@ -19,8 +19,11 @@ cloudy_api_routes = [
 	"cloudy_core.api.media.ROUTES",
 	"cloudy_core.api.operations.ROUTES",
 	"cloudy_core.api.links.ROUTES",
+	"cloudy_core.api.scanners.ROUTES",
+	"cloudy_core.api.apps.ROUTES",
 	"cloudy_core.api.oauth.ROUTES",
 	"cloudy_core.api.notifications.ROUTES",
+	"cloudy_core.api.scan.ROUTES",
 ]
 
 # Server-side boundary between Cloudy and generic Frappe (see cloudy_core.guard).
@@ -34,15 +37,32 @@ after_migrate = ["cloudy_core.install.after_migrate"]
 
 scheduler_events = {
 	"hourly": ["cloudy_core.maintenance.purge_expired_links", "cloudy_core.account_deletion.purge_due"],
-	"cron": {"*/5 * * * *": ["cloudy_core.storage.engine.expire_uploads"]},
+	"cron": {
+		"*/5 * * * *": ["cloudy_core.storage.engine.expire_uploads", "cloudy_core.docintel.service.expire"],
+		# Agenda and Tempo reminders (D-190): due rows of apps that are on, deduplicated by key.
+		"* * * * *": ["cloudy_core.reminders.run"],
+	},
 	"daily": [
 		"cloudy_core.maintenance.purge_old_audit_events",
 		"cloudy_core.notifications.purge",
 		"cloudy_core.storage.places.assign_pending",
 		"cloudy_core.identity.oauth.purge_expired",
 		"cloudy_core.storage.engine.recount_all_usage",
+		"cloudy_core.reminders.purge_old",
 	],
 }
+
+# Account deletion: the shares an account received and its pending reminders (D-190).
+cloudy_account_purge = [
+	"cloudy_core.collab.purge_user",
+	"cloudy_core.reminders.purge_user",
+	"cloudy_core.docintel.service.purge_user",
+]
+
+# Smart Scan (D-192): files uploaded for an analysis, and the text layer of scanned PDFs.
+cloudy_upload_committed = ["cloudy_core.docintel.service.on_upload_committed"]
+cloudy_doctext_ready = ["cloudy_core.docintel.service.on_text"]
+cloudy_docpages_ready = ["cloudy_core.docintel.service.on_pages"]
 
 # Native apps: Cloudy OAuth access tokens (Authorization: Bearer cat_...), see identity/oauth.py.
 auth_hooks = ["cloudy_core.identity.oauth.authenticate_request"]

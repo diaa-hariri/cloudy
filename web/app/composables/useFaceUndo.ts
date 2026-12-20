@@ -1,5 +1,5 @@
-// A face change (assignment, drawn face, "not a face") reported with an Undo button for a few seconds;
-// the server keeps the undo for 15 minutes.
+// A People change (assignment, drawn face, "not a face", merge, cover) reported with an Undo button for a few
+// seconds; the server keeps the undo for 15 minutes in its database.
 export function useFaceUndo() {
   const lens = useLens()
   const toast = useToast()

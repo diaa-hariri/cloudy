@@ -38,7 +38,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', guard))
         <div class="flex items-center gap-2">
           <DriveIcon :node="{ kind: 'file', name: item.name, content_type: item.file.type }" size="sm" />
           <div class="min-w-0 flex-1">
-            <p class="truncate text-sm">{{ item.name }}</p>
+            <p class="truncate text-sm"><bdi>{{ item.name }}</bdi></p>
             <p class="text-xs text-(--ui-text-muted)">
               <template v-if="item.state === 'failed'"><span class="text-(--ui-error)">{{ item.error }}</span></template>
               <template v-else-if="item.state === 'done'">{{ f.bytes(item.file.size) }} · {{ item.duplicate ? $t('lens.upload.duplicate') : $t('drive.upload.done') }}</template>

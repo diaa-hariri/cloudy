@@ -23,6 +23,8 @@ import (
 
 	"cloudy/transfer/internal/testenv"
 	"cloudy/transfer/internal/tokens"
+
+	"github.com/tus/tusd/v2/pkg/handler"
 )
 
 type harness struct {
@@ -111,14 +113,14 @@ func randBytes(n int) []byte {
 
 func (h *harness) objectBytes(id string) []byte {
 	h.core.mu.Lock()
-	key := h.core.blobs[h.core.sessions[id].Blob].Key
+	b := h.core.blobs[h.core.sessions[id].Blob]
 	h.core.mu.Unlock()
-	p, _ := h.svc.objects.Path(key)
-	b, err := os.ReadFile(p)
+	p, _ := h.svc.objects.Resolve(b.Key, b.Path)
+	data, err := os.ReadFile(p)
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	return b
+	return data
 }
 
 func TestUploadSizesAndCommit(t *testing.T) {
@@ -347,7 +349,11 @@ func TestStorageFailuresRefuseWrites(t *testing.T) {
 }
 
 func (h *harness) download(ref, key string, size int64, ttl time.Duration) string {
-	return tokens.Sign(h.priv, tokens.Download{Typ: "download", ID: uuid4(), Ref: ref, Key: key, User: "alice", Device: "d",
+	path := ""
+	if b := h.core.byKey(key); b != nil {
+		path = b.Path
+	}
+	return tokens.Sign(h.priv, tokens.Download{Typ: "download", ID: uuid4(), Ref: ref, Key: key, Path: path, User: "alice", Device: "d",
 		Epoch: 1, Size: size, Name: "../clip \"one\".mp4", ContentType: "video/mp4", Inline: true, Expires: time.Now().Add(ttl).Unix()})
 }
 
@@ -450,7 +456,7 @@ func TestGCDeletesReleasedAtOnce(t *testing.T) {
 	h.patch(id, tok, 0, data).Body.Close()
 	bid := h.core.sessions[id].Blob
 	key := h.core.blobs[bid].Key
-	obj, _ := h.svc.objects.Path(key)
+	obj, _ := h.svc.objects.Resolve(key, h.core.blobs[bid].Path)
 	derived, _ := h.svc.objects.DerivedDir(key)
 	_ = os.MkdirAll(derived, 0o700)
 	_ = os.WriteFile(filepath.Join(derived, "thumb.webp"), []byte("t"), 0o600)
@@ -502,4 +508,111 @@ func TestSweepRemovesAbandonedAndCancelled(t *testing.T) {
 	if ids, _ := h.svc.store.List(); len(ids) != 0 {
 		t.Fatalf("staging not swept: %v", ids)
 	}
+}
+
+// stageDirect creates n staging records the way an interrupted upload leaves them, without HTTP, and
+// tells the fake Core their state.
+func (h *harness) stageDirect(t *testing.T, n int, state string) []string {
+	t.Helper()
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = uuid4()
+		if _, err := h.svc.store.NewUpload(context.Background(), handler.FileInfo{ID: ids[i], Size: 10}); err != nil {
+			t.Fatal(err)
+		}
+		h.core.mu.Lock()
+		h.core.sessions[ids[i]] = &fakeSession{User: "alice", State: state, Size: 10}
+		h.core.mu.Unlock()
+	}
+	return ids
+}
+
+// More staged records than Core accepts in one call (1000): the sweep asks in batches, a failed batch
+// does not stop the others, and live uploads are kept (storage review of 2026-12-12).
+func TestSweepBatchesBeyondCoresLimit(t *testing.T) {
+	h := newHarness(t, nil)
+	expired := h.stageDirect(t, 1200, "expired")
+	open := h.stageDirect(t, 3, "open")
+	unknown := h.stageDirect(t, 2, "ticketed")
+	for _, id := range unknown {
+		delete(h.core.sessions, id) // Core has no session: unknown, but younger than AbandonedAfter
+	}
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	h.svc.Sweep(cancelled) // an interrupted sweep removes nothing and breaks nothing
+	if ids, _ := h.svc.store.List(); len(ids) != 1205 {
+		t.Fatalf("interrupted sweep removed records: %d left", len(ids))
+	}
+
+	h.core.failNext["internal/transfer/states"] = 1
+	res := h.svc.Sweep(context.Background())
+	if res["batches"] != 3 || res["failed_batches"] != 1 {
+		t.Fatalf("batches: %v", res)
+	}
+	for _, n := range h.core.statesCalls {
+		if n > SweepBatch {
+			t.Fatalf("asked Core about %d ids in one call", n)
+		}
+	}
+	left, _ := h.svc.store.List()
+	if len(left) != 1205-res["removed"].(int) || len(left) <= 5 {
+		t.Fatalf("first sweep: removed %v, %d left", res["removed"], len(left))
+	}
+
+	res = h.svc.Sweep(context.Background()) // the failed batch is asked again
+	left, _ = h.svc.store.List()
+	keep := map[string]bool{}
+	for _, id := range append(open, unknown...) {
+		keep[id] = true
+	}
+	if len(left) != len(keep) || res["failed_batches"] != 0 {
+		t.Fatalf("second sweep: %v, %d left", res, len(left))
+	}
+	for _, id := range left {
+		if !keep[id] {
+			t.Fatalf("removed a live upload or kept an expired one: %s", id)
+		}
+	}
+	_ = expired
+}
+
+// A sweep running while uploads are written never removes their files.
+func TestSweepDuringConcurrentUploads(t *testing.T) {
+	h := newHarness(t, nil)
+	h.stageDirect(t, 1100, "expired")
+	var wg sync.WaitGroup
+	done := make(chan struct{})
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-done:
+				return
+			default:
+				h.svc.Sweep(context.Background())
+			}
+		}
+	}()
+	data := randBytes(4096)
+	for i := 0; i < 5; i++ {
+		id, tok := h.create("alice", int64(len(data)), "")
+		for off := 0; off < len(data); off += 1024 {
+			want := 204
+			if off+1024 == len(data) {
+				want = 201 // the last chunk commits the upload
+			}
+			if r := h.patch(id, tok, int64(off), data[off:off+1024]); r.StatusCode != want {
+				t.Fatalf("patch %d during sweep: %d", off, r.StatusCode)
+			} else {
+				r.Body.Close()
+			}
+		}
+		if !bytes.Equal(h.objectBytes(id), data) {
+			t.Fatal("upload corrupted by a concurrent sweep")
+		}
+	}
+	close(done)
+	wg.Wait()
 }

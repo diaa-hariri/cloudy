@@ -90,6 +90,7 @@
   --cloudy-accent: #4a5cf0;
   --cloudy-lens: #c2421f; /* text-safe Lens orange */
   --cloudy-lens-fill: #ff5a3c;
+  --cloudy-badge: #c2421f; /* counts on badges: white text at 5.1:1, both themes */
   --cloudy-drive: #08705c; /* text-safe Drive green */
   --cloudy-drive-fill: #0e9c80;
   /* Storage bars (prototype: sidebar card and Home's Lens segment). */
@@ -105,9 +106,19 @@
   --tint-mem: #fff0e8; --fg-mem: #c2421f;
   --tint-info: #e8edff; --fg-info: #3b5bdb;
   --tint-vio: #f3e8ff; --fg-vio: #6a4bf0;
+  /* Basket, Agenda, Tempo (design package 06-composants/tokens): one accent each, a tint and text on the tint.
+     The accent marks (dots, checks, glows); text uses --*-on-tint or the usual text colours. */
+  --cloudy-basket: #e0780a; --cloudy-basket-tint: #fff3dc; --cloudy-basket-on-tint: #9a4a00;
+  --cloudy-agenda: #d2306b; --cloudy-agenda-tint: #ffe8f0; --cloudy-agenda-on-tint: #a0174b;
+  --cloudy-tempo: #5a3ed6; --cloudy-tempo-tint: #efeaff; --cloudy-tempo-on-tint: #4b2fc2;
+  --cloudy-late: #b13a17; --cloudy-late-tint: #fff0e8; /* Tempo: overdue only, never a brand colour */
 }
 
 .dark {
+  --cloudy-basket: #ffb547; --cloudy-basket-tint: #3a2a12; --cloudy-basket-on-tint: #ffc977;
+  --cloudy-agenda: #ff7fae; --cloudy-agenda-tint: #3a1826; --cloudy-agenda-on-tint: #ff9ec1;
+  --cloudy-tempo: #a994ff; --cloudy-tempo-tint: #241d47; --cloudy-tempo-on-tint: #c9bbff;
+  --cloudy-late: #ff9c80; --cloudy-late-tint: #3a2219;
   --ui-primary: #f2f3f8;
   --ui-secondary: var(--ui-color-primary-300);
   --ui-info: #9db0ff;
@@ -194,11 +205,33 @@ html.lens-scrubbed {
 html.lens-scrubbed::-webkit-scrollbar {
   display: none;
 }
-/* The month column (LensScrubber) is fixed at the window's end, 10 px from the edge and 60 px wide (design 10):
-   the page keeps that end free, with the design's 22 px gap, so the title line, Memories and photos end
-   before it. Phone-sized touch screens have a slim handle over the page's own gutter instead. */
+/* The timeline ruler (LensScrubber, D-171) is fixed at the window's end, 76 px wide, from under the top bar to
+   the bottom: the page keeps that end free, so the title line, Memories and photos end before it. Phone-sized touch screens have a slim handle over the page's own gutter instead. */
 @media (pointer: fine), (min-width: 768px) {
   html.lens-scrubbed #main {
     padding-inline-end: 92px;
   }
+}
+
+/* The current app's accent, for components shared by Basket, Agenda and Tempo. */
+[data-app='basket'] { --app-accent: var(--cloudy-basket); --app-tint: var(--cloudy-basket-tint); --app-on-tint: var(--cloudy-basket-on-tint); }
+[data-app='agenda'] { --app-accent: var(--cloudy-agenda); --app-tint: var(--cloudy-agenda-tint); --app-on-tint: var(--cloudy-agenda-on-tint); }
+[data-app='tempo'] { --app-accent: var(--cloudy-tempo); --app-tint: var(--cloudy-tempo-tint); --app-on-tint: var(--cloudy-tempo-on-tint); }
+
+/* Basket, Agenda, Tempo (D-190): success gestures from the design package (02-animations), each echoing its logo. */
+.mi-rise { animation: mi-rise 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.mi-cb { animation: mi-cb 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.mi-stamp { animation: mi-stamp 0.5s 0.1s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.mi-shake { animation: mi-sh 0.36s ease both; }
+.sk { animation: skp 1.2s ease-in-out infinite; }
+@keyframes mi-rise { from { opacity: 0; transform: translateY(10px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes mi-cb { 0% { transform: scale(0.6); } 40% { transform: scale(1.14); } 100% { transform: none; } }
+@keyframes mi-stamp { 0% { transform: scale(1); } 40% { transform: scale(1.35); } 100% { transform: none; } }
+@keyframes mi-sh { 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }
+@keyframes skp { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+/* Smart Scan (D-192): a value read with doubt, to confirm; the reading in progress. */
+.scan-check :is(input, button, select, textarea) { box-shadow: 0 0 0 2px var(--fg-mem); }
+.mi-pulse { animation: skp 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .mi-rise, .mi-cb, .mi-stamp, .mi-shake, .sk, .mi-pulse { animation: none !important; }
 }

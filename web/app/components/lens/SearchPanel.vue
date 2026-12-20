@@ -58,14 +58,20 @@ const countries = computed(() => {
 })
 const regions = computed(() => {
   const counts = new Map<string, number>()
-  for (const p of places.value) if ((p.country || '-') === (draft.value.country ?? '') && p.region) counts.set(p.region, (counts.get(p.region) ?? 0) + p.count)
-  return [...counts.entries()].map(([r, c]) => ({ value: r, label: `${r} (${c})` })).sort((a, b) => a.value.localeCompare(b.value))
+  const labels = new Map<string, string>()
+  for (const p of places.value) {
+    if ((p.country || '-') !== (draft.value.country ?? '') || !p.region) continue
+    counts.set(p.region, (counts.get(p.region) ?? 0) + p.count)
+    labels.set(p.region, p.region_label || p.region)
+  }
+  // Values are the stored names (what the filter matches); labels are in the interface language.
+  return [...counts.entries()].map(([r, c]) => ({ value: r, name: labels.get(r)!, label: `${labels.get(r)} (${c})` })).sort((a, b) => a.name.localeCompare(b.name))
 })
 const cities = computed(() =>
   places.value
     .filter((p) => p.name && (!draft.value.country || (p.country || '-') === draft.value.country) && (!draft.value.region || p.region === draft.value.region))
-    .map((p) => ({ value: `${p.country}|${p.region}|${p.name}`, label: `${p.name}${p.region && p.region !== p.name ? `, ${p.region}` : ''}${draft.value.country ? '' : ` · ${countryName(p.country)}`} (${p.count})`, p }))
-    .sort((a, b) => a.p.name.localeCompare(b.p.name)),
+    .map((p) => ({ value: `${p.country}|${p.region}|${p.name}`, name: p.label || p.name, label: `${p.label || p.name}${p.region && p.region !== p.name ? `, ${p.region_label || p.region}` : ''}${draft.value.country ? '' : ` · ${countryName(p.country)}`} (${p.count})` }))
+    .sort((a, b) => a.name.localeCompare(b.name)),
 )
 function setCity(key: string | undefined) {
   if (!key) return set({ city: undefined })

@@ -132,6 +132,20 @@ def obj(properties: dict, required: tuple[str, ...] = (), description: str | Non
 	return schema
 
 
+def result(properties: dict, required: tuple[str, ...] | None = None) -> dict:
+	"""A response object for the OpenAPI document: every listed property is present (unless `required`
+	says otherwise); further properties may be added by later versions, so clients ignore unknown ones."""
+	return {
+		"type": "object",
+		"properties": properties,
+		"required": list(properties if required is None else required),
+	}
+
+
+def nullable(schema: dict) -> dict:
+	return {"anyOf": [schema, {"type": "null"}]}
+
+
 def string(min_length: int = 0, max_length: int = 255, **extra) -> dict:
 	return {"type": "string", "minLength": min_length, "maxLength": max_length, **extra}
 
@@ -142,3 +156,19 @@ PASSWORD_FIELD = {"type": "string", "minLength": 1, "maxLength": 256}
 TOKEN_FIELD = {"type": "string", "pattern": r"[A-Za-z0-9_-]{43}", "minLength": 43, "maxLength": 43}
 NAME_FIELD = string(1, 140)
 BOOLEAN = {"type": "boolean"}
+
+
+# What produced an uploaded file (D-174, shared with Lens `origin` of D-175): optional and additive; clients
+# send it only when discovery lists the feature. Version 1.
+UPLOAD_SOURCE = obj(
+	{
+		"v": {"type": "integer", "minimum": 1, "maximum": 1},
+		"kind": {"type": "string", "enum": ["scan", "printer-escl", "upload", "sync", "share", "import"]},
+		"client": string(1, 32, pattern=r"^[a-z0-9][a-z0-9._-]*$"),
+		"pages": {"type": "integer", "minimum": 1, "maximum": 1000},
+		"ocr": {"type": "string", "enum": ["on-device", "none"]},
+		# Feature drive.upload_naming_v1: already named by Smart Scan in Automatic mode, Drive does not rename it.
+		"naming": {"type": "string", "enum": ["off"]},
+	},
+	("v", "kind"),
+)

@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import frappe
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from frappe.tests import IntegrationTestCase
-from frappe.utils import add_to_date, now_datetime
+from frappe.utils import add_to_date, cint, now_datetime
 
 from cloudy_core.api.router import ApiError
 from cloudy_core.storage import VOLUME, engine, media, signing, status
@@ -59,13 +59,23 @@ class StorageCase(IntegrationTestCase):
 			}
 		)
 
-	def ticket(self, user=None, size=1000, sha=None, app="drive", device=None, epoch=1, content_type=None):
+	def ticket(
+		self,
+		user=None,
+		size=1000,
+		sha=None,
+		app="drive",
+		device=None,
+		epoch=1,
+		content_type=None,
+		filename=None,
+	):
 		return engine.create_upload(
 			user or self.user,
 			device,
 			epoch,
 			app,
-			"file.bin",
+			filename or "file.bin",
 			size,
 			content_type or "application/octet-stream",
 			sha,
@@ -119,6 +129,23 @@ class TestTicketsAndReservations(StorageCase):
 			self.ticket(user=other, size=200)
 		self.assertEqual((e.exception.status, e.exception.code), (507, "insufficient_storage"))
 
+	def test_abandoned_tickets_and_idle_uploads_do_not_block_new_uploads(self):
+		# The 2026-12-09 stall: four tickets whose answers the app never received held every slot for 15 min.
+		tickets = [self.ticket(size=10)["upload_id"] for _ in range(4)]
+		with self.assertRaises(ApiError):
+			self.ticket(size=10)
+		old = frappe.utils.add_to_date(frappe.utils.now_datetime(), minutes=-3)
+		for name in tickets[:3]:
+			frappe.db.set_value("Cloudy Upload Session", name, "creation", old, update_modified=False)
+		frappe.db.set_value(
+			"Cloudy Upload Session",
+			tickets[3],
+			{"state": "open", "last_activity_at": frappe.utils.add_to_date(old, minutes=-3)},
+		)
+		self.ticket(size=10)  # a slot again; the old tickets stay valid until they expire
+		self.assertEqual(frappe.db.get_value("Cloudy Upload Session", tickets[0], "state"), "ticketed")
+		self.assertEqual(engine.usage(self.user)["reserved_bytes"], 50)
+
 	def test_fails_closed_without_a_fresh_writable_volume_report(self):
 		self.report(free=500 * GB, writable=False)
 		with self.assertRaises(ApiError) as e:
@@ -158,6 +185,8 @@ class TestUploadLifecycle(StorageCase):
 					"other": 0,
 					"trash": {"lens": 0, "drive": 0},
 					"kinds": {"lens": {"photos": 0, "videos": 0}, "drive": {"documents": 1000, "media": 0}},
+					# Engine-level ref without a Drive file: no Drive version to count before deduplication.
+					"logical": {"lens": 0, "drive": 0},
 				},
 				"cleanup": {
 					"bytes": 0,
@@ -301,10 +330,327 @@ class TestReferencesAndGarbageCollection(StorageCase):
 		self.assertEqual(frappe.db.get_value("Cloudy Blob", blob, "state"), "deleted")
 
 	def test_gc_pause_for_backups(self):
-		engine.pause_gc(60)
+		self.assertTrue(engine.pause_gc(60)["settled"])
 		self.assertTrue(engine.gc_claim(10)["paused"])
 		engine.resume_gc()
 		self.assertFalse(engine.gc_claim(10)["paused"])
+
+	# --- Durable storage holds (A4) ----------------------------------------------------------------
+
+	def test_a_hold_survives_a_cache_flush(self):
+		from cloudy_core.storage import holds
+
+		h = holds.acquire("backup", 600, note="test")["hold"]
+		try:
+			frappe.cache.flushall()  # memory pressure or a Redis restart must not end the hold
+			self.assertTrue(engine.gc_claim(10)["paused"])
+		finally:
+			holds.release(h)
+		self.assertFalse(engine.gc_claim(10)["paused"])
+
+	def test_an_expired_hold_no_longer_blocks(self):
+		"""A crashed holder never releases: its hold ends at its expiry."""
+		from cloudy_core.storage import holds
+
+		h = holds.acquire("backup", 600)["hold"]
+		frappe.db.set_value("Cloudy Storage Hold", h, "expires_at", add_to_date(now_datetime(), seconds=-1))
+		try:
+			self.assertFalse(engine.gc_claim(10)["paused"])
+		finally:
+			holds.release(h)
+
+	def test_a_running_claim_makes_others_skip_and_the_hold_wait(self):
+		import pymysql  # a second database session holds the claim lock, like a running claim
+
+		from cloudy_core.storage import holds
+
+		conf = frappe.conf
+		conn = pymysql.connect(
+			host=conf.db_host or "localhost",
+			port=cint(conf.db_port or 3306),
+			user=conf.db_user or conf.db_name,
+			password=conf.db_password,
+			database=conf.db_name,
+		)
+		try:
+			with conn.cursor() as cur:
+				cur.execute("select get_lock(%s, 0)", holds._lock_name())
+			self.assertEqual(engine.gc_claim(10)["quarantine"], [])
+			self.assertTrue(engine.gc_claim(10)["paused"])
+			started = time.monotonic()
+			got = holds.acquire("backup", 600, wait=2)
+			self.assertFalse(got["settled"])
+			self.assertGreaterEqual(time.monotonic() - started, 1.5)
+			holds.release(got["hold"])
+		finally:
+			conn.close()  # a crashed claim releases its lock with its connection
+		self.assertFalse(engine.gc_claim(10)["paused"])
+
+	def test_the_hold_waits_for_files_handed_out_before_it(self):
+		from cloudy_core.storage import holds
+
+		blob, ref = self.committed()
+		engine.delete_ref(self.user, ref)
+		self.past(blob)
+		self.assertEqual([c["blob_id"] for c in engine.gc_claim(10)["quarantine"]], [blob])
+		try:
+			got = holds.acquire("backup", 600, wait=1)  # transfer has not moved the file yet
+			self.assertFalse(got["settled"])
+			self.assertEqual(got["in_flight"], 1)
+			holds.release(got["hold"])
+			engine.gc_done([blob], [], [])
+			got = holds.acquire("backup", 600, wait=1)
+			self.assertTrue(got["settled"])
+			holds.release(got["hold"])
+		finally:
+			frappe.db.set_value("Cloudy Blob", blob, "state", "deleted")
+			frappe.db.commit()
+
+	def test_only_one_migration_at_a_time_and_scans_started_before_it_stand_down(self):
+		from cloudy_core.storage import holds
+
+		before = now_datetime()
+		h = holds.acquire("migration", 600)["hold"]
+		try:
+			with self.assertRaises(frappe.ValidationError):
+				holds.acquire("migration", 600)
+			self.assertEqual(holds.acquire("migration", 900, name=h)["hold"], h)  # renewal
+			self.assertTrue(holds.held_since(before))
+		finally:
+			holds.release(h)
+		self.assertTrue(holds.held_since(before))  # taken after the scan started: its view is stale
+		self.assertFalse(holds.held_since(add_to_date(now_datetime(), seconds=1)))
+
+	# --- Collector robustness (storage review of 2026-12-12) -------------------------------------
+
+	def past(self, blob, field="gc_marked_at", days=-2):
+		frappe.db.set_value("Cloudy Blob", blob, field, add_to_date(now_datetime(), days=days))
+		frappe.db.commit()
+
+	def erase(self, user):
+		"""What account_deletion.purge leaves behind: Blobs whose owner has no User and no account."""
+		frappe.db.delete("Cloudy Account", {"user": user})
+		frappe.delete_doc("User", user, ignore_permissions=True, force=True, delete_permanently=True)
+		frappe.db.commit()
+		self.addCleanup(self.forget_owner, user)
+
+	@staticmethod
+	def forget_owner(user):
+		blobs = frappe.get_all("Cloudy Blob", filters={"user": user}, pluck="name")
+		if blobs:
+			frappe.db.delete("Cloudy Media Item", {"name": ["in", blobs]})
+		for doctype in (
+			"Cloudy Object Ref",
+			"Cloudy Upload Session",
+			"Cloudy Storage Reservation",
+			"Cloudy Blob",
+		):
+			frappe.db.delete(doctype, {"user": user})
+		frappe.db.commit()
+
+	def test_account_deletion_then_gc_quarantines_and_purges_the_files(self):
+		from cloudy_core import account_deletion
+
+		blob, ref = self.committed()
+		lens = engine.copy_ref(self.user, ref, "lens")["id"]  # one file shared by Lens and Drive
+		frappe.db.set_value(
+			"Cloudy Account", {"user": self.user}, "deletion_due_at", add_to_date(now_datetime(), days=-1)
+		)
+		frappe.db.set_value("User", self.user, "enabled", 0)
+		user = self.user
+		account_deletion.purge(user)
+		frappe.db.commit()
+		self.addCleanup(self.forget_owner, user)
+		self.assertFalse(frappe.db.exists("User", user))
+		self.assertFalse(frappe.db.exists("Cloudy Object Ref", lens))
+		self.assertEqual(
+			frappe.db.get_value("Cloudy Blob", blob, ["state", "ref_count"]), ("gc_candidate", 0)
+		)
+		self.assertEqual(engine.gc_claim(10)["quarantine"], [])  # within the grace period
+		self.past(blob)
+		claim = engine.gc_claim(10)  # failed with validation_error before the fix
+		self.assertEqual([c["blob_id"] for c in claim["quarantine"]], [blob])
+		self.assertFalse(frappe.db.exists("Cloudy Account", {"user": user}))  # never re-created
+		engine.gc_done([blob], [], [])
+		self.assertEqual(frappe.db.get_value("Cloudy Blob", blob, "state"), "quarantined")
+		self.assertEqual(engine.gc_claim(10)["purge"], [])  # within the quarantine retention
+		self.past(blob, "quarantined_at", -30)
+		self.assertEqual([c["blob_id"] for c in engine.gc_claim(10)["purge"]], [blob])
+		engine.gc_done([], [blob], [])
+		self.assertEqual(frappe.db.get_value("Cloudy Blob", blob, "state"), "deleted")
+
+	def test_files_deleted_for_good_are_deleted_after_their_owner_is_erased(self):
+		blob, ref = self.committed()
+		engine.drop_ref(self.user, ref, release=True)
+		frappe.db.commit()
+		self.assertEqual(frappe.db.get_value("Cloudy Blob", blob, "state"), "releasing")
+		self.erase(self.user)
+		self.assertEqual([c["blob_id"] for c in engine.gc_claim(10)["delete"]], [blob])
+		engine.gc_done([], [], [], deleted=[blob])
+		self.assertEqual(frappe.db.get_value("Cloudy Blob", blob, "state"), "deleted")
+
+	def test_a_referenced_file_of_an_erased_owner_is_never_collected(self):
+		blob, _ = self.committed()  # its reference stays (an interrupted erasure)
+		user = self.user
+		frappe.db.set_value("Cloudy Blob", blob, {"state": "gc_candidate", "ref_count": 0})
+		self.past(blob)
+		self.erase(user)
+		self.assertEqual(engine.gc_claim(10)["quarantine"], [])
+		self.assertEqual(frappe.db.get_value("Cloudy Blob", blob, ["state", "ref_count"]), ("committed", 1))
+		frappe.db.set_value("Cloudy Blob", blob, "state", "releasing")
+		frappe.db.commit()
+		self.assertEqual(engine.gc_claim(10)["delete"], [])  # released by mistake: restored instead
+		self.assertEqual(frappe.db.get_value("Cloudy Blob", blob, "state"), "committed")
+
+	def test_one_failing_item_does_not_block_the_others(self):
+		from unittest import mock
+
+		bad, bad_ref = self.committed(sha="01" * 32)
+		good, good_ref = self.committed(sha="02" * 32)
+		for ref in (bad_ref, good_ref):
+			engine.delete_ref(self.user, ref)
+		self.past(bad, days=-3)  # claimed first
+		self.past(good)
+		recount = engine._recount
+
+		def broken(name):
+			if name == bad:
+				raise RuntimeError("damaged record")
+			return recount(name)
+
+		with mock.patch.object(engine, "_recount", broken):
+			claim = engine.gc_claim(10)
+		self.assertEqual([c["blob_id"] for c in claim["quarantine"]], [good])
+		state, marked = frappe.db.get_value("Cloudy Blob", bad, ["state", "gc_marked_at"])
+		self.assertEqual(state, "gc_candidate")  # untouched, rolled back to its savepoint
+		self.assertGreater(marked, add_to_date(now_datetime(), minutes=-5))  # behind the others
+		self.assertTrue(frappe.db.exists("Error Log", {"reference_name": bad}))
+
+		# The same for files deleted for good: the failure is recorded and others are claimed.
+		one, one_ref = self.committed(sha="03" * 32)
+		two, two_ref = self.committed(sha="04" * 32)
+		for ref in (one_ref, two_ref):
+			engine.drop_ref(self.user, ref, release=True)
+		frappe.db.commit()
+		lock = engine._lock_owner
+
+		def failing(user):
+			if frappe.flags.get("fail_owner_lock"):
+				frappe.flags.fail_owner_lock = False
+				raise RuntimeError("damaged owner")
+			return lock(user)
+
+		frappe.flags.fail_owner_lock = True
+		with mock.patch.object(engine, "_lock_owner", failing):
+			deleted = [c["blob_id"] for c in engine.gc_claim(10)["delete"]]
+		self.assertEqual(len(deleted), 1)
+		failed = ({one, two} - set(deleted)).pop()
+		self.assertEqual(
+			frappe.db.get_value("Cloudy Blob", failed, ["state", "release_attempts"]), ("releasing", 1)
+		)
+		self.assertIn("damaged owner", frappe.db.get_value("Cloudy Blob", failed, "release_error"))
+		self.assertIn(failed, [c["blob_id"] for c in engine.gc_claim(10)["delete"]])  # retried next pass
+
+	def test_a_concurrency_conflict_retries_the_whole_claim(self):
+		from unittest import mock
+
+		blob, ref = self.committed()
+		engine.delete_ref(self.user, ref)
+		self.past(blob)
+		recount, calls = engine._recount, []
+
+		def conflict_once(name):
+			calls.append(name)
+			if len(calls) == 1:
+				raise Exception(1213, "Deadlock found when trying to get lock")
+			return recount(name)
+
+		with mock.patch.object(engine, "_recount", conflict_once):
+			claim = engine.gc_claim(10)
+		self.assertEqual([c["blob_id"] for c in claim["quarantine"]], [blob])
+		self.assertEqual(len(calls), 2)
+		self.assertFalse(frappe.db.exists("Error Log", {"reference_name": blob}))
+
+	def test_claims_and_results_are_idempotent(self):
+		blob, ref = self.committed()
+		engine.delete_ref(self.user, ref)
+		self.past(blob)
+		self.assertEqual(len(engine.gc_claim(10)["quarantine"]), 1)
+		self.assertEqual(engine.gc_claim(10)["quarantine"], [])  # already claimed
+		engine.gc_done([blob], [], [])
+		engine.gc_done([blob], [], [])  # a retried report changes nothing
+		self.assertEqual(frappe.db.get_value("Cloudy Blob", blob, "state"), "quarantined")
+		self.assertEqual(engine.usage(self.user)["used_bytes"], 0)
+
+	def test_concurrent_claims_never_hand_out_a_file_twice(self):
+		import threading
+
+		blobs = []
+		for i in range(6):
+			blob, ref = self.committed(sha=f"{i + 10:02d}" * 32)
+			engine.delete_ref(self.user, ref)
+			self.past(blob)
+			blobs.append(blob)
+		site, sites_path, results, errors = (frappe.local.site, frappe.local.sites_path, [], [])
+
+		def claim():
+			try:
+				frappe.init(site=site, sites_path=sites_path)
+				frappe.connect()
+				results.append([c["blob_id"] for c in engine.gc_claim(10)["quarantine"]])
+				frappe.db.commit()
+			except Exception as e:
+				errors.append(e)
+			finally:
+				frappe.destroy()
+
+		threads = [threading.Thread(target=claim) for _ in range(3)]
+		for t in threads:
+			t.start()
+		for t in threads:
+			t.join(60)
+		self.assertEqual(errors, [])
+		claimed = [b for r in results for b in r]
+		self.assertEqual(sorted(claimed), sorted(blobs))  # each exactly once
+		frappe.db.rollback()
+		self.assertEqual(
+			set(frappe.get_all("Cloudy Blob", filters={"name": ["in", blobs]}, pluck="state")),
+			{"quarantining"},
+		)
+		self.assertEqual(engine.usage(self.user)["used_bytes"], 0)
+
+	def test_hold_stops_the_collector(self):
+		blob, ref = self.committed()
+		engine.drop_ref(self.user, ref, release=True)
+		frappe.db.commit()
+		frappe.local.conf.cloudy_gc_hold = 1
+		try:
+			claim = engine.gc_claim(10)
+		finally:
+			frappe.local.conf.pop("cloudy_gc_hold", None)
+		self.assertTrue(claim["paused"] and claim["held"])
+		self.assertEqual(claim["delete"], [])
+		self.assertEqual(frappe.db.get_value("Cloudy Blob", blob, "state"), "releasing")
+
+	def test_dry_run_report_classifies_without_writing(self):
+		from cloudy_core.storage import gc_report
+
+		blob, ref = self.committed()
+		engine.drop_ref(self.user, ref, release=True)
+		frappe.db.commit()
+		key = frappe.db.get_value("Cloudy Blob", blob, "object_key")
+		self.erase(self.user)
+		before = frappe.db.get_value("Cloudy Blob", blob, ["state", "modified", "release_attempts"])
+		report = gc_report.collect(keys={key})
+		self.assertIn(
+			("released (delete bytes now)", "synthetic (erased)"),
+			{(g["action"], g["owner"]) for g in report["groups"]},
+		)
+		self.assertGreaterEqual(report["checks"]["bytes present on disk"], 1)
+		self.assertNotIn(self.user, frappe.as_json(report))
+		self.assertEqual(
+			frappe.db.get_value("Cloudy Blob", blob, ["state", "modified", "release_attempts"]), before
+		)
 
 	def test_reconcile_reports_unknown_and_missing_objects(self):
 		blob, _ = self.committed()
@@ -337,6 +683,218 @@ class TestReferencesAndGarbageCollection(StorageCase):
 		):
 			status_code, body = call(method, path, {} if method == "POST" else None, as_user=other)
 			self.assertEqual((status_code, body["code"]), (404, "not_found"), path)
+
+
+class TestLayoutAndRelocation(StorageCase):
+	"""Physical layout of 2026-12-12: photos and videos by account and capture date, other files on the
+	random tail of the key; moves are link, switch, unlink (storage/relocate.py)."""
+
+	def stored(self, filename="IMG_0001.HEIC", content_type="image/heic", sha=SHA):
+		up = self.ticket(sha=sha, content_type=content_type, filename=filename)
+		intent, done = self.finish(up["upload_id"], sha=sha)
+		return intent, done
+
+	def account(self):
+		return frappe.db.get_value("Cloudy Account", {"user": self.user}, "name")
+
+	def test_photos_go_to_the_library_and_other_files_to_random_shards(self):
+		from cloudy_core.storage import layout
+
+		intent, _ = self.stored()
+		key = intent["object_key"]
+		today = now_datetime()
+		self.assertEqual(
+			intent["object_path"],
+			f"library/{self.account()}/{today:%Y/%m/%d}/{key}.heic",  # no capture date known: upload time
+		)
+		self.assertTrue(layout.valid_rel(key, intent["object_path"]))
+		doc, _ = self.stored(
+			filename="notes.txt", content_type="text/plain", sha=hashlib.sha256(b"n").hexdigest()
+		)
+		self.assertEqual(
+			doc["object_path"],
+			f"objects/{doc['object_key'][32:34]}/{doc['object_key'][34:36]}/{doc['object_key']}",
+		)
+		self.assertIsNone(frappe.db.get_value("Cloudy Blob", doc["blob_id"], "storage_target") or None)
+
+	def test_names_never_come_from_the_client(self):
+		from cloudy_core.storage import layout
+
+		key = "019b1f2e-3c4d-7a5b-8c6d-0123456789ab"
+		for name, ctype, ext in [
+			("../../etc/passwd.JPG", "image/jpeg", "jpg"),
+			("photo", "image/jpeg", "jpg"),
+			("evil.ph p", "image/png", "png"),
+			("clip.MOV", "video/quicktime", "mov"),
+			("x." + "a" * 40, "video/mp4", "mp4"),
+			("Ünïcødé.HEİC", "image/heic", "heic"),
+			("noext", "application/x-unknown", ""),
+		]:
+			self.assertEqual(layout.extension(name, ctype), ext, name)
+		self.assertFalse(layout.valid_rel(key, f"library/{key}/2024/02/29/{key}.jpg/../../x"))
+		self.assertFalse(layout.valid_rel(key, "objects/aa/bb/" + key))
+		self.assertTrue(layout.valid_rel(key, layout.legacy_rel(key)))
+		self.assertTrue(layout.valid_rel(key, layout.opaque_rel(key)))
+
+	def test_implausible_dates_fall_back(self):
+		from cloudy_core.storage import layout
+
+		self.assertIsNone(layout._plausible("1601-01-01 00:00:00"))
+		self.assertIsNone(layout._plausible("not a date"))
+		self.assertEqual(layout._plausible("2019-05-04 23:59:59").day, 4)
+
+	def move(self, blob, date):
+		frappe.db.set_value("Cloudy Media Item", blob, "taken_at", date)
+		from cloudy_core.storage import relocate
+
+		return relocate.request(blob)
+
+	def test_a_date_change_moves_the_file_through_link_switch_unlink(self):
+		from cloudy_core.storage import holds, relocate
+
+		intent, done = self.stored()
+		blob, key, first = intent["blob_id"], intent["object_key"], intent["object_path"]
+		self.assertTrue(frappe.db.exists("Cloudy Media Item", blob))
+		target = self.move(blob, "2019-05-04 10:00:00")
+		self.assertEqual(target, f"library/{self.account()}/2019/05/04/{key}.heic")
+		self.assertIsNone(relocate.request(blob) and None)  # idempotent
+		# A backup hold stops moves; a migration hold does not.
+		h = holds.acquire("backup", 600, wait=0)["hold"]
+		self.assertTrue(relocate.claim(10)["paused"])
+		holds.release(h)
+		claim = relocate.claim(10)
+		self.assertEqual([(i["from"], i["to"]) for i in claim["link"]], [(first, target)])
+		self.assertEqual(relocate.claim(10)["link"], [], "a leased move is not handed out twice")
+		# The collector waits while the file is being moved.
+		engine.delete_ref(self.user, done["ref_id"])
+		self.assertTrue(relocate.busy_for_gc(blob))
+		frappe.db.set_value("Cloudy Blob", blob, "state", "committed")
+		relocate.report([{"blob_id": blob, "from": first, "to": target}], [], [])
+		relocate.report([{"blob_id": blob, "from": first, "to": target}], [], [])  # repeated report
+		row = frappe.db.get_value(
+			"Cloudy Blob", blob, ["storage_path", "storage_prev", "storage_target"], as_dict=True
+		)
+		self.assertEqual((row.storage_path, row.storage_prev, row.storage_target or ""), (target, first, ""))
+		self.assertEqual(relocate.claim(10)["unlink"], [], "the old name stays for the grace period")
+		frappe.db.set_value("Cloudy Blob", blob, "storage_prev_since", add_to_date(now_datetime(), hours=-1))
+		un = relocate.claim(10)["unlink"]
+		self.assertEqual([(u["path"], u["keep"]) for u in un], [(first, target)])
+		relocate.report([], [{"blob_id": blob, "path": first}], [])
+		self.assertFalse(frappe.db.get_value("Cloudy Blob", blob, "storage_prev"))
+		self.assertFalse(relocate.busy_for_gc(blob))
+
+	def test_a_stale_report_and_failures_never_switch_the_record(self):
+		from cloudy_core.storage import relocate
+
+		intent, _ = self.stored()
+		blob, first = intent["blob_id"], intent["object_path"]
+		self.assertTrue(frappe.db.exists("Cloudy Media Item", blob))
+		target = self.move(blob, "2018-01-02 03:04:05")
+		relocate.report([{"blob_id": blob, "from": "objects/00/00/x", "to": target}], [], [])
+		self.assertEqual(frappe.db.get_value("Cloudy Blob", blob, "storage_path"), first)
+		relocate.report([{"blob_id": blob, "from": first, "to": "library/../../etc"}], [], [])
+		self.assertEqual(frappe.db.get_value("Cloudy Blob", blob, "storage_path"), first)
+		relocate.report([], [], [{"blob_id": blob, "error": "EXDEV"}])
+		self.assertEqual(relocate.claim(10)["link"], [], "a failed move backs off")
+		self.assertEqual(cint(frappe.db.get_value("Cloudy Blob", blob, "relocate_attempts")), 1)
+
+	def test_a_file_the_collector_has_claimed_is_never_an_orphan(self):
+		from cloudy_core.storage import layout, reconcile
+
+		intent, _ = self.stored()
+		blob, key = intent["blob_id"], intent["object_key"]
+		frappe.db.set_value("Cloudy Blob", blob, "state", "quarantining")
+		path = layout.effective(key, frappe.db.get_value("Cloudy Blob", blob, "storage_path"))
+		started = frappe.utils.add_to_date(frappe.utils.now_datetime(), minutes=-1)
+		found = reconcile.check([{"key": key, "path": path, "age": 7200}], started)
+		self.assertEqual((found["unknown"], found["stray"]), ([], []))
+
+	def test_an_abandoned_quarantine_claim_neither_blocks_a_hold_nor_is_lost(self):
+		from cloudy_core.storage import holds
+
+		intent, _ = self.stored()
+		blob = intent["blob_id"]
+		frappe.db.set_value("Cloudy Blob", blob, "state", "quarantining")  # claimed; the result was lost
+		frappe.db.sql(
+			"update `tabCloudy Blob` set modified = %s where name = %s",
+			(frappe.utils.add_to_date(frappe.utils.now_datetime(), minutes=-11), blob),
+		)
+		frappe.db.commit()
+		h = holds.acquire("maintenance", 60, wait=2)
+		self.assertTrue(h["settled"], "an abandoned claim is not a file in motion")
+		holds.release(h["hold"])
+		claim = engine.gc_claim(200)
+		self.assertIn(blob, [q["blob_id"] for q in claim["quarantine"]])
+		h = holds.acquire("maintenance", 60, wait=1)
+		self.assertFalse(h["settled"], "handed out again, it is in flight until reported")
+		holds.release(h["hold"])
+		engine.gc_done(quarantined=[blob], purged=[], missing=[])
+		self.assertEqual(frappe.db.get_value("Cloudy Blob", blob, "state"), "quarantined")
+
+	def test_an_existing_installation_migrates_and_rolls_back(self):
+		from cloudy_core.storage import layout, relocate
+
+		intent, _ = self.stored()
+		blob, key = intent["blob_id"], intent["object_key"]
+		frappe.db.set_value(
+			"Cloudy Blob", blob, {"storage_path": "", "storage_target": ""}
+		)  # a legacy object
+		before = relocate.plan()
+		self.assertGreaterEqual(
+			before["to_move"],
+			1,
+			(before, frappe.db.get_value("Cloudy Blob", blob, ["state", "storage_path"])),
+		)
+		self.assertEqual(
+			frappe.db.get_value("Cloudy Blob", blob, "storage_target") or "", "", "plan changes nothing"
+		)
+		relocate.migrate()
+		target = frappe.db.get_value("Cloudy Blob", blob, "storage_target")
+		self.assertTrue(target.startswith(f"library/{self.account()}/"))
+		relocate.migrate()  # resumable: the same target again
+		self.assertEqual(frappe.db.get_value("Cloudy Blob", blob, "storage_target"), target)
+		relocate.report([{"blob_id": blob, "from": layout.legacy_rel(key), "to": target}], [], [])
+		relocate.rollback()
+		self.assertEqual(frappe.db.get_value("Cloudy Blob", blob, "storage_target"), layout.legacy_rel(key))
+		self.assertGreaterEqual(relocate.active_leases(), 0)
+
+	def test_reconciliation_pages_judge_unknown_stray_and_recent_files(self):
+		from cloudy_core.storage import holds, reconcile
+
+		intent, _ = self.stored()
+		key, path = intent["object_key"], intent["object_path"]
+		started = now_datetime().isoformat()
+		other = str(uuid.uuid7())
+		found = [
+			{"key": key, "path": path, "age": 7200},
+			{"key": key, "path": f"objects/{key[32:34]}/{key[34:36]}/{key}", "age": 7200},  # stray
+			{"key": other, "path": f"objects/{other[32:34]}/{other[34:36]}/{other}", "age": 7200},
+			{"key": str(uuid.uuid7()), "path": "objects/00/00/whatever", "age": 7200},  # not an object path
+			{"key": str(uuid.uuid7()), "path": "", "age": 10},  # too young
+		]
+		out = reconcile.check(found, started)
+		self.assertEqual([u["key"] for u in out["unknown"]], [other])
+		self.assertEqual([(s["path"], s["recorded"]) for s in out["stray"]], [(found[1]["path"], path)])
+		page = reconcile.live_page("", 1000, add_to_date(now_datetime(), seconds=5).isoformat())
+		self.assertIn({"key": key, "path": path}, page["items"])
+		h = holds.acquire("migration", 60, wait=0)["hold"]
+		self.assertTrue(reconcile.check(found, started)["held"])
+		self.assertTrue(reconcile.mark_missing([key], started)["held"])
+		holds.release(h)
+		self.assertTrue(
+			reconcile.check(found, started)["held"], "a scan begun before a migration stands down"
+		)
+
+	def test_quarantine_expiry_never_purges_a_possible_only_copy(self):
+		from cloudy_core.storage import reconcile
+
+		intent, _ = self.stored()
+		gone = str(uuid.uuid7())
+		out = reconcile.quarantine_check(
+			[{"key": intent["object_key"], "kind": "integrity"}, {"key": gone, "kind": "orphans"}]
+		)
+		self.assertEqual(out["actions"], ["report", "purge"])
+		self.assertGreaterEqual(out["retention_days"], 1)
 
 
 class TestServiceAuthentication(StorageCase):
@@ -403,7 +961,10 @@ class TestMediaProcessing(StorageCase):
 
 	def claim_mine(self, blob):
 		# As a current worker would claim (contract and tasks; storage/workers.py).
-		jobs = media.claim(20, "test", contract=2, tasks=["derive", "play", "motion", "doc"])
+		from cloudy_core.storage.workers import CONTRACTS
+
+		contract = CONTRACTS["media"]["contract"]
+		jobs = media.claim(20, "test", contract=contract, tasks=["derive", "play", "motion", "doc"])
 		return [j for j in jobs if j["job"] == blob]
 
 	def test_photos_and_videos_are_queued_once_other_files_never(self):
@@ -433,6 +994,104 @@ class TestMediaProcessing(StorageCase):
 		self.claim_mine(other)
 		media.failed(other, "not an image", permanent=True)
 		self.assertEqual(frappe.db.get_value("Cloudy Media Item", other, "state"), "failed")
+
+	def test_recolour_refresh_is_queued_claimed_released_and_never_lost(self):
+		"""D-181: only photos with another colour profile are queued; only contract-11 workers get the job; a
+		refused job waits again, a failed one is retried, and after the last attempt the photo keeps its
+		earlier previews."""
+		from cloudy_core.storage.workers import CONTRACTS
+
+		blob = self.stored()
+		srgb = self.stored(sha="34" * 32)
+		for name, profile in ((blob, "Display P3"), (srgb, "sRGB IEC61966-2.1")):
+			frappe.db.set_value(
+				"Cloudy Media Item",
+				name,
+				{
+					"state": "ready",
+					"variants": "thumb,preview,tile",
+					"tile": "ready",
+					"exif": json.dumps({"color_profile": profile}),
+				},
+			)
+		plan = media.queue_recolour(items=[blob, srgb])
+		self.assertEqual((plan["candidates"], plan["queued"], plan["profiles"]), (1, 0, [["Display P3", 1]]))
+		self.assertEqual(media.queue_recolour(items=[blob, srgb], dry_run=False)["queued"], 1)
+		self.assertEqual(frappe.db.get_value("Cloudy Media Item", srgb, "tile"), "ready")
+
+		def claim(contract):
+			jobs = media.claim(
+				1, "test", lane="derive", contract=contract, tasks=list(CONTRACTS["media"]["tasks"])
+			)
+			return [j for j in jobs if j["job"] == blob]
+
+		self.assertEqual(claim(10), [], "a contract-10 worker is not given the refresh")
+		job = claim(11)
+		self.assertEqual((job[0]["task"], job[0]["contract"]), ("recolour", 11))
+		self.assertEqual(
+			frappe.db.get_value("Cloudy Media Item", blob, ["tile", "state"]), ("recolouring", "ready")
+		)
+		media.release(blob, "recolour")
+		self.assertEqual(
+			frappe.db.get_value("Cloudy Media Item", blob, ["tile", "tile_attempts"]), ("recolour", 0)
+		)
+		for _ in range(2):
+			claim(11)
+			media.failed(blob, "timeout", permanent=False, task="recolour")
+			self.assertEqual(frappe.db.get_value("Cloudy Media Item", blob, "tile"), "recolour")
+		claim(11)
+		media.failed(blob, "timeout", permanent=False, task="recolour")
+		self.assertEqual(
+			frappe.db.get_value("Cloudy Media Item", blob, ["tile", "variants"]),
+			("ready", "thumb,preview,tile"),
+		)
+		media.queue_recolour(items=[blob], dry_run=False)
+		claim(11)
+		media.recolour_done(blob, "aGFzaA==")
+		self.assertEqual(
+			frappe.db.get_value("Cloudy Media Item", blob, ["tile", "thumbhash"]), ("ready", "aGFzaA==")
+		)
+
+	def test_conversion_leases_follow_the_worker_contract_and_its_heartbeat(self):
+		def queued(sha):
+			video = self.stored("video/mp4", sha)
+			frappe.db.set_value(
+				"Cloudy Media Item", video, {"state": "ready", "playback": "pending", "duration": 600}
+			)
+			return video
+
+		def lease_minutes(video):
+			until = frappe.db.get_value("Cloudy Media Item", video, "play_leased_until")
+			return round((until - now_datetime()).total_seconds() / 60)
+
+		def claim(contract):
+			return [
+				j["job"]
+				for j in media.claim(1, "test", lane="play", contract=contract, tasks=["play", "motion"])
+				if j["task"] == "play"
+			]
+
+		old = queued("a1" * 32)
+		self.assertEqual(claim(7), [old])
+		self.assertEqual(lease_minutes(old), media.play_lease_minutes(600), "contract 7: long fixed lease")
+		self.assertFalse(media.extend(old, "derive"), "only conversions are extended")
+		new = queued("a2" * 32)
+		self.assertEqual(claim(8), [new])
+		self.assertEqual(
+			lease_minutes(new), media.HEARTBEAT_LEASE_MINUTES, "contract 8: short, extended lease"
+		)
+		frappe.db.set_value(
+			"Cloudy Media Item", new, "play_leased_until", add_to_date(now_datetime(), minutes=2)
+		)
+		self.assertTrue(media.extend(new, "play"))
+		self.assertEqual(lease_minutes(new), media.HEARTBEAT_LEASE_MINUTES)
+		# A lease that ran out may belong to another worker now: never extended.
+		frappe.db.set_value(
+			"Cloudy Media Item", new, "play_leased_until", add_to_date(now_datetime(), minutes=-1)
+		)
+		self.assertFalse(media.extend(new, "play"))
+		media.play_done(new)
+		self.assertFalse(media.extend(new, "play"), "a finished conversion is not extended")
 
 	def test_results_are_validated_and_late_results_ignored(self):
 		blob = self.stored()

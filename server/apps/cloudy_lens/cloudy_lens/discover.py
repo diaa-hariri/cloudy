@@ -202,10 +202,16 @@ def _text(user: str, f: dict, w: list[str], p: dict) -> str:
 		w.append(cond)
 		return f" join `{ocr.TABLE}` o on o.asset = a.name and o.owner_user = %(user)s"
 	else:  # metadata: file name, camera, place or a person's name
+		from cloudy_core.storage import places
+
 		p["q"] = _like(q)
+		# Places also by their name in the reader's language ("Genève" finds what is stored as "Geneva").
+		names, regions = places.stored_names(p["q"])
+		p.update(q_names=tuple(names) or ("",), q_regions=tuple(regions) or ("",))
 		w.append(
 			"(a.filename like %(q)s or m.camera_make like %(q)s or m.camera_model like %(q)s or m.lens_model like %(q)s"
 			f" or {geo.NAME} like %(q)s or {geo.REGION} like %(q)s or a.description like %(q)s"
+			f" or {geo.NAME} in %(q_names)s or {geo.REGION} in %(q_regions)s"
 			" or a.name in (select fa.asset from `tabLens Face` fa join `tabLens Person` pe on pe.name = fa.person"
 			" where pe.owner_user = %(user)s and pe.label like %(q)s))"
 		)
@@ -331,7 +337,9 @@ def changed(user: str) -> None:
 	"""Something Explore or the filters show changed in this library: recompute on the next visit."""
 	for part in ("places", "facts"):
 		frappe.cache.delete_value(f"cloudy:lens:summary:{user}:{part}")
-	frappe.cache.delete_value(f"cloudy:lens:search-options:{user}")
+	from cloudy_core.storage.places import LANGS
+
+	frappe.cache.delete_value([f"cloudy:lens:search-options:{user}:{lang}" for lang in LANGS])
 
 
 def _cached(user: str, part: str, compute) -> dict | list:
@@ -428,9 +436,32 @@ def _library_facts(user: str) -> dict:
 	return _cached(user, "facts", compute)
 
 
+def _option_places(rows: list[dict], lang: str) -> list[dict]:
+	"""Filter places: stored names as values, names in the reader's language as labels."""
+	from cloudy_core.storage import places as gazetteer
+
+	shown = [{"name": p["name"], "region": p["region"], "country": p["country"]} for p in rows]
+	gazetteer.localize(shown, lang)
+	return [
+		{
+			"country": p["country"],
+			"region": p["region"],
+			"name": p["name"],
+			"count": p["count"],
+			"label": s["name"],
+			"region_label": s["region"],
+		}
+		for p, s in zip(rows, shown, strict=True)
+	]
+
+
 def options(user: str) -> dict:
-	"""What the filters can offer, from the caller's own library (cached a minute per account)."""
-	key = f"cloudy:lens:search-options:{user}"
+	"""What the filters can offer, from the caller's own library (cached a minute per account and language).
+	Places keep their stored names as filter values, with `label` and `region_label` to show."""
+	from cloudy_core.storage import places as gazetteer
+
+	lang = gazetteer.request_lang()
+	key = f"cloudy:lens:search-options:{user}:{lang}"
 	hit = frappe.cache.get_value(key)
 	if hit:
 		return hit
@@ -450,10 +481,7 @@ def options(user: str) -> dict:
 	]
 	out = {
 		"people": people,
-		"places": [
-			{"country": p["country"], "region": p["region"], "name": p["name"], "count": p["count"]}
-			for p in place_counts(user)[:5000]
-		],
+		"places": _option_places(place_counts(user)[:5000], lang),
 		"cameras": facts["cameras"],
 		"lenses": facts["lenses"],
 		"albums": albums,
@@ -484,9 +512,11 @@ def _places(user: str, limit: int | None = None, min_count: int = 1) -> list[dic
 	rows = rows[: limit or None]
 	covers = _covers(user, rows)
 	views = {v["id"]: v for v in geo.views_for(user, list(covers.values()))} if covers else {}
+	from cloudy_core.storage import places
+
 	out = []
 	for r in rows:
-		key = f"{r['country']}|{r['region']}|{r['name']}"
+		key = places.place_key(r["country"], r["region"], r["name"])
 		view = views.get(covers.get(key, "")) or {}
 		out.append(
 			{
@@ -499,6 +529,7 @@ def _places(user: str, limit: int | None = None, min_count: int = 1) -> list[dic
 				"tile": view.get("tile"),
 			}
 		)
+	places.localize(out)  # shown names only: keys stay those of the stored names
 	return out
 
 

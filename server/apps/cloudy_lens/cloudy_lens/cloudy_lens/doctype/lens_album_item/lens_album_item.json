@@ -8,7 +8,8 @@
  "field_order": [
   "album",
   "asset",
-  "added_at"
+  "added_at",
+  "manual"
  ],
  "fields": [
   {
@@ -33,6 +34,13 @@
    "fieldname": "added_at",
    "fieldtype": "Datetime",
    "label": "Added at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "manual",
+   "fieldtype": "Check",
+   "label": "Added by a person",
+   "default": "1",
    "read_only": 1
   }
  ],

@@ -25,7 +25,7 @@ def make_user(label="user", apps=("lens", "drive"), admin=False, password=PASSWO
 		email,
 		f"Test {label}",
 		password=password,
-		apps={a: a in apps for a in ("lens", "drive")},
+		apps={a: a in apps for a in accounts.app_roles()},
 		admin=admin,
 		created_via="admin",
 		email_verified=True,
@@ -56,6 +56,9 @@ def call(method: str, path: str, body=None, query=None, as_user: str | None = No
 
 
 def cleanup():
+	from cloudy_core.devguard import require_disposable
+
+	require_disposable("delete synthetic test data")
 	from cloudy_core import mail, ratelimit
 
 	frappe.db.rollback()
@@ -70,6 +73,7 @@ def cleanup():
 			"Cloudy Blob",
 		):
 			frappe.db.delete(doctype, {"user": user})
+		frappe.db.delete("Cloudy Push Token", {"user": user})
 		frappe.db.delete("Cloudy Device", {"user": user})
 		frappe.db.delete("Cloudy Notification", {"user": user})
 		frappe.db.delete("Cloudy Account", {"user": user})

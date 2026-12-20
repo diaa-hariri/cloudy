@@ -8,6 +8,7 @@ export function useSpace() {
     if (p === '/lens' || p.startsWith('/lens/')) return 'lens'
     if (p === '/drive' || p.startsWith('/drive/')) return 'drive'
     if (p === '/admin' || p.startsWith('/admin/')) return 'admin'
+    for (const id of ['basket', 'agenda', 'tempo'] as const) if (p === '/' + id || p.startsWith(`/${id}/`)) return id
     return 'home'
   })
 }
@@ -15,10 +16,14 @@ export function useSpace() {
 export function useStorageUsage() {
   const usage = useState<Usage | null>('shell-usage', () => null)
   const loading = useState<boolean>('shell-usage-loading', () => false)
+  const fetchedAt = useState<number>('shell-usage-at', () => 0)
   const api = useApi()
-  async function refresh() {
+  // force: after this tab changed storage (uploads, deletions); otherwise at most once a minute.
+  async function refresh(force = true) {
     if (loading.value) return
+    if (!force && Date.now() - fetchedAt.value < 60_000) return
     loading.value = true
+    fetchedAt.value = Date.now()
     try {
       usage.value = await api.get<Usage>('/storage/usage')
     } catch {
@@ -31,7 +36,7 @@ export function useStorageUsage() {
   if (import.meta.client && !useState('shell-usage-focus', () => false).value) {
     useState('shell-usage-focus').value = true
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && usage.value) refresh()
+      if (document.visibilityState === 'visible' && usage.value) refresh(false)
     })
   }
   return { usage, refresh }

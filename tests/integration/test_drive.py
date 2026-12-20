@@ -11,6 +11,7 @@ import datetime as dt
 import hashlib
 import json
 import time
+import typing
 import unittest
 
 import frappe
@@ -523,7 +524,7 @@ class TestTrash(Base):
 		self.assertEqual(c.get(f"/drive/nodes/{node['id']}").status_code, 404)
 		s.fresh()
 		state = frappe.db.get_value("Cloudy Blob", {"user": address, "sha256": digest(51, 2 * KiB)}, "state")
-		self.assertEqual(state, "gc_candidate")
+		self.assertEqual(state, "releasing", "deleted for good frees the space at once (D-150)")
 
 
 class TestSharing(Base):
@@ -545,6 +546,10 @@ class TestSharing(Base):
 		).json()["grants"]
 		self.assertEqual([(g["email"], g["role"]) for g in grants], [(guest_address, "viewer")])
 		self.assertEqual([i["id"] for i in guest.get("/drive/shared").json()["items"]], [shared])
+		# The top of the share is marked for the guest; what it holds and the owner's own view are not.
+		self.assertTrue(guest.get(f"/drive/nodes/{shared}").json()["shared_root"])
+		self.assertFalse(guest.get(f"/drive/nodes/{f['id']}").json()["shared_root"])
+		self.assertFalse(owner.get(f"/drive/nodes/{shared}").json()["shared_root"])
 		self.assertEqual(hashlib.sha256(self.fetch(guest, f["id"])).hexdigest(), digest(61, 4 * KiB))
 		self.assertEqual(guest.get(f"/drive/nodes/{private}").status_code, 404)
 		self.assertEqual(stranger.get(f"/drive/nodes/{shared}").status_code, 404)
@@ -652,3 +657,261 @@ class TestCollectionsAndJournal(Base):
 			frappe.db.set_default("cloudy_drive_journal_floor", "0")
 			frappe.db.commit()
 		time.sleep(0)
+
+
+class TestOriginalTimesAndRoot(Base):
+	"""D-176: the file's own times, kept apart from Cloudy's, and exactly one My Drive per account."""
+
+	def test_client_times_are_kept_shown_sorted_and_copied(self):
+		c, _ = self.person("times")
+		root = self.root(c)
+		folder = self.folder(c, root, "Times")
+		old = self.upload(
+			c,
+			folder,
+			"old.bin",
+			2 * KiB,
+			seed=41,
+			modified_at="2014-03-09T10:15:00+01:00",
+			created_at="2014-03-01T08:00:00+01:00",
+			source={"v": 1, "kind": "sync", "client": "ios-files"},
+		)
+		new = self.upload(c, folder, "new.bin", 2 * KiB, seed=42, modified_at="2025-07-01T12:00:00Z")
+		self.assertTrue(old["file_modified_at"].startswith("2014-03-09"))
+		self.assertTrue(old["file_created_at"].startswith("2014-03-01"))
+		self.assertEqual(old["source_kind"], "sync")
+		self.assertNotEqual(old["updated_at"][:4], "2014")  # Cloudy's own time stays separate
+		order = c.get(f"/drive/nodes/{folder}/children?sort=modified").json()["items"]
+		self.assertEqual([i["name"] for i in order], ["old.bin", "new.bin"])
+		# A copy keeps the file's own times.
+		copy = c.post(f"/drive/nodes/{old['id']}/copy", {"parent_id": root}).json()
+		self.assertTrue(copy["file_modified_at"].startswith("2014-03-09"))
+		# A new version without a time was modified now; the creation time stays.
+		again = self.upload(c, None, "old.bin", 2 * KiB, seed=43, node_id=old["id"], parent_id=None)
+		self.assertFalse(again["file_modified_at"].startswith("2014"))
+		self.assertTrue(again["file_created_at"].startswith("2014-03-01"))
+		self.assertTrue(new["file_modified_at"].startswith("2025-07-01"))
+
+	def test_implausible_times_are_ignored_and_bad_input_refused(self):
+		c, _ = self.person("badtimes")
+		root = self.root(c)
+		future = self.upload(c, root, "future.bin", KiB, seed=44, modified_at="2999-01-01T00:00:00Z")
+		self.assertFalse(future["file_modified_at"].startswith("2999"))
+		r = c.post(
+			"/drive/uploads",
+			{"parent_id": root, "name": "x.bin", "size": 1, "source": {"v": 1, "kind": "teleport"}},
+		)
+		self.assertEqual(r.status_code, 400)
+
+	def test_one_root_per_account_even_when_requested_together(self):
+		import threading
+
+		address = s.make_user("rootrace", apps=("drive",))
+		clients = []
+		for _ in range(4):
+			client = Client()
+			self.assertEqual(client.login(address, s.PASSWORD).status_code, 200)
+			clients.append(client)
+		ids, barrier = [], threading.Barrier(len(clients))
+
+		def ask(client):
+			barrier.wait()
+			ids.append(client.get("/drive/root").json()["id"])
+
+		threads = [threading.Thread(target=ask, args=(client,)) for client in clients]
+		for t in threads:
+			t.start()
+		for t in threads:
+			t.join()
+		self.assertEqual(len(set(ids)), 1)
+		s.fresh()
+		self.assertEqual(frappe.db.count("Drive Node", {"owner_user": address, "is_root": 1}), 1)
+		self.assertTrue(
+			frappe.db.sql("show index from `tabDrive Node` where Key_name = 'drive_node_one_root'")
+		)
+
+	def test_backfill_sets_times_only_for_unchanged_migrated_files(self):
+		import os
+		import tempfile
+
+		from cloudy_drive import backfill, integrity
+
+		c, address = self.person("backfill")
+		root = self.root(c)
+		same = self.upload(c, root, "same.bin", 2 * KiB, seed=51)
+		edited = self.upload(c, root, "edited.bin", 2 * KiB, seed=52)
+		lines = [
+			{
+				"node_id": same["id"],
+				"sha256": same["sha256"],
+				"size": same["size"],
+				"modified_at": "2011-05-04T09:00:00Z",
+			},
+			# The manifest's content differs from what the file holds now: left alone.
+			{
+				"node_id": edited["id"],
+				"sha256": "0" * 64,
+				"size": edited["size"],
+				"modified_at": "2011-05-04T09:00:00Z",
+			},
+			{
+				"node_id": "00000000-0000-7000-8000-000000000000",
+				"sha256": "1" * 64,
+				"size": 1,
+				"modified_at": "2011-01-01",
+			},
+		]
+		fd, path = tempfile.mkstemp(suffix=".jsonl")
+		try:
+			with os.fdopen(fd, "w") as f:
+				f.write("\n".join(json.dumps(x) for x in lines))
+			s.fresh()
+			# Files migrated before D-176 have no original time: make "same" look like one of them.
+			frappe.db.set_value("Drive Node", same["id"], "file_modified_at", None, update_modified=False)
+			frappe.db.commit()
+			plan = backfill.run(path, address)
+			self.assertEqual(
+				(plan["counts"]["ok"], plan["counts"]["content_changed"], plan["counts"]["missing"]),
+				(1, 1, 1),
+			)
+			s.fresh()
+			self.assertIsNone(frappe.db.get_value("Drive Node", same["id"], "file_modified_at"))  # plan only
+			before = integrity.snapshot(address)
+			done = backfill.run(path, address, apply=True)
+			self.assertEqual(done["counts"]["ok"], 1)
+			s.fresh()
+			self.assertEqual(integrity.compare(before, integrity.snapshot(address)), [])  # only times changed
+			view = c.get(f"/drive/nodes/{same['id']}").json()
+			self.assertTrue(view["file_modified_at"].startswith("2011-05-04"))
+			self.assertGreater(view["metadata_version"], same["metadata_version"])
+			self.assertFalse(
+				c.get(f"/drive/nodes/{edited['id']}").json()["file_modified_at"].startswith("2011")
+			)
+			s.fresh()
+			self.assertEqual(backfill.run(path, address)["counts"]["already_set"], 1)  # idempotent
+			self.assertEqual(backfill.run(path, "someone-else@cloudy-test.example")["counts"]["not_owner"], 2)
+		finally:
+			os.unlink(path)
+
+	def test_duplicate_root_repair_removes_only_an_empty_extra_root(self):
+		import uuid
+
+		from cloudy_drive import integrity, roots
+
+		c, address = self.person("duproot")
+		root = self.root(c)
+		self.folder(c, root, "Kept")
+		s.fresh()
+		frappe.db.sql_ddl("alter table `tabDrive Node` drop index `drive_node_one_root`")
+		try:
+			older = str(uuid.uuid7())
+			frappe.db.sql(
+				"""insert into `tabDrive Node` (name, owner_user, kind, title, name_key, path, is_root, content_version,
+				metadata_version, created_by_user, updated_by_user, updated_at, creation, modified, docstatus, idx)
+				values (%s, %s, 'folder', 'My Drive', 'my drive', %s, 1, 0, 1, %s, %s, now(), '2026-12-12 10:00:00',
+				now(), 0, 0)""",
+				(older, address, f"/{older}/", address, address),
+			)
+			frappe.db.commit()
+			self.assertEqual(c.get("/drive/root").json()["id"], root)  # the root in use stays in use
+			before = integrity.snapshot(address)
+			self.assertEqual((before["roots"]["count"], before["roots"]["empty"]), (2, 1))
+			plan = [r for r in roots.repair() if r["owner"] == address]
+			self.assertEqual([(r["root"], r["keep"], r["removable"]) for r in plan], [(older, root, True)])
+			done = [r for r in roots.repair(apply=True) if r["owner"] == address]
+			self.assertTrue(done[0]["removed"])
+			s.fresh()
+			self.assertEqual(frappe.db.count("Drive Node", {"owner_user": address, "is_root": 1}), 1)
+			after = integrity.snapshot(address)
+			self.assertEqual(integrity.compare(before, after), [])
+			self.assertEqual((after["roots"]["count"], after["roots"]["empty"]), (1, 0))
+			self.assertIn("Kept", self.children(c, root))
+		finally:
+			s.fresh()
+			roots.ensure_index()
+			frappe.db.commit()
+		self.assertTrue(
+			frappe.db.sql("show index from `tabDrive Node` where Key_name = 'drive_node_one_root'")
+		)
+
+
+def text_pdf(lines: list[tuple[int, str]]) -> bytes:
+	"""A one-page PDF with a text layer (Helvetica, one line per entry: size, text), like an OCR'd scan."""
+	ops, y = [], 780
+	for size, text in lines:
+		safe = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+		ops.append(f"BT /F1 {size} Tf 60 {y} Td ({safe}) Tj ET")
+		y -= size + 10
+	stream = "\n".join(ops).encode("latin-1")
+	objects = [
+		b"<< /Type /Catalog /Pages 2 0 R >>",
+		b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+		b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+		b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+	]
+	out, offsets = bytearray(b"%PDF-1.4\n"), []
+	for number, body in enumerate(objects, 1):
+		offsets.append(len(out))
+		out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+	xref = len(out)
+	out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+	out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+	out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+	return bytes(out)
+
+
+class TestScanNames(Base):
+	"""D-174, D-182: a scanned PDF is read by the office worker (poppler) and gets a name suggestion."""
+
+	SCAN: typing.ClassVar[dict] = {"v": 1, "kind": "scan", "client": "ios", "pages": 1, "ocr": "on-device"}
+
+	def wait_suggestion(self, client, node_id, timeout=120):
+		deadline = time.monotonic() + timeout
+		while time.monotonic() < deadline:
+			for item in client.get("/drive/scan-names").json()["suggestions"]:
+				if item["id"] == node_id:
+					return item
+			time.sleep(2)
+		self.fail("no name suggestion")
+
+	def test_a_scanned_invoice_is_named_from_its_content_with_undo(self):
+		c, _ = self.person()
+		root = self.root(c)
+		self.assertEqual(c.get("/drive/scan-naming").json()["mode"], "suggest")
+		pdf = text_pdf(
+			[
+				(20, "FACTURE"),
+				(10, "Swisscom (Suisse) SA"),
+				(10, "Date de facture: 05.12.2026"),
+				(10, "Total a payer CHF 79.00"),
+				(10, "IBAN CH93 0076 2011 6238 5295 7"),
+			]
+		)
+		node = self.upload(
+			c,
+			root,
+			"Scan 2026-12-18 14-05-00.pdf",
+			data=pdf,
+			content_type="application/pdf",
+			source=self.SCAN,
+		)
+		item = self.wait_suggestion(c, node["id"])
+		self.assertEqual(item["type"], "invoice")
+		self.assertIn("Swisscom", item["suggestion"])
+		self.assertTrue(item["suggestion"].endswith(".pdf"))
+		self.assertEqual(c.get(f"/drive/nodes/{node['id']}").json()["name"], "Scan 2026-12-18 14-05-00.pdf")
+		applied = c.post(f"/drive/scan-names/{node['id']}/apply", {})
+		self.assertEqual(applied.status_code, 200, applied.text)
+		self.assertEqual(applied.json()["node"]["name"], item["suggestion"])
+		undone = c.post(f"/drive/scan-names/{node['id']}/undo", {})
+		self.assertEqual(undone.json()["node"]["name"], "Scan 2026-12-18 14-05-00.pdf")
+		self.assertEqual(c.post(f"/drive/scan-names/{node['id']}/dismiss", {}).status_code, 200)
+		self.assertEqual(c.get("/drive/scan-names").json()["suggestions"], [])
+		# An ordinary PDF upload is never read; someone else cannot act on the suggestion.
+		other, _ = self.person("intruder")
+		self.assertEqual(other.post(f"/drive/scan-names/{node['id']}/apply", {}).status_code, 404)
+		plain = self.upload(c, root, "Report.pdf", data=pdf, content_type="application/pdf")
+		self.assertEqual(c.post(f"/drive/scan-names/{plain['id']}/apply", {}).status_code, 404)
+		saved = c.call("PUT", "/drive/scan-naming", {"mode": "off", "known_people": ["Léa Modèle"]}).json()
+		self.assertEqual((saved["mode"], saved["known_people"]), ("off", ["Léa Modèle"]))

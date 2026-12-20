@@ -3,7 +3,7 @@
 const { t } = useI18n()
 const { help } = useShellDialogs()
 const mod = ref('Ctrl')
-onMounted(() => (mod.value = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'))
+onMounted(() => (mod.value = usesAppleKeys() ? '⌘' : 'Ctrl'))
 defineShortcuts({ '?': () => (help.value = true) })
 
 const sections = computed(() => [

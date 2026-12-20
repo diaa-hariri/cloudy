@@ -48,6 +48,7 @@ type Download struct {
 	ID          string `json:"jti"`
 	Ref         string `json:"ref"`
 	Key         string `json:"key"`
+	Path        string `json:"pth,omitempty"` // recorded name at issue time (empty: legacy layout)
 	User        string `json:"sub"`
 	Device      string `json:"dev"`
 	Epoch       int64  `json:"ep"`

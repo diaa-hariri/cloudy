@@ -1,0 +1,911 @@
+"""Cloudy scanner worker (D-178, D-183): the document feeder of eSCL network scanners into Drive.
+
+Adapted from the Cloudy Scan Bridge (validated on a real multifunction printer): the same eSCL client, feeder
+state machine, journal and retries, with the configuration read from Cloudy Core instead of a file.
+
+- Every few seconds the worker syncs with Core (service-signed): it reports each scanner's status and the results
+  of administrator tasks (discovery, probe, test scan) and receives the configuration.
+- A scan starts only when paper is loaded into a feeder that was seen empty, the scanner is idle and the paper has
+  rested a few seconds. Copying, faxing, printing and the glass are never touched, a busy scanner is left alone,
+  and paper already in the feeder at start-up is never scanned.
+- The device's eSCL UUID is checked before every scan, so a changed address never scans on another device.
+- Pages are kept in the spool (journal in SQLite) until the PDF is verified in Drive. OCR runs in the separate
+  OCR service (no network), which shares only the spool.
+- Uploads use the scanner's own credential, which can only upload into its destination.
+- Logs carry states, counts and errors, never document text or credentials.
+"""
+
+from __future__ import annotations
+
+import base64
+import concurrent.futures
+import datetime as dt
+import hashlib
+import hmac
+import ipaddress
+import json
+import os
+import shutil
+import socket
+import sqlite3
+import ssl
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+import xml.etree.ElementTree as ET
+from zoneinfo import ZoneInfo
+
+VERSION = "1.1.0"
+SPOOL = os.environ.get("CLOUDY_SCANNER_SPOOL", "/spool")
+CORE = os.environ.get("CLOUDY_CORE_URL", "http://bench:8000")
+CORE_HOST = os.environ.get("CLOUDY_CORE_HOST", "cloudy.localhost")
+TRANSFER = os.environ.get("CLOUDY_TRANSFER_URL", "http://transfer:8080")
+SYNC_SECONDS = 5  # while a scanner is set up; Core says how long to wait between syncs (longer when off)
+POLL_SECONDS = 3
+SETTLE_SECONDS = float(os.environ.get("CLOUDY_SCANNER_SETTLE_SECONDS", "6"))
+KEEP_VERIFIED_DAYS = 7
+KEEP_INCOMPLETE_DAYS = 14
+CHUNK = 8 << 20
+ESCL_NS = {
+    "pwg": "http://www.pwg.org/schemas/2010/12/sm",
+    "scan": "http://schemas.hp.com/imaging/escl/2011/05/03",
+}
+# eSCL over HTTPS uses self-signed certificates that no authority signs: the certificate seen when the
+# administrator probed the device is pinned (SHA-256 of its DER form) and every connection must present it.
+PIN_CONTEXT = ssl.create_default_context()
+PIN_CONTEXT.check_hostname = False
+PIN_CONTEXT.verify_mode = (
+    ssl.CERT_NONE
+)  # replaced by the pin check in PinnedHTTPS (never used without it)
+
+STOP = threading.Event()
+WAKE = threading.Event()
+LOCK = threading.Lock()
+CONFIG: dict = {"scanners": {}, "time_zone": "UTC"}
+STATE: dict[str, dict] = {}  # per scanner: what the status report says
+RESULTS: list[dict] = []
+
+
+def log(msg: str) -> None:
+    print(f"{dt.datetime.now().isoformat(timespec='seconds')} {msg}", flush=True)
+
+
+def now() -> str:
+    return dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+
+
+# --- Core ---------------------------------------------------------------------------------------------------
+
+
+def _secret() -> bytes:
+    with open(
+        os.environ.get("CLOUDY_SECRETS_FILE", "/run/secrets/media"), encoding="utf-8"
+    ) as f:
+        return base64.b64decode(json.load(f)["service_secret"])
+
+
+SECRET = b""
+
+
+class CoreError(Exception):
+    def __init__(self, status: int, text: str):
+        super().__init__(f"{status}: {text[:200]}")
+        self.status = status
+
+
+def core(
+    method: str, route: str, body: dict | None = None, scanner_token: str | None = None
+) -> dict:
+    """A Core API call on the backend network: service-signed (internal routes) or with a scanner's credential."""
+    data = json.dumps(body, separators=(",", ":")).encode() if body is not None else b""
+    headers = {
+        "Host": CORE_HOST,
+        "X-Cloudy-Api-Route": route,
+        "Accept": "application/json",
+    }
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    if scanner_token:
+        headers["X-Cloudy-Scanner"] = scanner_token
+    else:
+        ts = int(time.time())
+        mac = hmac.new(
+            SECRET,
+            f"{ts}\n{method}\n{route}\n{hashlib.sha256(data).hexdigest()}".encode(),
+            hashlib.sha256,
+        )
+        headers["X-Cloudy-Service"] = f"v1:{ts}:{mac.hexdigest()}"
+    req = urllib.request.Request(
+        CORE + "/api/method/cloudy_core.api.v1.dispatch",
+        data=data if body is not None else None,
+        method=method,
+        headers=headers,
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        raise CoreError(e.code, e.read()[:300].decode(errors="replace")) from None
+
+
+# --- journal ------------------------------------------------------------------------------------------------
+
+_local = threading.local()
+
+
+def db() -> sqlite3.Connection:
+    c = getattr(_local, "db", None)
+    if c is None:
+        c = sqlite3.connect(
+            os.path.join(SPOOL, "journal.sqlite"), timeout=30, isolation_level=None
+        )
+        c.row_factory = sqlite3.Row
+        c.execute("pragma journal_mode=wal")
+        c.execute(
+            """create table if not exists scans (
+                id text primary key, scanner text not null, created_at text not null, name text not null,
+                status text not null, pages integer default 0, attempts integer default 0, next_try real default 0,
+                error text, ocr text, size integer, sha256 text, upload_id text, ticket text, tus_token text,
+                node_id text, folder_id text, verified_at text, updated_at text)"""
+        )
+        _local.db = c
+    return c
+
+
+def setv(sid: str, **kw) -> None:
+    kw["updated_at"] = now()
+    db().execute(
+        f"update scans set {', '.join(f'{k}=?' for k in kw)} where id=?",
+        (*kw.values(), sid),
+    )
+
+
+def sdir(sid: str) -> str:
+    return os.path.join(SPOOL, "scans", sid)
+
+
+# --- eSCL ---------------------------------------------------------------------------------------------------
+
+
+class ScannerBusy(Exception):
+    pass
+
+
+def private_host(address: str) -> bool:
+    """The scanner's host resolves only to private, link-local or ULA addresses (never a public one)."""
+    host = urllib.parse.urlsplit(address).hostname or ""
+    try:
+        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    except OSError:
+        return False
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if not (ip.is_private or ip.is_link_local) or ip.is_loopback or ip.is_multicast:
+            return False
+    return bool(infos)
+
+
+class PinMismatch(Exception):
+    pass
+
+
+def _pinned_handler(pin: str | None, record: dict | None):
+    """An HTTPS handler that accepts the device's self-signed certificate only if its SHA-256 is `pin`; with
+    `record` instead (probe), it accepts it once and records its fingerprint for the administrator to keep."""
+
+    class PinnedConnection(urllib.request.http.client.HTTPSConnection):
+        def connect(self):
+            super().connect()
+            der = self.sock.getpeercert(binary_form=True) or b""
+            seen = hashlib.sha256(der).hexdigest()
+            if record is not None:
+                record["tls_sha256"] = seen
+            elif not pin or not hmac.compare_digest(seen, pin):
+                self.sock.close()
+                raise PinMismatch("the scanner's certificate changed")
+
+    class Handler(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(
+                lambda host, **kw: PinnedConnection(
+                    host, context=PIN_CONTEXT, timeout=kw.get("timeout")
+                ),
+                req,
+            )
+
+    return Handler()
+
+
+def escl(address: str, method: str, path: str, data: bytes | None = None, timeout: float = 15, pin: str | None = None,
+         record: dict | None = None):  # fmt: skip
+    url = path if path.startswith("http") else address + path
+    if urllib.parse.urlsplit(url).netloc != urllib.parse.urlsplit(address).netloc:
+        raise RuntimeError(
+            "the scanner pointed elsewhere"
+        )  # a job location on another host is refused
+    req = urllib.request.Request(url, data=data, method=method)
+    if data is not None:
+        req.add_header("Content-Type", "text/xml")
+    if url.startswith("https"):
+        return urllib.request.build_opener(_pinned_handler(pin, record)).open(
+            req, timeout=timeout
+        )
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def parse_xml(raw: bytes) -> ET.Element:
+    """A device's XML answer. ElementTree never fetches external entities and expat (2.4+) bounds entity
+    expansion; a document type or entity declaration is refused anyway, and answers are read up to 1 MiB."""
+    if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
+        raise ValueError("unexpected XML declarations")
+    return ET.fromstring(raw)
+
+
+def capabilities(
+    address: str, timeout: float = 10, pin: str | None = None, probe: bool = False
+) -> dict:
+    seen: dict = {}
+    with escl(
+        address,
+        "GET",
+        "/eSCL/ScannerCapabilities",
+        timeout=timeout,
+        pin=pin,
+        record=seen if probe else None,
+    ) as r:
+        root = parse_xml(r.read(1 << 20))
+    adf = root.find("scan:Adf", ESCL_NS)
+    resolutions = sorted(
+        {
+            int(x.text)
+            for x in root.iterfind(
+                ".//scan:DiscreteResolution/scan:XResolution", ESCL_NS
+            )
+            if (x.text or "").isdigit()
+        }
+    )
+    modes = sorted(
+        {m.text for m in root.iterfind(".//scan:ColorMode", ESCL_NS) if m.text}
+    )
+    return {
+        "address": address,
+        "uuid": (root.findtext("scan:UUID", "", ESCL_NS) or "").strip().lower(),
+        "make_model": (root.findtext("pwg:MakeAndModel", "", ESCL_NS) or "").strip()[
+            :140
+        ],
+        "feeder": adf is not None,
+        "duplex": adf is not None
+        and adf.find("scan:AdfDuplexInputCaps", ESCL_NS) is not None,
+        "resolutions": resolutions[:12],
+        "color_modes": modes[:6],
+        "tls_sha256": seen.get("tls_sha256"),
+    }
+
+
+def scanner_status(address: str, pin: str | None = None) -> dict:
+    with escl(address, "GET", "/eSCL/ScannerStatus", timeout=5, pin=pin) as r:
+        root = parse_xml(r.read(1 << 20))
+    jobs = {}
+    for j in root.iterfind(".//scan:JobInfo", ESCL_NS):
+        uid = j.findtext("pwg:JobUuid", "", ESCL_NS)
+        jobs[uid] = {
+            "state": j.findtext("pwg:JobState", "", ESCL_NS),
+            "reasons": [e.text for e in j.iterfind(".//pwg:JobStateReason", ESCL_NS)],
+        }
+    return {
+        "state": root.findtext("pwg:State", "", ESCL_NS),
+        "adf": root.findtext("scan:AdfState", "", ESCL_NS),
+        "jobs": jobs,
+    }
+
+
+def scan_settings(c: dict) -> bytes:
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<scan:ScanSettings xmlns:scan="{ESCL_NS["scan"]}" xmlns:pwg="{ESCL_NS["pwg"]}">
+  <pwg:Version>2.0</pwg:Version>
+  <scan:Intent>Document</scan:Intent>
+  <pwg:ScanRegions><pwg:ScanRegion>
+    <pwg:ContentRegionUnits>escl:ThreeHundredthsOfInches</pwg:ContentRegionUnits>
+    <pwg:XOffset>0</pwg:XOffset><pwg:YOffset>0</pwg:YOffset>
+    <pwg:Width>2480</pwg:Width><pwg:Height>3508</pwg:Height>
+  </pwg:ScanRegion></pwg:ScanRegions>
+  <pwg:InputSource>Feeder</pwg:InputSource>
+  <scan:Duplex>false</scan:Duplex>
+  <scan:ColorMode>{c["color_mode"]}</scan:ColorMode>
+  <scan:XResolution>{int(c["resolution"])}</scan:XResolution><scan:YResolution>{int(c["resolution"])}</scan:YResolution>
+  <pwg:DocumentFormat>image/jpeg</pwg:DocumentFormat>
+  <scan:DocumentFormatExt>image/jpeg</scan:DocumentFormatExt>
+</scan:ScanSettings>""".encode()
+
+
+def check_identity(c: dict, st: dict) -> bool:
+    if not private_host(c["address"]):
+        st["identity"] = "refused: not a private address"
+        return False
+    try:
+        caps = capabilities(c["address"], pin=c.get("tls_sha256"))
+    except Exception as e:  # noqa: BLE001 - a scanner or network fault must never stop the worker
+        st["identity"] = f"unverified ({type(e).__name__})"
+        return False
+    if caps["uuid"] != c["device_uuid"]:
+        st["identity"] = "mismatch: another device answers at this address"
+        return False
+    st["identity"] = "verified"
+    return True
+
+
+def local_now() -> dt.datetime:
+    try:
+        return dt.datetime.now(ZoneInfo(CONFIG.get("time_zone") or "UTC")).replace(
+            tzinfo=None
+        )
+    except Exception:  # noqa: BLE001 - a scanner or network fault must never stop the worker
+        return dt.datetime.now()
+
+
+def scan_feeder(c: dict, st: dict, reason: str) -> dict:
+    """One feeder job: pages into the spool. Never raises; returns the outcome."""
+    if not check_identity(c, st):
+        st["last_error"] = f"{now()} identity: {st['identity']}"
+        log(f"scanner {c['id'][:8]}: scan refused ({st['identity']})")
+        return {"ok": False, "error": st["identity"]}
+    started = local_now()
+    sid = started.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
+    name = started.strftime("Scan %Y-%m-%d %H-%M-%S.pdf")
+    os.makedirs(sdir(sid), mode=0o700)
+    db().execute(
+        "insert into scans (id, scanner, created_at, name, status, updated_at) values (?,?,?,?,?,?)",
+        (sid, c["id"], now(), name, "scanning", now()),
+    )
+    st["scanning"] = sid
+    log(f"scanner {c['id'][:8]}: scan {sid} starting ({reason})")
+    pages, job, address, pin = 0, None, c["address"], c.get("tls_sha256")
+    try:
+        try:
+            with escl(
+                address, "POST", "/eSCL/ScanJobs", scan_settings(c), timeout=30, pin=pin
+            ) as r:
+                job = r.headers["Location"]
+        except urllib.error.HTTPError as e:
+            if e.code == 503:
+                raise ScannerBusy("scanner busy") from None
+            raise
+        job = urllib.parse.urljoin(address + "/", urllib.parse.urlsplit(job).path)
+        juid = job.rstrip("/").rsplit("/", 1)[-1]
+        idle_deadline, misses = time.time() + 120, 0
+        while True:
+            if STOP.is_set():
+                raise RuntimeError("service stopping")
+            try:
+                with escl(
+                    address, "GET", job + "/NextDocument", timeout=120, pin=pin
+                ) as r:
+                    data = r.read(64 << 20)
+                if not data.startswith(b"\xff\xd8"):
+                    raise RuntimeError("page is not a JPEG")
+                pages += 1
+                tmp = os.path.join(sdir(sid), f".p{pages:04d}.jpg")
+                with open(tmp, "wb") as f:
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp, os.path.join(sdir(sid), f"p{pages:04d}.jpg"))
+                setv(sid, pages=pages)
+                idle_deadline, misses = time.time() + 120, 0
+                time.sleep(
+                    0.5
+                )  # an immediate next request can get a premature 404 while the next sheet feeds
+                continue
+            except urllib.error.HTTPError as e:
+                if e.code == 503:
+                    if time.time() > idle_deadline:
+                        raise RuntimeError(
+                            "no page from the scanner for 2 minutes"
+                        ) from None
+                    time.sleep(1)
+                    continue
+                if e.code not in (404, 410):
+                    raise
+            # 404: the end of the feed, or a premature answer while a sheet still feeds (as sane-airscan)
+            s = scanner_status(address, pin)
+            js = s["jobs"].get(juid, {})
+            misses += 1
+            if (
+                js.get("state") in ("Processing", "Pending")
+                or s["adf"] == "ScannerAdfLoaded"
+            ) and misses < 30:
+                time.sleep(1)
+                continue
+            if s["adf"] == "ScannerAdfLoaded" and pages:
+                raise RuntimeError(
+                    f"scanner stopped with paper left in the feeder after {pages} page(s)"
+                )
+            state = js.get("state") or "unknown"
+            if state == "Completed" and pages > 0:
+                setv(sid, status="scanned")
+                log(f"scanner {c['id'][:8]}: scan {sid} complete, {pages} page(s)")
+                try:
+                    escl(address, "DELETE", job, timeout=10, pin=pin).close()
+                except Exception:  # noqa: BLE001, S110 - a scanner or network fault must never stop the worker
+                    pass
+                st["last_scan_at"] = now()
+                WAKE.set()
+                return {"ok": True, "pages": pages, "scan": sid}
+            raise RuntimeError(f"job {state} after {pages} page(s)")
+    except Exception as e:  # noqa: BLE001 - a scanner or network fault must never stop the worker
+        msg = str(e)[:300]
+        if job:
+            try:
+                escl(address, "DELETE", job, timeout=10, pin=pin).close()
+            except Exception:  # noqa: BLE001, S110 - a scanner or network fault must never stop the worker
+                pass
+        if pages == 0:
+            shutil.rmtree(sdir(sid), ignore_errors=True)
+            db().execute("delete from scans where id=?", (sid,))
+            log(f"scanner {c['id'][:8]}: nothing scanned: {msg}")
+        else:
+            setv(sid, status="incomplete", error=msg)
+            log(
+                f"scanner {c['id'][:8]}: scan {sid} incomplete after {pages} page(s), kept, not uploaded: {msg}"
+            )
+        st["last_error"] = f"{now()} scan: {msg}"
+        return {"ok": False, "error": msg, "pages": pages}
+    finally:
+        st["scanning"] = None
+
+
+def feeder_loop(scanner_id: str) -> None:
+    """Poll one scanner's feeder; scan on a fresh empty -> loaded transition only."""
+    st = STATE.setdefault(
+        scanner_id, {"armed": False, "scanner": "unknown", "feeder": "unknown"}
+    )
+    st["armed"] = False  # paper already loaded at start-up is never scanned
+    loaded_since, failures = None, 0
+    while not STOP.is_set():
+        with LOCK:
+            c = CONFIG["scanners"].get(scanner_id)
+        if not c:
+            STATE.pop(scanner_id, None)
+            return  # removed
+        st["tick"] = now()
+        if c["state"] == "disabled":
+            st.update(scanner="disabled", feeder="unknown", armed=False)
+            STOP.wait(SYNC_SECONDS)
+            continue
+        try:
+            if not private_host(c["address"]):
+                raise RuntimeError("not a private address")
+            s = scanner_status(c["address"], c.get("tls_sha256"))
+            failures = 0
+            st["scanner"], st["feeder"] = s["state"], s["adf"]
+        except Exception:  # noqa: BLE001 - a scanner or network fault must never stop the worker
+            failures += 1
+            st["scanner"], st["feeder"] = "unreachable", "unknown"
+            loaded_since = None
+            STOP.wait(min(60, POLL_SECONDS * 2 ** min(failures, 5)))
+            continue
+        trigger = st.pop("trigger", None)
+        if trigger:
+            if s["adf"] == "ScannerAdfLoaded" and s["state"] == "Idle":
+                outcome = scan_feeder(c, st, "test scan")
+            else:
+                outcome = {
+                    "ok": False,
+                    "error": f"feeder {s['adf'] or 'unknown'}, scanner {s['state'] or 'unknown'}",
+                }
+            RESULTS.append({"task": trigger, "ok": outcome["ok"], "result": outcome})
+            st["armed"], loaded_since = False, None
+            continue
+        if s["adf"] == "ScannerAdfEmpty":
+            st["armed"], loaded_since = True, None
+        elif s["adf"] == "ScannerAdfLoaded" and st["armed"]:
+            if c["state"] == "paused":
+                st["armed"] = False  # paper loaded while paused: left alone
+            elif s["state"] != "Idle":
+                st["armed"] = False  # copying or other use: left alone
+            elif loaded_since is None:
+                loaded_since = time.time()
+            elif time.time() - loaded_since >= SETTLE_SECONDS:
+                st["armed"], loaded_since = False, None
+                scan_feeder(c, st, "paper loaded")
+                continue
+            STOP.wait(1)
+            continue
+        STOP.wait(POLL_SECONDS)
+
+
+# --- OCR (separate service) and upload ---------------------------------------------------------------------
+
+
+def ocr_request(r: sqlite3.Row, c: dict) -> None:
+    """Hand the pages to the OCR service: spool/ocr/<id>/ holds the request; the answer is result.json."""
+    work = os.path.join(SPOOL, "ocr", r["id"])
+    result = os.path.join(work, "result.json")
+    if os.path.exists(result):
+        with open(result, encoding="utf-8") as f:
+            res = json.load(f)
+        final = os.path.join(sdir(r["id"]), "scan.pdf")
+        produced = os.path.join(work, "out.pdf")
+        if not res.get("ok") or not os.path.exists(produced):
+            raise RuntimeError("OCR service: " + str(res.get("error", "failed"))[:200])
+        os.replace(produced, final)
+        shutil.rmtree(work, ignore_errors=True)
+        setv(r["id"], status="ready", ocr=res.get("ocr", "none"), size=os.path.getsize(final), sha256=sha256_of(final),
+             error=None, next_try=0)  # fmt: skip
+        log(
+            f"scan {r['id']}: PDF ready ({os.path.getsize(final) // 1024} KiB, text layer {res.get('ocr')})"
+        )
+        return
+    if not os.path.exists(os.path.join(work, "request.json")):
+        os.makedirs(work, mode=0o700, exist_ok=True)
+        for p in sorted(os.listdir(sdir(r["id"]))):
+            if p.startswith("p") and p.endswith(".jpg"):
+                shutil.copyfile(os.path.join(sdir(r["id"]), p), os.path.join(work, p))
+        tmp = os.path.join(work, ".request.json")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "resolution": int(c.get("resolution", 300)),
+                    "languages": c.get("ocr_languages", "eng"),
+                },
+                f,
+            )
+        os.replace(tmp, os.path.join(work, "request.json"))
+    setv(r["id"], next_try=time.time() + 5)  # look again shortly
+
+
+def sha256_of(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while b := f.read(CHUNK):
+            h.update(b)
+    return h.hexdigest()
+
+
+def tus_send(
+    path: str,
+    size: int,
+    upload_id: str,
+    ticket: str | None,
+    token: str | None,
+    sid: str,
+) -> None:
+    tus = {"Tus-Resumable": "1.0.0"}
+    if not token:
+        req = urllib.request.Request(
+            TRANSFER + "/transfer/uploads/", method="POST", data=b"",
+            headers={**tus, "Upload-Length": str(size), "Cloudy-Upload-Ticket": ticket},
+        )  # fmt: skip
+        with urllib.request.urlopen(req, timeout=30) as r:
+            token = r.headers["Cloudy-Upload-Token"]
+        setv(sid, tus_token=token)
+    url = TRANSFER + "/transfer/uploads/" + upload_id
+    head = urllib.request.Request(
+        url, method="HEAD", headers={**tus, "Cloudy-Upload-Token": token}
+    )
+    with urllib.request.urlopen(head, timeout=30) as r:
+        offset = int(r.headers.get("Upload-Offset", "0"))
+    with open(path, "rb") as f:
+        while offset < size:
+            f.seek(offset)
+            chunk = f.read(CHUNK)
+            req = urllib.request.Request(
+                url, method="PATCH", data=chunk,
+                headers={**tus, "Cloudy-Upload-Token": token, "Content-Type": "application/offset+octet-stream",
+                         "Upload-Offset": str(offset)},
+            )  # fmt: skip
+            with urllib.request.urlopen(req, timeout=300) as r:
+                offset = int(r.headers.get("Upload-Offset", offset + len(chunk)))
+
+
+def upload(r: sqlite3.Row, c: dict) -> None:
+    sid, path, token = r["id"], os.path.join(sdir(r["id"]), "scan.pdf"), c["token"]
+    if r["status"] == "uploading" and r["upload_id"]:
+        try:
+            u = core("GET", f"scanner/uploads/{r['upload_id']}", scanner_token=token)
+            if u.get("node"):
+                return verify(r, u["node"])
+            if (
+                u.get("state") in ("failed", "cancelled", "expired", "revoked")
+                or not r["tus_token"]
+            ):
+                setv(sid, status="ready", upload_id=None, ticket=None, tus_token=None)
+            else:
+                tus_send(path, r["size"], r["upload_id"], None, r["tus_token"], sid)
+                return finish(sid, r["upload_id"], token)
+        except CoreError as e:
+            if e.status != 404:
+                raise
+            setv(sid, status="ready", upload_id=None, ticket=None, tus_token=None)
+        except urllib.error.HTTPError:
+            setv(sid, status="ready", upload_id=None, ticket=None, tus_token=None)
+        r = db().execute("select * from scans where id=?", (sid,)).fetchone()
+    res = core(
+        "POST", "scanner/uploads",
+        {"name": r["name"], "size": r["size"], "sha256": r["sha256"], "pages": max(1, r["pages"] or 1),
+         "ocr": "on-device" if (r["ocr"] or "").startswith("ok") else "none"},
+        scanner_token=token,
+    )  # fmt: skip
+    if res.get("status") == "completed":
+        return verify(
+            r,
+            {
+                **res["node"],
+                "parent_id": res.get("folder_id") or res["node"].get("parent_id"),
+            },
+        )
+    setv(
+        sid,
+        status="uploading",
+        upload_id=res["upload_id"],
+        ticket=res["ticket"],
+        tus_token=None,
+        folder_id=res.get("folder_id"),
+    )
+    tus_send(path, r["size"], res["upload_id"], res["ticket"], None, sid)
+    finish(sid, res["upload_id"], token)
+
+
+def finish(sid: str, upload_id: str, token: str) -> None:
+    end = time.time() + 600
+    while time.time() < end:
+        u = core("GET", f"scanner/uploads/{upload_id}", scanner_token=token)
+        if u.get("node"):
+            return verify(
+                db().execute("select * from scans where id=?", (sid,)).fetchone(),
+                u["node"],
+            )
+        if u.get("state") in ("failed", "cancelled", "expired", "revoked"):
+            setv(sid, status="ready", upload_id=None, ticket=None, tus_token=None)
+            raise RuntimeError(f"upload {u.get('state')}")
+        time.sleep(1)
+    raise RuntimeError("no Drive file after the upload (timeout)")
+
+
+def verify(r: sqlite3.Row, node: dict) -> None:
+    problems = []
+    if node.get("trashed"):
+        problems.append("in the trash")
+    if node.get("size") is not None and int(node["size"]) != r["size"]:
+        problems.append("size differs")
+    if node.get("sha256") and node["sha256"] != r["sha256"]:
+        problems.append("stored SHA-256 differs")
+    if problems:
+        setv(r["id"], status="hold", error="verification: " + "; ".join(problems))
+        log(
+            f"scan {r['id']}: HOLD, verification failed: {problems} (kept in the spool)"
+        )
+        return
+    setv(
+        r["id"],
+        status="verified",
+        verified_at=now(),
+        node_id=node.get("id"),
+        error=None,
+        ticket=None,
+        tus_token=None,
+    )
+    for p in os.listdir(sdir(r["id"])):
+        if p != "scan.pdf":
+            os.remove(os.path.join(sdir(r["id"]), p))
+    log(f"scan {r['id']}: verified in Drive")
+
+
+def housekeeping() -> None:
+    for status, days in (
+        ("verified", KEEP_VERIFIED_DAYS),
+        ("incomplete", KEEP_INCOMPLETE_DAYS),
+    ):
+        cutoff = (dt.datetime.now(dt.UTC) - dt.timedelta(days=days)).isoformat(
+            timespec="seconds"
+        )
+        for r in (
+            db()
+            .execute(
+                "select id from scans where status=? and coalesce(verified_at, created_at) < ?",
+                (status, cutoff),
+            )
+            .fetchall()
+        ):
+            shutil.rmtree(sdir(r["id"]), ignore_errors=True)
+            setv(r["id"], status="purged" if status == "verified" else "discarded")
+
+
+def pipeline_loop() -> None:
+    last_house = 0.0
+    while not STOP.is_set():
+        if time.time() - last_house > 3600:
+            housekeeping()
+            last_house = time.time()
+        rows = (
+            db()
+            .execute(
+                "select * from scans where status in ('scanned','ready','uploading') and next_try <= ? order by created_at",
+                (time.time(),),
+            )
+            .fetchall()
+        )
+        for r in rows:
+            if STOP.is_set():
+                break
+            with LOCK:
+                c = CONFIG["scanners"].get(r["scanner"])
+            if not c:
+                continue  # its scanner was removed: kept in the spool, never uploaded elsewhere
+            try:
+                if r["status"] == "scanned":
+                    ocr_request(r, c)
+                else:
+                    upload(r, c)
+            except Exception as e:  # noqa: BLE001 - a scanner or network fault must never stop the worker
+                n = r["attempts"] + 1
+                delay = min(3600, 30 * 2 ** min(n, 7))
+                msg = f"{type(e).__name__}: {str(e)[:250]}"
+                if isinstance(e, urllib.error.HTTPError):
+                    try:  # the problem code only (never a body with document data: these are API answers)
+                        msg += (
+                            " "
+                            + str(json.loads(e.read(2048) or b"{}").get("code", ""))[
+                                :60
+                            ]
+                        )
+                    except ValueError:
+                        pass
+                setv(r["id"], attempts=n, next_try=time.time() + delay, error=msg)
+                STATE.setdefault(r["scanner"], {})["last_error"] = f"{now()} {msg}"
+                log(f"scan {r['id']}: {msg}; retry in {delay // 60} min (attempt {n})")
+        WAKE.wait(5)
+        WAKE.clear()
+
+
+# --- administrator tasks ------------------------------------------------------------------------------------
+
+
+def discover(network: str) -> dict:
+    """eSCL scanners in a private IPv4 network of at most 256 addresses (ports 80 and 443, short timeouts)."""
+    net = ipaddress.ip_network(network, strict=False)
+    if net.version != 4 or not net.is_private or net.prefixlen < 24:
+        return {"error": "not a small private network", "found": []}
+    found: dict[str, dict] = {}
+
+    def probe(host: str):
+        for scheme in ("http", "https"):
+            try:
+                return capabilities(f"{scheme}://{host}", timeout=2, probe=True)
+            except Exception:  # noqa: BLE001, S112 - a scanner or network fault must never stop the worker
+                continue
+        return None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=32) as pool:
+        for caps in pool.map(probe, [str(h) for h in net.hosts()]):
+            if caps and caps["uuid"] and caps["uuid"] not in found:
+                found[caps["uuid"]] = caps
+    return {
+        "network": str(net),
+        "found": sorted(found.values(), key=lambda c: c["address"]),
+    }
+
+
+def run_task(t: dict) -> None:
+    try:
+        if t["kind"] == "discover":
+            result, ok = discover(t["args"]["network"]), True
+        elif t["kind"] == "probe":
+            address = t["args"]["address"]
+            if not private_host(address):
+                result, ok = {"error": "not a private address"}, False
+            else:
+                result, ok = capabilities(address, probe=True), True
+        elif t["kind"] == "test":
+            STATE.setdefault(t["scanner"], {})["trigger"] = t[
+                "id"
+            ]  # the feeder loop scans and reports
+            return
+        else:
+            result, ok = {"error": "unknown task"}, False
+    except Exception as e:  # noqa: BLE001 - a scanner or network fault must never stop the worker
+        result, ok = {"error": f"{type(e).__name__}: {str(e)[:200]}"}, False
+    RESULTS.append({"task": t["id"], "ok": ok, "result": result})
+
+
+def report(scanner_id: str) -> dict:
+    st = STATE.get(scanner_id, {})
+    counts = dict(
+        db()
+        .execute(
+            "select status, count(*) from scans where scanner=? group by status",
+            (scanner_id,),
+        )
+        .fetchall()
+    )
+    return {
+        "version": VERSION,
+        "scanner": st.get("scanner"),
+        "feeder": st.get("feeder"),
+        "armed": st.get("armed"),
+        "identity": st.get("identity"),
+        "scanning": bool(st.get("scanning")),
+        "pending": sum(counts.get(s, 0) for s in ("scanned", "ready", "uploading")),
+        "hold": counts.get("hold", 0),
+        "incomplete": counts.get("incomplete", 0),
+        "verified": counts.get("verified", 0) + counts.get("purged", 0),
+        "last_scan_at": st.get("last_scan_at"),
+        "last_error": st.get("last_error"),
+    }
+
+
+def ocr_age() -> int | None:
+    """Seconds since the OCR service last signalled (its heartbeat file in the shared spool), or None."""
+    try:
+        return max(
+            0, int(time.time() - os.stat(os.path.join(SPOOL, "ocr", ".alive")).st_mtime)
+        )
+    except OSError:
+        return None
+
+
+def sync_loop() -> None:
+    threads: dict[str, threading.Thread] = {}
+    wait = SYNC_SECONDS
+    while not STOP.is_set():
+        try:
+            results = RESULTS[:]
+            body = {
+                "worker": socket.gethostname()[:64],
+                "version": VERSION,
+                "reports": [
+                    {"id": i, "status": report(i)} for i in list(CONFIG["scanners"])
+                ],
+                "results": results,
+            }
+            age = ocr_age()
+            if age is not None:
+                body["ocr_age"] = age
+            out = core("POST", "internal/scanners/sync", body)  # fmt: skip
+            del RESULTS[: len(results)]
+            # Integration off: no scanner, credential or task arrives, so every feeder loop ends and nothing on
+            # the network is contacted; scans already in the spool wait there until it is on again.
+            wait = min(
+                60, max(SYNC_SECONDS, int(out.get("sync_seconds") or SYNC_SECONDS))
+            )
+            with LOCK:
+                CONFIG["time_zone"] = out.get("time_zone") or "UTC"
+                CONFIG["scanners"] = {s["id"]: s for s in out.get("scanners", [])}
+            for sid in CONFIG["scanners"]:
+                if sid not in threads or not threads[sid].is_alive():
+                    threads[sid] = threading.Thread(
+                        target=feeder_loop,
+                        args=(sid,),
+                        daemon=True,
+                        name=f"feeder-{sid[:8]}",
+                    )
+                    threads[sid].start()
+            for t in out.get("tasks", []):
+                threading.Thread(target=run_task, args=(t,), daemon=True).start()
+        except Exception as e:  # noqa: BLE001 - a scanner or network fault must never stop the worker
+            log(f"sync with Cloudy failed: {type(e).__name__}: {str(e)[:200]}")
+            wait = SYNC_SECONDS
+        STOP.wait(wait)
+
+
+def main() -> int:
+    global SECRET
+    SECRET = _secret()
+    os.makedirs(os.path.join(SPOOL, "scans"), mode=0o700, exist_ok=True)
+    os.makedirs(os.path.join(SPOOL, "ocr"), mode=0o700, exist_ok=True)
+    db()
+    log(f"Cloudy scanner worker {VERSION} started")
+    import signal
+
+    signal.signal(signal.SIGTERM, lambda *_: STOP.set())
+    threading.Thread(target=pipeline_loop, daemon=True, name="pipeline").start()
+    sync_loop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -189,15 +189,12 @@ def move(user: str, ids: list[str], into: bool) -> int:
 		frappe.db.sql(
 			"update `tabLens Album` set cover_asset = null where cover_asset in %s", (tuple(names),)
 		)
-		frappe.db.sql(
-			"""update `tabLens Person` p join `tabLens Face` f on f.name = p.cover_face
-			set p.cover_locked = 0 where p.owner_user = %s and f.asset in %s""",
-			(user, tuple(names)),
-		)
 	frappe.db.sql(
 		"update `tabLens Asset` set locked = %s where owner_user = %s and name in %s",
 		(1 if into else 0, user, tuple(names)),
 	)
+	# A person's picture never shows a locked photo; a chosen one returns when the photo leaves the folder.
+	faces.assets_changed(user, names)
 	faces.update_covers(user)
 	dupes.schedule(user)  # locked items leave their duplicate groups; moved-out ones are compared again
 	discover.changed(user)

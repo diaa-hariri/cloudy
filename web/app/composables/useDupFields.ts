@@ -1,3 +1,4 @@
+import { intlLocale } from '~~/i18n/plurals'
 import type { LensDupItem } from '~/utils/types'
 
 // The rows compared under each copy in duplicate review: label, icon and a display value per item.
@@ -24,7 +25,7 @@ export function useDupFields() {
     // EXIF dates come as "YYYY:MM:DD HH:MM:SS[±HH:MM]".
     const s = String(v).replace(/^(\d{4}):(\d{2}):(\d{2})/, '$1-$2-$3').replace(' ', 'T')
     const d = new Date(s)
-    return Number.isNaN(d.getTime()) ? String(v) : new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'medium' }).format(d)
+    return Number.isNaN(d.getTime()) ? String(v) : new Intl.DateTimeFormat(intlLocale(locale.value), { dateStyle: 'medium', timeStyle: 'medium' }).format(d)
   }
   const num = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' && !Number.isNaN(Number(v)) ? Number(v) : null)
   const exposure = (v: unknown) => {
@@ -34,7 +35,7 @@ export function useDupFields() {
   }
   const duration = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`
   const yesNo = (v: boolean) => (v ? t('common.yes') : t('common.no'))
-  const list = (items: string[]) => (items.length ? new Intl.ListFormat(locale.value, { style: 'short' }).format(items) : '—')
+  const list = (items: string[]) => (items.length ? new Intl.ListFormat(intlLocale(locale.value), { style: 'short' }).format(items) : '—')
 
   const fields: DupField[] = [
     {

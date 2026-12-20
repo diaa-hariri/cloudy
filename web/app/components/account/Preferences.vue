@@ -72,6 +72,8 @@ watch([hoverVideo, hoverLive], ([video, live]) => {
         <USwitch v-model="hoverLive" :label="$t('account.hover.live')" :description="$t('account.hover.liveHint')" />
         <p class="text-xs text-(--ui-text-muted)">{{ $t('account.hover.reducedMotion') }}</p>
       </fieldset>
+      <AccountLensOrganize v-if="account.apps.lens" />
+      <AccountScanNaming v-if="account.apps.drive" />
       <USwitch v-model="reduceMotion" :label="$t('account.motion.label')" :description="$t('account.motion.hint')" />
     </div>
   </AccountSection>

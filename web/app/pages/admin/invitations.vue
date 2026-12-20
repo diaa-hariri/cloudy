@@ -8,6 +8,10 @@ const api = useApi()
 const f = useFormat()
 const errorText = useErrorText()
 const toast = useToast()
+const adminApps = useAdminApps()
+const appIds = adminApps.ids
+// Drive and Lens on as before; Basket, Agenda and Tempo only when ticked (never granted by default).
+const newApps = () => adminApps.map({}, (a) => a === 'drive' || a === 'lens')
 
 const status = ref<'pending' | 'accepted' | 'expired' | 'revoked'>('pending')
 const tabs = computed(() => (['pending', 'accepted', 'expired', 'revoked'] as const).map((s) => ({ label: t(`admin.invitations.status.${s}`), value: s })))
@@ -17,12 +21,12 @@ const { data, error, needsTwoFactor, reload } = useAdminData(
 watch(status, reload)
 
 const open = ref(false)
-const form = reactive({ email: '', drive: true, lens: true, admin: false })
+const form = reactive({ email: '', apps: newApps(), admin: false })
 const busy = ref(false)
 const formError = ref('')
 const result = ref<{ url: string; delivered: boolean } | null>(null)
 function start() {
-  Object.assign(form, { email: '', drive: true, lens: true, admin: false })
+  Object.assign(form, { email: '', apps: newApps(), admin: false })
   formError.value = ''
   result.value = null
   open.value = true
@@ -33,7 +37,7 @@ async function invite() {
   try {
     const r = await api.post<{ accept_url: string; delivered: boolean }>('/admin/invitations', {
       email: form.email.trim(),
-      apps: { drive: form.drive, lens: form.lens },
+      apps: { ...form.apps },
       admin: form.admin,
     })
     result.value = { url: r.accept_url, delivered: r.delivered }
@@ -86,7 +90,7 @@ async function revoke(inv: Invitation) {
           </p>
         </div>
         <div class="flex gap-1">
-          <UBadge v-for="a in (['drive', 'lens'] as const).filter((x) => inv.apps[x])" :key="a" color="neutral" variant="outline" size="sm">{{ $t(`apps.${a}.name`) }}</UBadge>
+          <UBadge v-for="a in appIds.filter((x) => inv.apps[x])" :key="a" color="neutral" variant="outline" size="sm">{{ $t(`apps.${a}.name`) }}</UBadge>
         </div>
         <UButton v-if="inv.status === 'pending'" color="error" variant="ghost" size="sm" icon="i-lucide-x" @click="revoke(inv)">{{ $t('admin.invitations.revoke') }}</UButton>
       </li>
@@ -103,8 +107,7 @@ async function revoke(inv: Invitation) {
           <UFormField :label="$t('common.email')" required><UInput v-model="form.email" type="email" class="w-full" /></UFormField>
           <fieldset class="space-y-2">
             <legend class="mb-1 text-sm font-medium">{{ $t('admin.users.apps') }}</legend>
-            <UCheckbox v-model="form.drive" :label="$t('apps.drive.name')" />
-            <UCheckbox v-model="form.lens" :label="$t('apps.lens.name')" />
+            <UCheckbox v-for="a in appIds" :key="a" v-model="form.apps[a]" :label="$t(`apps.${a}.name`)" :description="adminApps.isOff(a) ? $t('admin.users.appOff') : undefined" />
           </fieldset>
           <USwitch v-model="form.admin" :label="$t('admin.users.makeAdmin')" :description="$t('admin.users.adminHelp')" />
         </form>

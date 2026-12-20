@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { DriveGrant, DriveNode } from '~/utils/types'
+import type { DriveGrant, DriveNode, Recipient } from '~/utils/types'
 
 // People with access to one item (owner only). Access covers everything inside a shared folder.
 const props = defineProps<{ item: DriveNode }>()
@@ -8,7 +8,7 @@ const { t } = useI18n()
 const drive = useDrive()
 const errorText = useErrorText()
 const grants = ref<DriveGrant[] | null>(null)
-const email = ref('')
+const picked = ref<Recipient[]>([])
 const role = ref<'viewer' | 'editor'>('viewer')
 const error = ref('')
 const busy = ref(false)
@@ -29,19 +29,23 @@ const known = {
   in_trash: t('drive.errors.inTrash'),
   root_immutable: t('drive.errors.forbidden'),
 }
+// The picked accounts go through the existing grant request one by one; any that fail stay selected.
 async function add() {
-  if (!email.value.trim()) return
+  if (!picked.value.length) return
   busy.value = true
   error.value = ''
-  try {
-    grants.value = (await drive.share(props.item.id, email.value.trim(), role.value)).grants
-    email.value = ''
-    drive.changed()
-  } catch (e) {
-    error.value = errorText(e, known)
-  } finally {
-    busy.value = false
+  const failed: Recipient[] = []
+  for (const r of picked.value) {
+    try {
+      grants.value = (await drive.share(props.item.id, r.email, role.value)).grants
+    } catch (e) {
+      failed.push(r)
+      error.value = errorText(e, known)
+    }
   }
+  if (failed.length < picked.value.length) drive.changed()
+  picked.value = failed
+  busy.value = false
 }
 async function change(g: DriveGrant, value: 'viewer' | 'editor') {
   try {
@@ -81,10 +85,14 @@ async function remove(g: DriveGrant) {
     @update:open="(v: boolean) => !v && emit('close')"
   >
     <template #body>
-      <form class="flex flex-wrap gap-2" @submit.prevent="add">
-        <UInput v-model="email" type="email" required autocomplete="off" size="lg" :placeholder="$t('drive.share.email')" :aria-label="$t('drive.share.email')" class="min-w-0 flex-1" />
-        <USelect v-model="role" :items="roles" size="lg" class="w-32" :aria-label="$t('drive.share.role')" />
-        <UButton type="submit" size="lg" class="rounded-control" :loading="busy" icon="i-lucide-user-plus">{{ $t('drive.share.add') }}</UButton>
+      <form class="flex flex-col gap-2" @submit.prevent="add">
+        <CollabRecipientPicker v-model="picked" app="drive" :exclude="grants?.map((g) => g.email) ?? []" :disabled="busy" />
+        <div class="flex flex-wrap items-center justify-end gap-2">
+          <USelect v-model="role" :items="roles" size="lg" class="w-36" :aria-label="$t('drive.share.role')" />
+          <UButton type="submit" size="lg" class="rounded-control" :loading="busy" :disabled="!picked.length" icon="i-lucide-user-plus" data-testid="share-picked">
+            {{ picked.length > 1 ? $t('recipients.shareWith', picked.length) : $t('drive.share.add') }}
+          </UButton>
+        </div>
       </form>
       <p v-if="error" class="mt-2 text-sm text-(--ui-error)" role="alert">{{ error }}</p>
       <p class="mt-2 text-xs text-(--ui-text-muted)">{{ $t('drive.share.accountsOnly') }}</p>

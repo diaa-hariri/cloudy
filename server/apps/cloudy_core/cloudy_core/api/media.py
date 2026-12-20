@@ -46,11 +46,26 @@ def i_done(r: ApiRequest):
 		media.motion_done(b["job"])
 	elif b["task"] == "tile":
 		media.tile_done(b["job"], b.get("placeholder"))
+	elif b["task"] == "recolour":
+		media.recolour_done(b["job"], b.get("placeholder"))
+	elif b["task"] == "doctext":
+		from cloudy_core.storage import doctext
+
+		doctext.done(b["job"], b.get("layout"))
+	elif b["task"] == "docpages":
+		from cloudy_core.storage import doctext
+
+		doctext.done(b["job"], {"rendered": b.get("rendered")})
 	elif b["task"] == "meta":
 		media.meta_done(b["job"], b.get("meta") or {})
 	elif b.get("result"):
 		media.done(b["job"], b["result"])
 	return {}
+
+
+def i_extend(r: ApiRequest):
+	b = _b(r)
+	return {"extended": media.extend(b["job"], b["task"])}
 
 
 def i_failed(r: ApiRequest):
@@ -59,13 +74,26 @@ def i_failed(r: ApiRequest):
 	return {}
 
 
-TASK = {"type": "string", "enum": ["derive", "play", "doc", "motion", "meta", "tile"]}
+TASK = {
+	"type": "string",
+	"enum": ["derive", "play", "doc", "motion", "meta", "tile", "recolour", "doctext", "docpages"],
+}
 # Full metadata of an original: short strings and numbers under known keys (media.META_KEYS).
 META = {
 	"type": "object",
 	"additionalProperties": True,
 	"description": "Known keys only are kept (storage/media.py META_KEYS); values are short strings or numbers",
 }
+
+
+# A PDF's text layer (task "doctext"): pages of lines with position and size; bounded again by doctext.clean.
+_N = {"type": "number"}
+_LINE = {"type": "object", "properties": {"t": string(0, 2000), "x": _N, "y": _N, "w": _N, "s": _N}}
+_PAGE = {
+	"type": "object",
+	"properties": {"w": _N, "h": _N, "lines": {"type": "array", "maxItems": 2000, "items": _LINE}},
+}
+LAYOUT = {"type": "object", "properties": {"pages": {"type": "array", "maxItems": 8, "items": _PAGE}}}
 
 
 # A gallery tile's ThumbHash (at most 25 bytes) in standard base64.
@@ -116,7 +144,15 @@ ROUTES = (
 		"media/done",
 		i_done,
 		obj(
-			{"job": UUID, "task": TASK, "result": RESULT, "meta": META, "placeholder": PLACEHOLDER},
+			{
+				"job": UUID,
+				"task": TASK,
+				"result": RESULT,
+				"meta": META,
+				"placeholder": PLACEHOLDER,
+				"layout": LAYOUT,
+				"rendered": {"type": "integer", "minimum": 0, "maximum": 8},
+			},
 			("job", "task"),
 		),
 		"Media job result",
@@ -129,6 +165,12 @@ ROUTES = (
 			("job", "task"),
 		),
 		"Give a job back unprocessed (task or contract not supported by the worker)",
+	),
+	_internal(
+		"media/extend",
+		i_extend,
+		obj({"job": UUID, "task": {"type": "string", "enum": ["play", "motion"]}}, ("job", "task")),
+		"Keep the lease of a conversion that is progressing (contract 8)",
 	),
 	_internal(
 		"media/failed",

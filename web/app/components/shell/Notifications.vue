@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { intlLocale } from '~~/i18n/plurals'
 import type { CloudyNotification, NotificationCategory } from '~/utils/types'
 
 // The bell of the top bar and the notification centre (design 08-notifications): newest first, unread
@@ -28,17 +29,30 @@ const STYLE: Record<NotificationCategory, [string, string]> = {
   storage: ['i-lucide-hard-drive', 'bg-(--tint-mem) text-(--fg-mem)'],
   security: ['i-lucide-shield', 'bg-(--tint-err) text-(--fg-err)'],
   system: ['i-lucide-settings', 'bg-(--tint-info) text-(--fg-info)'],
+  lists: ['i-lucide-shopping-basket', 'bg-(--cloudy-basket-tint) text-(--cloudy-basket-on-tint)'],
+  appointments: ['i-lucide-calendar-clock', 'bg-(--cloudy-agenda-tint) text-(--cloudy-agenda-on-tint)'],
+  reminders: ['i-lucide-hourglass', 'bg-(--cloudy-tempo-tint) text-(--cloudy-tempo-on-tint)'],
 }
 
 function key(item: CloudyNotification) {
   return 'notifications.kinds.' + item.kind.replace(/\./g, '_')
 }
+// Dates travel as values (D-190): an appointment's `start` (an instant with its zone) and a due date are
+// written here in the reader's language.
+const moments = useMoments()
+function params(item: CloudyNotification) {
+  const p: Record<string, unknown> = { ...item.params }
+  if (typeof p.start === 'string' && p.start) p.start = p.all_day ? moments.day(p.start.slice(0, 10)) : moments.instant(p.start, String(p.zone || ''))
+  if (typeof p.due === 'string' && p.due) p.due = moments.day(p.due)
+  if (p.amount) p.amount = moments.money(Number(p.amount), String(p.currency || ''))
+  return p
+}
 function title(item: CloudyNotification) {
-  return te(key(item) + '.title') ? t(key(item) + '.title', item.params) : item.title
+  return te(key(item) + '.title') ? t(key(item) + '.title', params(item)) : item.title
 }
 function body(item: CloudyNotification) {
-  const count = Number(item.params.count ?? item.count)
-  return te(key(item) + '.body') ? t(key(item) + '.body', { ...item.params, count }, count) : item.body
+  const count = Number(item.params.count ?? item.params.days ?? item.count)
+  return te(key(item) + '.body') ? t(key(item) + '.body', { ...params(item), count }, count) : item.body
 }
 function action(item: CloudyNotification) {
   return te(key(item) + '.action') ? t(key(item) + '.action') : t('notifications.open')
@@ -52,7 +66,7 @@ function when(iso: string) {
   y.setDate(now.getDate() - 1)
   if (same) return d.toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' })
   if (d.toDateString() === y.toDateString()) return t('notifications.yesterday')
-  return d.toLocaleDateString(locale.value, { day: 'numeric', month: 'short' })
+  return d.toLocaleDateString(intlLocale(locale.value), { day: 'numeric', month: 'short' })
 }
 
 async function follow(item: CloudyNotification) {
@@ -86,7 +100,7 @@ async function more() {
       <UIcon name="i-lucide-bell" class="size-5" />
       <span
         v-if="n.unread.value"
-        class="absolute -end-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-(--cloudy-lens-fill) px-1 text-[11px] font-semibold tabular-nums text-white ring-2 ring-(--ui-bg)"
+        class="absolute -end-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-(--cloudy-badge) px-1 text-[11px] font-semibold tabular-nums text-white ring-2 ring-(--ui-bg)"
         aria-hidden="true"
       >{{ n.unread.value > 99 ? '99+' : n.unread.value }}</span>
     </button>

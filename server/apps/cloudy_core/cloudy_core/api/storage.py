@@ -17,7 +17,7 @@ from frappe.utils import cint
 from cloudy_core.api.router import ApiError, ApiRequest, ApiResponse, Route
 from cloudy_core.api.schema import BOOLEAN, obj, string
 from cloudy_core.settings import get_settings
-from cloudy_core.storage import engine, signing
+from cloudy_core.storage import engine, layout, signing
 from cloudy_core.storage import status as storage_status
 
 UPLOADS_PATH = "/transfer/uploads/"
@@ -176,12 +176,25 @@ def cancel_upload(request: ApiRequest):
 
 
 def usage(request: ApiRequest):
+	from cloudy_core.api.router import admin_needs_two_factor, is_admin
 	from cloudy_core.storage import volume_state
 
+	admin = is_admin(request.user) and not admin_needs_two_factor(request.user)
 	v = volume_state()
-	# The server disk's free and total space (storage page); no paths or identifiers.
-	disk = {"free_bytes": v.get("free_bytes"), "total_bytes": v.get("total_bytes")} if v["ready"] else None
-	return {**engine.usage(request.user), "storage": storage_status(), "disk": disk}
+	# The server disk's free and total space is server-wide information: administrators only (2026-12-18).
+	# Everyone gets `summary.account.available_bytes`, what their own account can still add.
+	disk = (
+		{"free_bytes": v.get("free_bytes"), "total_bytes": v.get("total_bytes")}
+		if admin and v["ready"]
+		else None
+	)
+	current = engine.usage(request.user)
+	return {
+		**current,
+		"storage": storage_status(),
+		"disk": disk,
+		"summary": engine.summary(request.user, current, admin),
+	}
 
 
 def list_refs(request: ApiRequest):
@@ -222,7 +235,9 @@ def _download(user: str, ref_id: str, attachment: bool) -> dict:
 def download_link(user: str, ref, attachment: bool = False, filename: str | None = None) -> dict:
 	"""A signed download link for `user`. The caller has authorised access to `ref` (an app may grant
 	it to someone other than the owner; transfer re-checks through `cloudy_ref_readable`)."""
-	blob = frappe.db.get_value("Cloudy Blob", ref.blob, ["state", "object_key", "size"], as_dict=True)
+	blob = frappe.db.get_value(
+		"Cloudy Blob", ref.blob, ["state", "object_key", "storage_path", "size"], as_dict=True
+	)
 	if blob.state not in engine.LIVE_BLOB_STATES:
 		raise ApiError(409, "object_unavailable", "The file is not available")
 	settings = get_settings()
@@ -240,6 +255,7 @@ def download_link(user: str, ref, attachment: bool = False, filename: str | None
 			"jti": str(uuid.uuid4()),
 			"ref": ref.name,
 			"key": blob.object_key,
+			"pth": layout.effective(blob.object_key, blob.storage_path),
 			"sub": user,
 			"dev": device or "",
 			"ep": epoch,
@@ -280,6 +296,7 @@ def admin_storage(_request: ApiRequest):
 			"Cloudy Upload Session", {"state": ["in", engine.ACTIVE_SESSION_STATES]}
 		),
 		"reserved_bytes": engine._active_reserved("volume", "primary"),
+		"server": engine.server_storage(),
 	}
 
 
@@ -381,11 +398,11 @@ def i_reconcile(r):
 def i_scrub_page(r):
 	b = _b(r)
 	rows = frappe.db.sql(
-		"""select object_key, sha256, size from `tabCloudy Blob`
+		"""select object_key, sha256, size, storage_path from `tabCloudy Blob`
 		where state = 'committed' and object_key > %s order by object_key limit %s""",
 		(b.get("after") or "", min(cint(b.get("limit") or 500), 1000)),
 	)
-	items = [{"key": k, "sha256": h, "size": cint(n)} for k, h, n in rows]
+	items = [{"key": k, "path": layout.effective(k, p), "sha256": h, "size": cint(n)} for k, h, n, p in rows]
 	return {
 		"items": items,
 		"next": items[-1]["key"] if len(items) == min(cint(b.get("limit") or 500), 1000) else "",
@@ -438,10 +455,87 @@ def i_gc_pause(r):
 	return {}
 
 
+def i_relocate_claim(r):
+	from cloudy_core.storage import relocate
+
+	return relocate.claim(min(cint(_b(r).get("limit") or 100), 500))
+
+
+def i_relocate_report(r):
+	from cloudy_core.storage import relocate
+
+	b = _b(r)
+	return relocate.report(b.get("linked") or [], b.get("unlinked") or [], b.get("failed") or [])
+
+
+def i_hold(r):
+	"""A storage hold for an operation run by the transfer service (derived-file migration)."""
+	from cloudy_core.storage import holds, relocate
+
+	b = _b(r)
+	if b.get("release"):
+		holds.release(b["release"])
+		return {}
+	# A short settle: the caller polls until settled, well inside its HTTP timeout.
+	got = holds.acquire(
+		b["purpose"], cint(b.get("seconds") or 600), name=b.get("name"), note=b.get("note") or "", wait=5
+	)
+	return {**got, "leases": relocate.active_leases()}
+
+
+def i_locate(r):
+	"""The current recorded name of a live object (a download whose link predates a move)."""
+	key = _b(r)["key"]
+	row = frappe.db.get_value("Cloudy Blob", {"object_key": key}, ["state", "storage_path"], as_dict=True)
+	if not row or row.state not in engine.LIVE_BLOB_STATES:
+		raise ApiError(404, "not_found", "Not found")
+	return {"path": layout.effective(key, row.storage_path)}
+
+
+def i_reconcile_check(r):
+	from cloudy_core.storage import reconcile
+
+	b = _b(r)
+	return reconcile.check(b["objects"], b["started_at"])
+
+
+def i_reconcile_live(r):
+	from cloudy_core.storage import reconcile
+
+	b = _b(r)
+	return reconcile.live_page(b.get("after") or "", b.get("limit") or 1000, b["started_at"])
+
+
+def i_reconcile_missing(r):
+	from cloudy_core.storage import reconcile
+
+	b = _b(r)
+	return reconcile.mark_missing(b["keys"], b["started_at"])
+
+
+def i_quarantine_check(r):
+	from cloudy_core.storage import reconcile
+
+	return reconcile.quarantine_check(_b(r)["items"])
+
+
+def i_quarantine_report(r):
+	from cloudy_core.storage import reconcile
+
+	b = _b(r)
+	reconcile.quarantine_purged(cint(b.get("purged")), b.get("reported") or [])
+	return {}
+
+
 ID_BODY = obj({"upload_id": UUID}, ("upload_id",))
 IDS = {"type": "array", "items": UUID, "maxItems": 1000}
 KEYS = {"type": "array", "items": UUID, "maxItems": 200_000}
 INT = {"type": "integer", "minimum": 0}
+FOUND = {
+	"type": "array",
+	"maxItems": 1000,
+	"items": obj({"key": UUID, "path": string(1, 200), "age": INT}, ("key", "path")),
+}
 ACCESS = obj(
 	{
 		"ref_id": UUID,
@@ -593,6 +687,8 @@ ROUTES = (
 				"total_bytes": INT,
 				"free_bytes": INT,
 				"floor_bytes": INT,
+				"used_bytes": INT,
+				"reserved_bytes": INT,
 				"checked_at": string(0, 64),
 			}
 		),
@@ -655,6 +751,88 @@ ROUTES = (
 		"Compare stored objects with Blobs",
 	),
 	_internal("storage/orphans", i_orphans, obj({"keys": KEYS}, ("keys",)), "Orphans quarantined"),
+	_internal(
+		"storage/reconcile/check",
+		i_reconcile_check,
+		obj({"objects": FOUND, "started_at": string(1, 64)}, ("objects", "started_at")),
+		"Judge one page of stored files (unknown, stray)",
+	),
+	_internal(
+		"storage/reconcile/live",
+		i_reconcile_live,
+		obj({"after": string(0, 36), "limit": INT, "started_at": string(1, 64)}, ("started_at",)),
+		"One page of live objects and their recorded names",
+	),
+	_internal(
+		"storage/reconcile/missing",
+		i_reconcile_missing,
+		obj({"keys": IDS, "started_at": string(1, 64)}, ("keys", "started_at")),
+		"Report live objects whose file is absent",
+	),
+	_internal(
+		"storage/quarantine/check",
+		i_quarantine_check,
+		obj(
+			{
+				"items": {
+					"type": "array",
+					"maxItems": 1000,
+					"items": obj({"key": UUID, "kind": string(1, 16)}, ("key", "kind")),
+				}
+			},
+			("items",),
+		),
+		"Which quarantined files may expire",
+	),
+	_internal(
+		"storage/quarantine/report",
+		i_quarantine_report,
+		obj({"purged": INT, "reported": IDS}),
+		"Quarantined files expired",
+	),
+	_internal(
+		"storage/hold",
+		i_hold,
+		obj(
+			{
+				"purpose": {"type": "string", "enum": ["migration", "maintenance"]},
+				"seconds": INT,
+				"name": UUID,
+				"note": string(0, 140),
+				"release": UUID,
+			}
+		),
+		"Take, renew or release a storage hold",
+	),
+	_internal("storage/locate", i_locate, obj({"key": UUID}, ("key",)), "Current name of a live object"),
+	_internal("storage/relocate/claim", i_relocate_claim, obj({"limit": INT}), "Claim object moves"),
+	_internal(
+		"storage/relocate/report",
+		i_relocate_report,
+		obj(
+			{
+				"linked": {
+					"type": "array",
+					"maxItems": 1000,
+					"items": obj(
+						{"blob_id": UUID, "from": string(1, 200), "to": string(1, 200)},
+						("blob_id", "from", "to"),
+					),
+				},
+				"unlinked": {
+					"type": "array",
+					"maxItems": 1000,
+					"items": obj({"blob_id": UUID, "path": string(1, 200)}, ("blob_id", "path")),
+				},
+				"failed": {
+					"type": "array",
+					"maxItems": 1000,
+					"items": obj({"blob_id": UUID, "error": string(0, 2000)}, ("blob_id",)),
+				},
+			}
+		),
+		"Object moves done",
+	),
 	_internal("storage/gc/claim", i_gc_claim, obj({"limit": INT}), "Claim garbage"),
 	_internal(
 		"storage/gc/done",

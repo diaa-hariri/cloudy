@@ -5,7 +5,7 @@ import type { LensAsset, LensLargeFiles } from '~/utils/types'
 // see what takes the space. Opening one shows the viewer, where it can be archived, downloaded or trashed.
 definePageMeta({ layout: 'app' })
 const { t } = useI18n()
-useHead({ title: () => `${t('lens.utilities.large')} · Lens` })
+useHead({ title: () => `${t('lens.utilities.large')} · ${t('apps.lens.name')}` })
 const lens = useLens()
 const f = useFormat()
 const kind = ref<'all' | 'photo' | 'video'>('all')

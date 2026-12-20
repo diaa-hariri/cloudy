@@ -5,7 +5,7 @@ import type { LensExplore } from '~/utils/types'
 // screens: favourites, archive, utilities and trash, then people, places and Explore as picture cards.
 definePageMeta({ layout: 'app' })
 const { t } = useI18n()
-useHead({ title: () => `${t('lens.nav.library')} · Lens` })
+useHead({ title: () => `${t('lens.nav.library')} · ${t('apps.lens.name')}` })
 const lens = useLens()
 const counts = useAppCounts()
 const data = ref<LensExplore | null>(null)
@@ -20,6 +20,8 @@ watch(lens.revision, load)
 
 const links = computed(() => [
   { to: '/lens/favorites', icon: 'i-lucide-heart', label: t('lens.nav.favorites'), tint: 'err' as const },
+  { to: '/lens/memories', icon: 'i-lucide-calendar-heart', label: t('lens.nav.memories'), tint: 'gray' as const },
+  { to: '/lens/folders', icon: 'i-lucide-folder-tree', label: t('lens.nav.folders'), tint: 'gray' as const },
   { to: '/lens/archive', icon: 'i-lucide-archive', label: t('lens.nav.archive'), tint: 'gray' as const },
   { to: '/lens/utilities', icon: 'i-lucide-toolbox', label: t('lens.nav.utilities'), tint: 'mem' as const },
   { to: '/lens/sharing', icon: 'i-lucide-users-round', label: t('lens.nav.sharing'), tint: 'mem' as const },

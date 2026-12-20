@@ -96,6 +96,8 @@ class Route:
 	app: str | None = None
 	status: int = 200
 	errors: tuple[str, ...] = ()
+	# JSON Schema of the success body, for the OpenAPI document (None: untyped JSON).
+	response: dict | None = None
 
 	def __post_init__(self):
 		if self.method not in METHODS:
@@ -299,8 +301,12 @@ def _authorize(route: Route) -> str:
 		if admin_needs_two_factor(user):
 			raise ApiError(403, "two_factor_required", "Administrators must enable two-factor authentication")
 	if route.app:
-		from cloudy_core.apps import app_role
+		from cloudy_core.apps import app_role, enabled
 
+		# Turned off in Settings > Applications (D-189): refused for everyone, with a code the clients use to
+		# show the "app turned off" screen. Checked before the role, so everyone gets the same answer.
+		if not enabled(route.app):
+			raise ApiError(403, "app_disabled", "This app is turned off on this server", app=route.app)
 		if app_role(route.app) not in roles:
 			raise ApiError(403, "app_access_denied", "No access to this app", app=route.app)
 	return user

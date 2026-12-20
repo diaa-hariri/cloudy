@@ -38,12 +38,16 @@ import (
 // Contract is the version of the job contract between Core and this worker (Core's
 // storage/workers.py). Core hands out only the Tasks a worker declares under a compatible contract, and
 // the worker gives back, untouched, any job whose task or contract it does not know.
-const Contract = 5
+const Contract = 13
 
 // Tasks this worker implements: thumbnails and metadata, playback copies, hover previews, PDF renditions,
 // the full metadata shown when comparing copies (contract 3), gallery tiles (contract 4) and their ThumbHash
-// placeholders (contract 5).
-var Tasks = []string{"derive", "play", "motion", "doc", "meta", "tile"}
+// placeholders (contract 5); from contract 9 "meta" also reports a video's source marks (Lens classifier);
+// from contract 10 images with a colour profile keep their colours (Display P3) and HDR posters are mapped to SDR;
+// "recolour" (contract 11) makes those three images again for photos processed before contract 10;
+// "doctext" (contract 12, office worker) returns the text layer of a PDF with positions (scan names);
+// "docpages" (contract 13, office worker) renders the pages of a PDF without one for the OCR worker (Smart Scan).
+var Tasks = []string{"derive", "play", "motion", "doc", "meta", "tile", "recolour", "doctext", "docpages"}
 
 type Job struct {
 	ID          string  `json:"job"`
@@ -51,6 +55,7 @@ type Job struct {
 	Contract    int     `json:"contract"` // the contract version the task needs
 	Duration    float64 `json:"duration"`
 	Key         string  `json:"object_key"`
+	Path        string  `json:"object_path"` // recorded name (empty: legacy layout)
 	Kind        string  `json:"kind"`
 	ContentType string  `json:"content_type"`
 	Size        int64   `json:"size"`
@@ -102,8 +107,12 @@ type Worker struct {
 	Log     *slog.Logger
 	Run     Runner
 	Poll    time.Duration
-	Lanes   []string // derive, play, doc (default: derive and play)
+	Lanes   []string // derive, play, doc; a lane may repeat (default: two derive lanes and play)
 	Version string
+	// Accel is the GPU for playback copies and hover previews (nil: software only, video.go).
+	Accel *Accel
+	// Progress runs conversions that report their progress (ExecProgress when nil).
+	Progress ProgressRunner
 }
 
 // Loop claims and processes jobs until ctx ends, in two lanes: thumbnails and previews, and playback
@@ -136,7 +145,7 @@ func (w *Worker) lane(ctx context.Context, lane string) {
 			Jobs []Job `json:"jobs"`
 		}
 		if err := w.Core.Call(ctx, "internal/media/claim", map[string]any{
-			"limit": 1, "worker": w.Name, "lane": lane, "contract": Contract, "tasks": Tasks, "version": w.Version,
+			"limit": 1, "worker": w.Name, "lane": lane, "contract": Contract, "tasks": w.laneTasks(lane), "version": w.Version,
 		}, &claim); err != nil {
 			w.Log.Warn("claim_failed", "lane", lane, "error", err.Error())
 			sleep(ctx, 10*time.Second)
@@ -157,6 +166,16 @@ func Supports(job Job) bool {
 	return job.Contract >= 1 && job.Contract <= Contract && slices.Contains(Tasks, job.Task)
 }
 
+// laneTasks are the tasks a lane asks Core for. With a GPU, hover previews go to the playback lane only: it
+// converts one video at a time on the GPU, while the thumbnail lanes keep to CPU work and never wait for the
+// GPU, nor convert 4K HDR in software beside it (D-170: memory and CPU).
+func (w *Worker) laneTasks(lane string) []string {
+	if w.Accel == nil || lane == "play" {
+		return Tasks
+	}
+	return slices.DeleteFunc(slices.Clone(Tasks), func(t string) bool { return t == "motion" })
+}
+
 func (w *Worker) handle(ctx context.Context, job Job, lane string) {
 	started := time.Now()
 	task := job.Task
@@ -170,12 +189,20 @@ func (w *Worker) handle(ctx context.Context, job Job, lane string) {
 	var res *Result
 	var meta map[string]any
 	var hash string
+	var layout *TextLayout
+	rendered := -1
 	var err error
 	switch task {
 	case "meta":
 		meta, err = w.Meta(ctx, job)
 	case "tile":
 		hash, err = w.Tile(ctx, job)
+	case "recolour":
+		hash, err = w.Recolour(ctx, job)
+	case "doctext":
+		layout, err = w.DocText(ctx, job)
+	case "docpages":
+		rendered, err = w.DocPages(ctx, job)
 	case "play":
 		err = w.Play(ctx, job)
 	case "motion":
@@ -201,6 +228,12 @@ func (w *Worker) handle(ctx context.Context, job Job, lane string) {
 	if hash != "" {
 		body["placeholder"] = hash
 	}
+	if layout != nil {
+		body["layout"] = layout
+	}
+	if rendered >= 0 {
+		body["rendered"] = rendered
+	}
 	if err := w.Core.Call(ctx, "internal/media/done", body, nil); err != nil {
 		w.Log.Warn("report_failed", "job", job.ID, "error", err.Error()) // the lease expires; the job runs again
 		return
@@ -217,7 +250,12 @@ var imageLoaders = map[string]bool{
 
 // ffmpegInput limits ffmpeg to local files and real video containers (demuxer names as ffmpeg lists
 // them), so a playlist or concat script cannot make it read other files.
-var ffmpegInput = [4]string{"-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,avi,mpegts"}
+var ffmpegInput = [4]string{"-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,avi,mpegts,asf,mpeg"}
+
+// upright is the start of every picture filter: interlaced frames (DV, DVD, older camcorders) are
+// deinterlaced, and non-square pixels (anamorphic DVD video) are stretched to the shape they are shown at.
+// Progressive, square-pixel video passes through unchanged.
+const upright = "bwdif=mode=send_frame:deint=interlaced,scale='trunc(iw*sar/2)*2':ih,setsar=1,"
 
 // Sniff identifies an original by its first bytes: "image", "video", or an error for anything else.
 func Sniff(path string) (string, error) {
@@ -250,6 +288,10 @@ func Sniff(path string) (string, error) {
 	case has(4, "moov"), has(4, "mdat"), has(4, "wide"), has(4, "free"), has(4, "skip"): // QuickTime without ftyp
 		return "video", nil
 	case has(0, "\x1a\x45\xdf\xa3"), has(0, "RIFF") && has(8, "AVI "):
+		return "video", nil
+	case has(0, "\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\x00\xaa\x00\x62\xce\x6c"): // ASF (.wmv, .asf)
+		return "video", nil
+	case has(0, "\x00\x00\x01\xba"): // MPEG program stream (.vob, .mpg)
 		return "video", nil
 	case len(b) > 188 && b[0] == 0x47 && b[188] == 0x47: // MPEG transport stream (camera .mts)
 		return "video", nil
@@ -290,7 +332,7 @@ func (w *Worker) bmpToPNG(ctx context.Context, src, dst string) error {
 
 // Process makes the derivatives in a private work directory and moves it into place in one rename.
 func (w *Worker) Process(ctx context.Context, job Job) (*Result, error) {
-	src, err := w.Objects.Path(job.Key)
+	src, err := w.Objects.Resolve(job.Key, job.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -329,12 +371,14 @@ func (w *Worker) Process(ctx context.Context, job Job) (*Result, error) {
 		}
 		src = decoded
 	}
+	loader := ""
 	if job.Kind == "image" {
 		out, err := w.Run(ctx, "vipsheader", "-f", "vips-loader", src)
 		if err != nil {
 			return nil, err
 		}
-		if !imageLoaders[strings.TrimSpace(string(out))] {
+		loader = strings.TrimSpace(string(out))
+		if !imageLoaders[loader] {
 			return nil, errUnsupported
 		}
 	}
@@ -345,14 +389,21 @@ func (w *Worker) Process(ctx context.Context, job Job) (*Result, error) {
 	preview := filepath.Join(work, "preview.webp")
 	switch job.Kind {
 	case "image":
-		if _, err := w.Run(ctx, "vipsthumbnail", src, "--size", "1920x1920", "-o", preview+"[Q=80,strip]"); err != nil {
-			return nil, err // retried, then marked failed after the last attempt (Core counts them)
+		if _, err := w.Run(ctx, "vipsthumbnail", w.imageArgs(ctx, src, preview, 80, "--size", "1920x1920")...); err != nil {
+			if loader != "jpegload" || w.concealed(ctx, src, preview, work) != nil {
+				return nil, err // retried, then marked failed after the last attempt (Core counts them)
+			}
+			w.Log.Info("jpeg_concealed", "job", job.ID)
 		}
 	case "video":
+		if res.Duration == 0 { // exiftool reads no duration from MPEG program streams (VOB, MPG)
+			res.Duration = w.probeDuration(ctx, src)
+		}
 		at := math.Min(1, res.Duration/3)
-		err := w.poster(ctx, src, preview, at)
+		info, _ := w.probeVideo(ctx, src) // HLG or PQ: the poster is mapped to SDR like the playback copy
+		err := w.poster(ctx, src, preview, at, info.hdr())
 		if err != nil && at > 0 { // very short or oddly cut videos: take the first frame
-			err = w.poster(ctx, src, preview, 0)
+			err = w.poster(ctx, src, preview, 0, info.hdr())
 		}
 		if err != nil {
 			return nil, err
@@ -363,8 +414,20 @@ func (w *Worker) Process(ctx context.Context, job Job) (*Result, error) {
 		return nil, errUnsupported
 	}
 	thumb := filepath.Join(work, "thumb.webp")
-	if _, err := w.Run(ctx, "vipsthumbnail", preview, "--size", "400x400", "--smartcrop", "attention", "-o", thumb+"[Q=72,strip]"); err != nil {
+	if _, err := w.Run(ctx, "vipsthumbnail", w.imageArgs(ctx, preview, thumb, 72, "--size", "400x400", "--smartcrop", "attention")...); err != nil {
 		return nil, err
+	}
+	if job.Kind == "video" && res.Width > 0 && res.Height > 0 { // shown size: non-square pixels stretched
+		var pw, ph int
+		if out, err := w.Run(ctx, "vipsheader", "-f", "width", preview); err == nil {
+			fmt.Sscan(string(out), &pw)
+		}
+		if out, err := w.Run(ctx, "vipsheader", "-f", "height", preview); err == nil {
+			fmt.Sscan(string(out), &ph)
+		}
+		if pw > 0 && ph > 0 && math.Abs(float64(pw)/float64(ph)-float64(res.Width)/float64(res.Height)) > 0.02 {
+			res.Width = int(math.Round(float64(res.Height) * float64(pw) / float64(ph)))
+		}
 	}
 	if res.Width == 0 || res.Height == 0 { // no usable header: use the upright preview's proportions
 		if out, err := w.Run(ctx, "vipsheader", "-f", "width", preview); err == nil {
@@ -453,7 +516,7 @@ func Playable(probe []byte) bool {
 // Play writes play.mp4, a browser-playable copy of a video (H.264/AAC, at most 1280 px, fast start)
 // next to its images. The original is never changed.
 func (w *Worker) Play(ctx context.Context, job Job) error {
-	src, err := w.Objects.Path(job.Key)
+	src, err := w.Objects.Resolve(job.Key, job.Path)
 	if err != nil {
 		return err
 	}
@@ -467,8 +530,6 @@ func (w *Worker) Play(ctx context.Context, job Job) error {
 	if err := w.Guard.RequireWritableArea("derived", max(256<<20, job.Size)); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute+time.Duration(4*job.Duration*float64(time.Second)))
-	defer cancel()
 	work := filepath.Join(w.Root, "derived", ".work", job.ID+"-play")
 	_ = os.RemoveAll(work)
 	if err := os.MkdirAll(work, 0o700); err != nil {
@@ -476,11 +537,8 @@ func (w *Worker) Play(ctx context.Context, job Job) error {
 	}
 	defer os.RemoveAll(work)
 	out := filepath.Join(work, "play.mp4")
-	if _, err := w.Run(ctx, "ffmpeg", "-nostdin", "-v", "error", ffmpegInput[0], ffmpegInput[1], ffmpegInput[2],
-		ffmpegInput[3], "-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-map_metadata", "-1",
-		"-vf", "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p",
-		"-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-maxrate", "5M", "-bufsize", "10M",
-		"-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart", "-threads", "2", "-y", out); err != nil {
+	// At most 30 fps, HDR mapped to SDR, on the GPU when there is one; time budget and fallback in video.go.
+	if err := w.transcode(ctx, job, src, out, playSpec); err != nil {
 		return err
 	}
 	if fi, err := os.Stat(out); err != nil || fi.Size() == 0 {
@@ -507,7 +565,7 @@ const (
 // seconds, upright (ffmpeg applies the rotation), H.264 at most 720 px and 30 fps, fast start, so a
 // browser starts it after a few kilobytes instead of fetching the original.
 func (w *Worker) Motion(ctx context.Context, job Job) error {
-	src, err := w.Objects.Path(job.Key)
+	src, err := w.Objects.Resolve(job.Key, job.Path)
 	if err != nil {
 		return err
 	}
@@ -524,8 +582,6 @@ func (w *Worker) Motion(ctx context.Context, job Job) error {
 	if err := w.Guard.RequireWritableArea("derived", 256<<20); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
 	work := filepath.Join(w.Root, "derived", ".work", job.ID+"-motion")
 	_ = os.RemoveAll(work)
 	if err := os.MkdirAll(work, 0o700); err != nil {
@@ -533,13 +589,7 @@ func (w *Worker) Motion(ctx context.Context, job Job) error {
 	}
 	defer os.RemoveAll(work)
 	out := filepath.Join(work, "motion.mp4")
-	side := strconv.Itoa(MotionSide)
-	if _, err := w.Run(ctx, "ffmpeg", "-nostdin", "-v", "error", ffmpegInput[0], ffmpegInput[1], ffmpegInput[2],
-		ffmpegInput[3], "-i", src, "-t", strconv.Itoa(MotionSeconds), "-map", "0:v:0", "-an", "-sn", "-dn",
-		"-map_metadata", "-1", "-fpsmax", "30",
-		"-vf", "scale='min("+side+",iw)':'min("+side+",ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p",
-		"-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-maxrate", "1500k", "-bufsize", "3M",
-		"-profile:v", "high", "-movflags", "+faststart", "-threads", "2", "-y", out); err != nil {
+	if err := w.transcode(ctx, job, src, out, motionSpec); err != nil {
 		return err
 	}
 	if fi, err := os.Stat(out); err != nil || fi.Size() == 0 {
@@ -555,11 +605,78 @@ func (w *Worker) Motion(ctx context.Context, job Job) error {
 	return nil
 }
 
-func (w *Worker) poster(ctx context.Context, src, dst string, at float64) error {
+// probeDuration is the container's duration as ffprobe reads it (0 when unknown), with the same input
+// restrictions as every ffmpeg call.
+func (w *Worker) probeDuration(ctx context.Context, src string) float64 {
+	out, err := w.Run(ctx, "ffprobe", "-v", "error", ffmpegInput[0], ffmpegInput[1], ffmpegInput[2], ffmpegInput[3],
+		"-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", src)
+	if err != nil {
+		return 0
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
+	if err != nil || math.IsNaN(v) || v <= 0 || v >= 1e7 {
+		return 0
+	}
+	return v
+}
+
+// concealed writes the preview of a damaged JPEG that libvips refuses even with fail_on=none (corrupt
+// entropy-coded data): ffmpeg's decoder conceals the damaged blocks, as browsers do, so the photo shows
+// what is readable instead of a placeholder. Only the JPEG demuxer is used; the original is not touched.
+// ffmpeg ignores EXIF orientation, which is applied here (mirrored orientations, rare, stay as stored).
+func (w *Worker) concealed(ctx context.Context, src, preview, work string) error {
+	decoded := filepath.Join(work, "concealed.png")
+	if _, err := w.Run(ctx, "ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-protocol_whitelist", "file",
+		"-format_whitelist", "jpeg_pipe", "-f", "jpeg_pipe", "-i", src,
+		"-frames:v", "1", "-vf", "scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease",
+		"-y", decoded); err != nil {
+		return err
+	}
+	upright := decoded
+	out, err := w.Run(ctx, "exiftool", "-n", "-s3", "-q", "-Orientation", src)
+	if angle := map[string]string{"3": "d180", "6": "d90", "8": "d270"}[strings.TrimSpace(string(out))]; err == nil && angle != "" {
+		upright = filepath.Join(work, "concealed-upright.png")
+		if _, err := w.Run(ctx, "vips", "rot", decoded, upright, angle); err != nil {
+			return err
+		}
+	}
+	_, err = w.Run(ctx, "vips", "copy", upright, preview+"[Q=80,strip]")
+	return err
+}
+
+// hasICC tells whether an image carries a colour profile.
+func (w *Worker) hasICC(ctx context.Context, path string) bool {
+	_, err := w.Run(ctx, "vipsheader", "-f", "icc-profile-data", path)
+	return err == nil
+}
+
+// imageArgs are vipsthumbnail's arguments for a WebP derivative of src. Images with a colour profile
+// (iPhone photos are Display P3) are converted to Display P3 and keep only that profile, as Immich does by
+// default: browsers then show their real colours. Stripping the profile alone made them look washed out.
+// Images without one are sRGB and keep no metadata at all.
+func (w *Worker) imageArgs(ctx context.Context, src, dst string, quality int, opts ...string) []string {
+	args := append([]string{src}, opts...)
+	if w.hasICC(ctx, src) {
+		return append(args, "--export-profile", "p3", "-o", fmt.Sprintf("%s[Q=%d,keep=icc]", dst, quality))
+	}
+	return append(args, "-o", fmt.Sprintf("%s[Q=%d,strip]", dst, quality))
+}
+
+// posterFilter is the poster's video filter: upright, at most 1920 px, HDR (HLG, PQ) mapped to SDR with the
+// playback copy's software curve (one frame: no GPU needed).
+func posterFilter(hdr bool) string {
+	f := upright + "scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease"
+	if hdr {
+		f += hdrToSDR + ",format=yuv420p"
+	}
+	return f
+}
+
+func (w *Worker) poster(ctx context.Context, src, dst string, at float64, hdr bool) error {
 	_, err := w.Run(ctx, "ffmpeg", "-nostdin", "-v", "error", "-threads", "2", ffmpegInput[0], ffmpegInput[1],
 		ffmpegInput[2], ffmpegInput[3], "-ss", fmt.Sprintf("%.2f", at), "-i", src,
 		"-frames:v", "1", "-an", "-sn", "-dn",
-		"-vf", "scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease",
+		"-vf", posterFilter(hdr),
 		"-c:v", "libwebp", "-quality", "80", "-y", dst)
 	if err != nil {
 		return err
@@ -626,7 +743,7 @@ var (
 func (w *Worker) metadata(ctx context.Context, src, kind string) (*Result, error) {
 	out, err := w.Run(ctx, "exiftool", "-json", "-n", "-q", "-q", "-fast", "-api", "largefilesupport=1",
 		"-DateTimeOriginal", "-OffsetTimeOriginal", "-CreateDate", "-Make", "-Model", "-LensModel",
-		"-GPSLatitude", "-GPSLongitude", "-ImageWidth", "-ImageHeight", "-Orientation", "-Rotation", "-Duration", src)
+		"-GPSLatitude", "-GPSLongitude", "-ImageWidth", "-ImageHeight", "-Orientation", "-Rotation", "-Duration", "-Preroll", src)
 	res := &Result{Variants: []string{}}
 	if err != nil {
 		return res, nil // metadata is optional; the derivatives decide whether the file is usable
@@ -676,6 +793,11 @@ func ParseTags(t map[string]any, kind string, res *Result) {
 		res.Width, res.Height = res.Height, res.Width
 	}
 	if v, ok := num("Duration"); ok && v > 0 && v < 1e7 {
+		// ASF (WMV) reports the play duration, which includes the preroll (milliseconds of buffering
+		// before the first frame, 3.1 s from ffmpeg's muxer): the content lasts that much less.
+		if pre, ok := num("Preroll"); ok && pre > 0 && pre/1000 < v {
+			v -= pre / 1000
+		}
 		res.Duration = v
 	}
 	if kind == "video" {

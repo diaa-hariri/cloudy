@@ -37,6 +37,46 @@ const storageKeys: { key: string; unit: string }[] = [
   { key: 'gc_grace_hours', unit: 'h' },
   { key: 'quarantine_retention_days', unit: 'd' },
 ]
+// Administrators' 2FA policy: its own request, confirmed with the password and, if this administrator uses 2FA,
+// the authenticator code (PUT /admin/settings/admin-two-factor). Not part of Save.
+const { session } = useSession()
+const policy = ref<{ required: boolean } | null>(null)
+const policyPassword = ref('')
+const policyCode = ref<(number | undefined)[]>([])
+const policyBusy = ref(false)
+const policyError = ref('')
+const ownTwoFactor = computed(() => !!session.value?.two_factor)
+const policyBlocked = computed(() => !!policy.value?.required && !ownTwoFactor.value)
+const policyReady = computed(() => !!policyPassword.value && (!ownTwoFactor.value || policyCode.value.join('').length === 6))
+function askPolicy(required: boolean) {
+  policy.value = { required }
+  policyPassword.value = ''
+  policyCode.value = []
+  policyError.value = ''
+}
+async function applyPolicy() {
+  if (!policy.value || !data.value || !draft.value) return
+  policyBusy.value = true
+  policyError.value = ''
+  try {
+    const body: Record<string, unknown> = { required: policy.value.required, password: policyPassword.value }
+    if (ownTwoFactor.value) body.code = policyCode.value.join('')
+    const saved = await api.put<PlatformSettings>('/admin/settings/admin-two-factor', body)
+    // Only this field: other unsaved edits in the form stay as they are.
+    data.value.admin_two_factor_required = saved.admin_two_factor_required
+    draft.value.admin_two_factor_required = saved.admin_two_factor_required
+    toast.add({ title: t(saved.admin_two_factor_required ? 'admin.settings.adminTwoFactorDialog.onDone' : 'admin.settings.adminTwoFactorDialog.offDone'), color: 'success', icon: 'i-lucide-circle-check' })
+    policy.value = null
+  } catch (e) {
+    policyError.value = errorText(e, {
+      wrong_password: t('account.wrongPassword'),
+      invalid_code: t('account.invalidCode'),
+      two_factor_not_enabled: t('admin.settings.adminTwoFactorDialog.needOwn'),
+    })
+  } finally {
+    policyBusy.value = false
+  }
+}
 const policies = computed(() => (['invitation', 'admin', 'open'] as const).map((p) => ({ label: t(`admin.settings.policies.${p}`), value: p })))
 
 // Only changed values are sent, so a stale tab cannot overwrite another administrator's change.
@@ -45,7 +85,7 @@ const changes = computed(() => {
   const b = draft.value
   if (!a || !b) return {}
   const out: Record<string, unknown> = {}
-  for (const k of ['server_name', 'registration_policy', 'admin_two_factor_required', 'share_links_enabled', 'share_link_max_days', ...security.map((s) => s.key)] as const) {
+  for (const k of ['server_name', 'registration_policy', 'share_links_enabled', 'share_link_max_days', ...security.map((s) => s.key)] as const) {
     if (a[k] !== b[k]) out[k] = b[k]
   }
   if (a.default_app_access.drive !== b.default_app_access.drive || a.default_app_access.lens !== b.default_app_access.lens) {
@@ -117,7 +157,14 @@ function discard() {
         </UFormField>
       </AccountSection>
       <AccountSection :title="$t('admin.settings.security')" :description="$t('admin.settings.securityHelp')">
-        <USwitch v-model="draft.admin_two_factor_required" :label="$t('admin.settings.adminTwoFactor')" :description="$t('admin.settings.adminTwoFactorHelp')" class="mb-5" />
+        <USwitch
+          :model-value="draft.admin_two_factor_required"
+          :label="$t('admin.settings.adminTwoFactor')"
+          :description="$t('admin.settings.adminTwoFactorHelp')"
+          class="mb-5"
+          data-testid="admin-two-factor"
+          @update:model-value="(v: boolean) => askPolicy(v)"
+        />
         <div class="grid gap-4 sm:grid-cols-2">
           <UFormField v-for="s in security" :key="s.key" :label="$t(`admin.settings.fields.${s.key}`)" :error="fieldErrors[s.key]">
             <UInput v-model.number="draft[s.key]" type="number" min="0" class="w-full">
@@ -140,5 +187,46 @@ function discard() {
         </div>
       </AccountSection>
     </div>
+    <UModal
+      :open="!!policy"
+      :title="$t(policy?.required ? 'admin.settings.adminTwoFactorDialog.onTitle' : 'admin.settings.adminTwoFactorDialog.offTitle')"
+      :description="$t(policy?.required ? 'admin.settings.adminTwoFactorDialog.onBody' : 'admin.settings.adminTwoFactorDialog.offBody')"
+      @update:open="(v: boolean) => !v && (policy = null)"
+    >
+      <template #body>
+        <div v-if="policyBlocked" class="space-y-3" data-testid="policy-blocked">
+          <p class="text-sm">{{ $t('admin.settings.adminTwoFactorDialog.needOwn') }}</p>
+          <UButton to="/account?tab=security" variant="outline" color="neutral" icon="i-lucide-shield-check">{{ $t('admin.settings.adminTwoFactorDialog.openSecurity') }}</UButton>
+        </div>
+        <form v-else id="policy-form" class="space-y-4" @submit.prevent="applyPolicy">
+          <p class="text-sm text-(--ui-text-muted)">{{ $t('admin.settings.adminTwoFactorDialog.confirmHelp') }}</p>
+          <UFormField :label="$t('common.password')" name="password" required>
+            <PasswordInput v-model="policyPassword" autocomplete="current-password" data-testid="policy-password" />
+          </UFormField>
+          <UFormField v-if="ownTwoFactor" :label="$t('signin.codeLabel')" name="code" required>
+            <div dir="ltr">
+              <UPinInput v-model="policyCode" :length="6" type="number" otp size="lg" data-testid="policy-code" />
+            </div>
+          </UFormField>
+          <UAlert v-if="policyError" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="policyError" role="alert" />
+        </form>
+      </template>
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <UButton color="neutral" variant="ghost" @click="policy = null">{{ $t('common.cancel') }}</UButton>
+          <UButton
+            v-if="!policyBlocked"
+            type="submit"
+            form="policy-form"
+            :color="policy?.required ? 'primary' : 'error'"
+            :loading="policyBusy"
+            :disabled="!policyReady"
+            data-testid="policy-confirm"
+          >
+            {{ $t(policy?.required ? 'admin.settings.adminTwoFactorDialog.turnOn' : 'admin.settings.adminTwoFactorDialog.turnOff') }}
+          </UButton>
+        </div>
+      </template>
+    </UModal>
   </AdminFrame>
 </template>

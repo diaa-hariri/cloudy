@@ -8,6 +8,8 @@ future native apps through the API (cloudy_core.api.notifications).
   updated instead of duplicated (its count and parameters change and it moves to the top).
 - Delivery: after the transaction commits, the user's open sessions receive a `cloudy_notification`
   event over Frappe's socket.io (user room) with the new unread count; clients also poll as a fallback.
+- Lock screen: when push is set up (cloudy_core.push), the same event also goes to the person's registered
+  iPhones as a privacy-safe APNs alert (kind only).
 - Retention (daily): read notifications are deleted after READ_DAYS, all after KEEP_DAYS, and each user
   keeps at most PER_USER_LIMIT rows.
 Notification texts never carry secrets, file contents, OCR text or face data: only names the user can
@@ -22,10 +24,23 @@ from datetime import timedelta
 import frappe
 from frappe.utils import add_to_date, get_datetime, now_datetime
 
+from cloudy_core import push
 from cloudy_core.timeutil import to_iso
 
 DOCTYPE = "Cloudy Notification"
-CATEGORIES = ("transfers", "sharing", "memories", "processing", "storage", "security", "system")
+CATEGORIES = (
+	"transfers",
+	"sharing",
+	"memories",
+	"processing",
+	"storage",
+	"security",
+	"system",
+	# Basket, Agenda, Tempo (D-190): one switch per app, as in the design.
+	"lists",
+	"appointments",
+	"reminders",
+)
 ALWAYS_ON = frozenset({"security"})
 COALESCE_HOURS = 6
 READ_DAYS = 30
@@ -54,6 +69,32 @@ KINDS: dict[str, tuple[str, str, str, str]] = {
 		"{count} photos and videos were added to Lens.",
 	),
 	"drive.upload.completed": ("transfers", "drive", "Upload finished", "{count} files were added to Drive."),
+	# Scanned documents (D-174): a name was proposed from the content, or applied in automatic mode.
+	"drive.scan.name_suggested": (
+		"processing",
+		"drive",
+		"Name suggested for a scan",
+		"“{before}” could be named “{name}”.",
+	),
+	"drive.scan.renamed": (
+		"processing",
+		"drive",
+		"Scan named",
+		"“{before}” is now “{name}”.",
+	),
+	# A People group check the user started finished (faces taken out of the group, or nothing to change).
+	"lens.people.check_changed": (
+		"processing",
+		"lens",
+		"Group check finished",
+		"Faces that did not match were taken out of the group. You can undo it from the person's page.",
+	),
+	"lens.people.check_clean": (
+		"processing",
+		"lens",
+		"Group check finished",
+		"Every face matches this person; nothing was changed.",
+	),
 	"drive.share.received": (
 		"sharing",
 		"drive",
@@ -102,6 +143,20 @@ KINDS: dict[str, tuple[str, str, str, str]] = {
 		"Storage almost full",
 		"You are using {percent}% of your storage.",
 	),
+	# Basket, Agenda, Tempo (D-190). The push payload names the kind only (push.py); these texts stay in
+	# the notification centre of the person's own account.
+	"basket.list.shared": ("lists", "basket", "{owner} shared a list with you", "“{list}” is now in Basket."),
+	"basket.items.added": ("lists", "basket", "{who} added to “{list}”", "{count} items were added."),
+	"basket.shopping.started": (
+		"lists",
+		"basket",
+		"{who} is doing the shopping",
+		"“{list}”: {count} to buy.",
+	),
+	"agenda.event.reminder": ("appointments", "agenda", "{title}", "Starts at {start}."),
+	"agenda.event.shared": ("appointments", "agenda", "{owner} added you to “{title}”", "On {start}."),
+	"tempo.item.reminder": ("reminders", "tempo", "{title}", "Due on {due}."),
+	"tempo.item.shared": ("reminders", "tempo", "{owner} shared “{title}” with you", "Due on {due}."),
 }
 
 
@@ -126,6 +181,19 @@ def preferences(user: str) -> dict:
 	except ValueError:
 		stored = {}
 	return {c: (True if c in ALWAYS_ON else bool(stored.get(c, True))) for c in CATEGORIES}
+
+
+def available_categories(user: str | None = None) -> list[str]:
+	"""Categories that have at least one kind of notification: the others are not offered as switches (their
+	stored preference is kept for when they get one). With `user`, only kinds of apps they can use count, so
+	Basket, Agenda and Tempo switches appear only to their users (D-190)."""
+	allowed = None
+	if user:
+		from cloudy_core.apps import access_for
+
+		allowed = {a for a, ok in access_for(user).items() if ok} | {"cloudy"}
+	used = {c for c, app, *_ in KINDS.values() if allowed is None or app in allowed} | ALWAYS_ON
+	return [c for c in CATEGORIES if c in used]
 
 
 def set_preferences(user: str, changes: dict) -> dict:
@@ -167,6 +235,11 @@ def _notify(user, kind, params, link, group_key, add):
 	category, app, *_ = KINDS[kind]
 	if not preferences(user).get(category, True):
 		return None
+	if app != "cloudy":
+		from cloudy_core.apps import access_for
+
+		if not access_for(user).get(app, False):
+			return None  # the app is off, or the person no longer has it
 	if link and not link.startswith("/"):
 		link = None
 	now = now_datetime()
@@ -194,6 +267,7 @@ def _notify(user, kind, params, link, group_key, add):
 				{"count": count, "params": json.dumps(merged), "title": title, "body": body, "link": link},
 			)
 			_publish(user)
+			push.queue(user, row["name"], kind, category, link, group_key)
 			return row["name"]
 	title, body = _english(kind, params)
 	doc = frappe.get_doc(
@@ -212,6 +286,7 @@ def _notify(user, kind, params, link, group_key, add):
 		}
 	).insert(ignore_permissions=True)
 	_publish(user)
+	push.queue(user, doc.name, kind, category, link, group_key)
 	return doc.name
 
 

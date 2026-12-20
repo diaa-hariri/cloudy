@@ -18,7 +18,7 @@ watch(
   },
   { immediate: true },
 )
-useHead({ title: () => `${partner.value ? t('lens.partners.photosOf', { name: partner.value.name }) : t('lens.partners.title')} · Lens` })
+useHead({ title: () => `${partner.value ? t('lens.partners.photosOf', { name: partner.value.name }) : t('lens.partners.title')} · ${t('apps.lens.name')}` })
 </script>
 
 <template>

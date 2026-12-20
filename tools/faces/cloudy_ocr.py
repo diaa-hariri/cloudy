@@ -37,11 +37,13 @@ import cloudy_faces as base
 
 MODELS = os.environ.get("CLOUDY_OCR_MODELS", "/models/ocr-ppocrv5")
 WORKER = os.environ.get("HOSTNAME", "ocr")[:64]
-VERSION = "1.2"
-# Job contract with Core (cloudy_core/storage/workers.py).
-CONTRACT = 1
+VERSION = "1.3"
+# Job contract with Core (cloudy_core/storage/workers.py). 3: a Smart Scan job may name a PDF page rendered by
+# the office worker (`image`, under derived/.scanpages/, D-194), read instead of the item's preview.
+CONTRACT = 3
 TASKS = ("ocr",)
 ARABIC = re.compile("[؀-ۿ]")
+PAGE_IMAGE = re.compile(r"\.scanpages/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/page-[1-8]\.png")
 DET_SIDE = 736  # RapidOCR's detection enlarges the shorter side to this (Det.limit_side_len, limit_type min)
 DET_PIXELS = 3_600_000  # largest enlarged area read in one pass (3.2 MP measured at 0.67 GB, 5.6 MP at 1.04 GB)
 TILE_PIXELS = 1_800_000  # enlarged area of one band of a taller page (about 0.5-0.6 GB)
@@ -199,9 +201,15 @@ def _child_main(conn, threads: int, arabic: bool) -> None:
             conn.send(("ok", reader.read(path, min_score)))
         except FileNotFoundError as e:
             conn.send(("missing", str(e)[:300]))
+        except OSError as e:
+            conn.send(("transient" if base.transient(e) else "error", f"{type(e).__name__}: {e}"[:300]))
         except Exception as e:  # noqa: BLE001 - one bad image must not stop the worker
             conn.send(("error", f"{type(e).__name__}: {e}"[:300]))
         _release_memory()
+
+
+class StorageError(Exception):
+    """The disk failed to read the preview for now (base.transient): the photo is retried."""
 
 
 class ReaderStopped(Exception):
@@ -294,6 +302,8 @@ class Child:
         self.peak_rss = max(self.peak_rss, base._rss(self.proc.pid))
         if kind == "missing":
             raise FileNotFoundError(value)
+        if kind == "transient":
+            raise StorageError(value)
         if kind == "error":
             raise RuntimeError(value)
         return value
@@ -383,13 +393,20 @@ def _serve(child: "Child", once: bool) -> None:
                 break  # the rest of the batch is leased again later
             started = time.monotonic()
             item: dict = {"asset": job["asset"]}
+            image = job.get("image")
             if not base.KEY_RE.fullmatch(job.get("key", "")):
                 item.update(error="invalid object key", permanent=True)
+            elif image is not None and not PAGE_IMAGE.fullmatch(str(image)):
+                item.update(error="invalid page image", permanent=True)
             else:
-                path = os.path.join(base.derived_dir(job["key"]), "preview.webp")
+                path = (
+                    os.path.join(base.STORAGE, "derived", image)
+                    if image
+                    else os.path.join(base.derived_dir(job["key"]), "preview.webp")
+                )
                 try:
                     item["lines"] = child.read(path, config)
-                except (FileNotFoundError, ReaderStopped, TimeoutError) as e:
+                except (FileNotFoundError, ReaderStopped, StorageError, TimeoutError) as e:
                     item.update(error=str(e)[:300], permanent=False)
                 except (RuntimeError, OSError, ValueError) as e:
                     item.update(error=str(e)[:300], permanent=True)

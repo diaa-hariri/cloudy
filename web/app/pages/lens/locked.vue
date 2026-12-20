@@ -7,7 +7,7 @@ import type { LensLockedStatus } from '~/utils/types'
 // The folder locks again when this page is left (and on the server after 15 minutes without use).
 definePageMeta({ layout: 'app' })
 const { t } = useI18n()
-useHead({ title: () => `${t('lens.locked.title')} · Lens` })
+useHead({ title: () => `${t('lens.locked.title')} · ${t('apps.lens.name')}` })
 const lens = useLens()
 const toast = useToast()
 const errorText = useErrorText()

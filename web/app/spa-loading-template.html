@@ -1,9 +1,13 @@
 <div class="cloudy-splash" data-boot role="status" aria-label="Cloudy">
-  <!-- Animated logos of the design package (06-animations/logos-animes): one per space, the boot script picks it. -->
+  <!-- Animated logos of the design packages (06-animations/logos-animes; Basket, Agenda, Tempo: 02-animations/logos-animes):
+       one per space, the boot script picks it. -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
     <linearGradient id="splash-gc" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7A98FF"/><stop offset="1" stop-color="#2B36C9"/></linearGradient>
     <linearGradient id="splash-gd" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34CFA8"/><stop offset="1" stop-color="#08786C"/></linearGradient>
     <linearGradient id="splash-t4" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF7E9"/><stop offset="0.5" stop-color="#FFF0F4"/><stop offset="1" stop-color="#ECEBFF"/></linearGradient>
+    <linearGradient id="splash-gb" gradientUnits="userSpaceOnUse" x1="100" y1="0" x2="0" y2="100"><stop offset="0" stop-color="#FFCB45"/><stop offset="1" stop-color="#F07E0C"/></linearGradient>
+    <linearGradient id="splash-ga" gradientUnits="userSpaceOnUse" x1="100" y1="0" x2="0" y2="100"><stop offset="0" stop-color="#FF7FAE"/><stop offset="1" stop-color="#D2306B"/></linearGradient>
+    <linearGradient id="splash-gt" gradientUnits="userSpaceOnUse" x1="100" y1="0" x2="0" y2="100"><stop offset="0" stop-color="#A994FF"/><stop offset="1" stop-color="#5A3ED6"/></linearGradient>
   </defs></svg>
   <div class="splash-mark" data-space="cloudy">
     <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false"><path class="s-tile" d="M50 0C88 0 100 12 100 50S88 100 50 100 0 88 0 50 12 0 50 0Z" fill="url(#splash-gc)"/><g transform="translate(2 -3)"><g fill="#FFFFFF"><rect class="k s-base" x="20" y="56" width="60" height="16" rx="8"/><circle class="k s-p1" cx="31" cy="59" r="9"/><circle class="k s-p2" cx="46" cy="50" r="18"/><circle class="k s-p3" cx="64" cy="55" r="11"/></g></g><circle class="k s-glow" cx="75" cy="25" r="5.5" fill="none" stroke="#FFFFFF" stroke-width="1.2"/><circle class="k s-dot" cx="75" cy="25" r="5.5" fill="#FFFFFF"/></svg>
@@ -16,5 +20,17 @@
   <div class="splash-mark" data-space="drive">
     <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false"><path class="s-tile" d="M50 0C88 0 100 12 100 50S88 100 50 100 0 88 0 50 12 0 50 0Z" fill="url(#splash-gd)"/><g transform="translate(0 -2)"><g fill="#B4EEDC" class="s-bk"><rect x="22" y="38" width="56" height="38" rx="9"/><circle cx="34" cy="39" r="9"/></g><rect class="s-ft" x="22" y="48" width="56" height="28" rx="9" fill="#FFFFFF"/></g><circle class="k s-glow" cx="75" cy="25" r="5.5" fill="none" stroke="#FFFFFF" stroke-width="1.2"/><circle class="k s-dot" cx="75" cy="25" r="5.5" fill="#FFFFFF"/></svg>
     <span class="splash-word s-word">drive</span>
+  </div>
+  <div class="splash-mark" data-space="basket">
+    <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false"><path class="s-tile" d="M50 0C88 0 100 12 100 50S88 100 50 100 0 88 0 50 12 0 50 0Z" fill="url(#splash-gb)"/><g transform="translate(0 1)"><g class="b-i1"><rect x="26" y="26" width="11" height="30" rx="5.5" transform="rotate(-24 31.5 41)" fill="#FFE29A"/></g><circle class="b-i2" cx="66" cy="40" r="7.5" fill="#FFE29A"/><path class="b-h" pathLength="100" d="M35 47C35 35 65 35 65 47" fill="none" stroke="#FFFFFF" stroke-width="6.5" stroke-linecap="round"/><path class="b-b" d="M24 47H76Q79 47 78.4 50L73.6 72Q72.6 77 67.5 77H32.5Q27.4 77 26.4 72L21.6 50Q21 47 24 47Z" fill="#FFFFFF"/><path class="b-c" pathLength="100" d="M40 62L47 68.5L60 56" fill="none" stroke="#F28E12" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></g><circle class="k s-glow" cx="75" cy="25" r="5.5" fill="none" stroke="#FFFFFF" stroke-width="1.2"/><circle class="k s-dot" cx="75" cy="25" r="5.5" fill="#FFFFFF"/></svg>
+    <span class="splash-word s-word">basket</span>
+  </div>
+  <div class="splash-mark" data-space="agenda">
+    <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false"><path class="s-tile" d="M50 0C88 0 100 12 100 50S88 100 50 100 0 88 0 50 12 0 50 0Z" fill="url(#splash-ga)"/><g transform="translate(-1 1)"><g class="g-b"><path d="M23 47H77V67A11 11 0 0 1 66 78H34A11 11 0 0 1 23 67Z" fill="#FFFFFF"/><path class="g-band" d="M34 33H66A11 11 0 0 1 77 44V47H23V44A11 11 0 0 1 34 33Z" fill="#FFD0E1"/></g><g class="g-r"><rect x="34" y="25" width="6.5" height="15" rx="3.25" fill="#FFFFFF"/><rect x="59.5" y="25" width="6.5" height="15" rx="3.25" fill="#FFFFFF"/></g><circle class="g-d" cx="50" cy="62.5" r="7.5" fill="#D93673"/></g><circle class="k s-glow" cx="75" cy="25" r="5.5" fill="none" stroke="#FFFFFF" stroke-width="1.2"/><circle class="k s-dot" cx="75" cy="25" r="5.5" fill="#FFFFFF"/></svg>
+    <span class="splash-word s-word">agenda</span>
+  </div>
+  <div class="splash-mark" data-space="tempo">
+    <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false"><path class="s-tile" d="M50 0C88 0 100 12 100 50S88 100 50 100 0 88 0 50 12 0 50 0Z" fill="url(#splash-gt)"/><g transform="translate(-2 1)"><rect class="t-bar" x="30" y="24" width="40" height="7" rx="3.5" fill="#FFFFFF"/><rect class="t-bar" x="30" y="72" width="40" height="7" rx="3.5" fill="#FFFFFF"/><path class="t-b" d="M34 31H66Q66 43 54.5 51.5Q66 60 66 72H34Q34 60 45.5 51.5Q34 43 34 31Z" fill="#FFFFFF"/><path class="t-st" d="M44 40H56Q55 45 50 48.5Q45 45 44 40Z" fill="#CDBFFF"/><rect class="t-sm" x="49.1" y="49" width="1.8" height="14" rx=".9" fill="#7B60F0" opacity="0"/><path class="t-sb" d="M40 69.5Q41 61 50 57.5Q59 61 60 69.5Z" fill="#7B60F0"/></g><circle class="k s-glow" cx="75" cy="25" r="5.5" fill="none" stroke="#FFFFFF" stroke-width="1.2"/><circle class="k s-dot" cx="75" cy="25" r="5.5" fill="#FFFFFF"/></svg>
+    <span class="splash-word s-word">tempo</span>
   </div>
 </div>

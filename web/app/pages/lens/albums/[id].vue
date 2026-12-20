@@ -16,7 +16,7 @@ const deleting = ref(false)
 const sharing = ref(false)
 const leaving = ref(false)
 const { session } = useSession()
-useHead({ title: () => `${album.value?.title ?? t('lens.nav.albums')} · Lens` })
+useHead({ title: () => `${album.value?.title ?? t('lens.nav.albums')} · ${t('apps.lens.name')}` })
 
 async function load() {
   try {

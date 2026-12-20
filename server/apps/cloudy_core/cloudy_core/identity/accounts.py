@@ -140,10 +140,20 @@ def provision(
 	return account
 
 
-def access(user: str) -> dict:
+def access(user: str, effective: bool = True) -> dict:
+	"""`apps`: what the person can use (the app is on and they hold its role, D-189); with effective=False,
+	the roles they hold whatever the apps' state (administration of accounts). `app_states` tells clients
+	which apps are off, so they show the "turned off" screen rather than "no access"."""
+	from cloudy_core.apps import states
+
 	roles = set(frappe.get_roles(user))
+	on = states()
 	return {
-		"apps": {app_id: role in roles for app_id, role in app_roles().items()},
+		"apps": {
+			app_id: role in roles and (on.get(app_id, False) or not effective)
+			for app_id, role in app_roles().items()
+		},
+		"app_states": on,
 		"admin": bool(roles & {ROLE_ADMIN, SYSTEM_MANAGER}),
 	}
 
@@ -212,7 +222,7 @@ def summary(user: str) -> dict:
 		"full_name": info.full_name,
 		"enabled": bool(info.enabled),
 		"protected": is_protected(user),
-		**access(user),
+		**access(user, effective=False),
 		"two_factor": bool(account.two_factor_enabled),
 		"email_verified": bool(account.email_verified),
 		"created_via": account.created_via,

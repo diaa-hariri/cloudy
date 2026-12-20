@@ -20,14 +20,16 @@ const busy = ref(false)
 const error = ref('')
 const signedOut = computed(() => route.query.signed_out === '1')
 const accountDeleted = computed(() => route.query.account_deleted === '1')
-const registrationOpen = ref(false)
-onMounted(async () => {
-  try {
-    registrationOpen.value = (await api.get<{ registration: { open: boolean } }>('/discovery')).registration.open
-  } catch {
-    // Without discovery the sign-in form still works; the register link stays hidden.
-  }
+// Without discovery the sign-in form still works; the register link stays hidden.
+const { discovery, load } = useDiscovery()
+const registrationOpen = computed(() => discovery.value?.registration.open ?? false)
+const host = ref('')
+onMounted(() => {
+  host.value = window.location.host
+  load()
 })
+// Tall fields and button of the sign-in design.
+const field = { base: 'h-13 rounded-xl bg-(--ui-bg) px-4 text-base' }
 
 async function finish() {
   let start = '/'
@@ -93,31 +95,38 @@ function restart() {
 <template>
   <div>
     <template v-if="!challenge">
-      <h1 class="text-2xl font-semibold text-(--ui-text-highlighted)">{{ $t('signin.title') }}</h1>
-      <p class="mt-1.5 text-sm text-(--ui-text-muted)">{{ $t('signin.subtitle') }}</p>
-      <UAlert v-if="signedOut && !error" class="mt-5" color="success" variant="subtle" icon="i-lucide-circle-check" :title="$t('signin.signedOut')" />
-      <UAlert v-if="accountDeleted && !error" class="mt-5" color="neutral" variant="subtle" icon="i-lucide-user-x" :title="$t('signin.accountDeleted')" />
-      <UAlert v-if="error" class="mt-5" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" role="alert" />
-      <form class="mt-6 space-y-4" novalidate @submit.prevent="submitPassword">
-        <UFormField :label="$t('common.email')" name="email" required>
-          <UInput v-model="email" type="email" autocomplete="username" inputmode="email" required autofocus class="w-full" size="lg" />
+      <h1 class="font-title text-4xl leading-tight font-semibold text-(--ui-text-highlighted) sm:text-5xl">{{ $t('signin.heading') }}</h1>
+      <p class="mt-2 hidden text-base text-(--ui-text-muted) lg:block">{{ $t('signin.subtitle') }}</p>
+      <p v-if="host" class="mt-2 text-lg text-(--ui-text-muted) lg:hidden" dir="auto">{{ $t('signin.at', { host }) }}</p>
+      <UAlert v-if="signedOut && !error" class="mt-6" color="success" variant="subtle" icon="i-lucide-circle-check" :title="$t('signin.signedOut')" />
+      <UAlert v-if="accountDeleted && !error" class="mt-6" color="neutral" variant="subtle" icon="i-lucide-user-x" :title="$t('signin.accountDeleted')" />
+      <UAlert v-if="error" class="mt-6" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" role="alert" />
+      <form class="mt-8 space-y-5" novalidate @submit.prevent="submitPassword">
+        <UFormField :label="$t('common.email')" name="email" required :ui="{ label: 'font-semibold' }">
+          <UInput v-model="email" type="email" autocomplete="username" inputmode="email" required autofocus class="w-full" size="lg" :ui="field" />
         </UFormField>
-        <UFormField :label="$t('common.password')" name="password" required>
-          <PasswordInput v-model="password" autocomplete="current-password" />
+        <UFormField :label="$t('common.password')" name="password" required :ui="{ label: 'font-semibold' }">
+          <template #hint>
+            <ULink to="/recover" class="text-sm font-semibold text-(--ui-text-highlighted) hover:underline">{{ $t('signin.forgot') }}</ULink>
+          </template>
+          <PasswordInput v-model="password" autocomplete="current-password" text :ui="field" />
         </UFormField>
-        <UButton type="submit" block size="lg" :loading="busy" :disabled="!email || !password">{{ $t('signin.submit') }}</UButton>
+        <UButton type="submit" block size="xl" class="mt-8 h-13.5 justify-center rounded-xl text-base" :loading="busy" :disabled="!email || !password">{{ $t('signin.submit') }}</UButton>
       </form>
-      <div class="mt-5 text-center">
-        <ULink to="/recover" class="text-sm font-medium text-(--ui-primary) hover:underline">{{ $t('signin.forgot') }}</ULink>
-        <ULink v-if="registrationOpen" to="/register" class="ms-4 text-sm font-medium text-(--ui-primary) hover:underline">{{ $t('register.link') }}</ULink>
-      </div>
+      <p class="mt-8 text-sm text-(--ui-text-dimmed)">
+        <template v-if="registrationOpen">
+          {{ $t('signin.noAccountOpen') }}
+          <ULink to="/register" class="font-semibold text-(--ui-text-highlighted) hover:underline">{{ $t('register.link') }}</ULink>
+        </template>
+        <template v-else>{{ $t('signin.noAccount') }}</template>
+      </p>
     </template>
 
     <template v-else>
       <div class="flex size-11 items-center justify-center rounded-full bg-(--ui-color-primary-50) dark:bg-(--ui-color-primary-950)">
         <UIcon name="i-lucide-shield-check" class="size-6 text-(--ui-primary)" />
       </div>
-      <h1 class="mt-4 text-2xl font-semibold text-(--ui-text-highlighted)">{{ $t('signin.codeTitle') }}</h1>
+      <h1 class="font-title mt-5 text-3xl leading-tight font-semibold text-(--ui-text-highlighted)">{{ $t('signin.codeTitle') }}</h1>
       <p class="mt-1.5 text-sm text-(--ui-text-muted)">{{ $t('signin.codeHelp') }}</p>
       <UAlert v-if="error" class="mt-5" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" role="alert" />
       <form class="mt-6 space-y-5" @submit.prevent="submitCode">

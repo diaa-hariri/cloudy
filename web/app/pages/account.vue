@@ -11,7 +11,7 @@ const errorText = useErrorText()
 const account = ref<Account | null>(null)
 const loadError = ref('')
 // Design 70: the sections in a vertical list beside the page (a scrolling row on phones); each is a URL.
-const TABS = ['profile', 'security', 'devices', 'preferences', 'notifications', 'links'] as const
+const TABS = ['profile', 'security', 'devices', 'preferences', 'notifications', 'links', 'about'] as const
 type Tab = (typeof TABS)[number]
 const items = computed<{ value: Tab; label: string; icon: string }[]>(() => [
   { value: 'profile', label: t('account.tabs.profile'), icon: 'i-lucide-user-round' },
@@ -20,6 +20,7 @@ const items = computed<{ value: Tab; label: string; icon: string }[]>(() => [
   { value: 'preferences', label: t('account.tabs.preferences'), icon: 'i-lucide-sun-moon' },
   { value: 'notifications', label: t('account.tabs.notifications'), icon: 'i-lucide-bell' },
   { value: 'links', label: t('shareLinks.title'), icon: 'i-lucide-link' },
+  { value: 'about', label: t('account.tabs.about'), icon: 'i-lucide-info' },
 ])
 const tab = computed<Tab>(() => (TABS.includes(route.query.tab as never) ? (route.query.tab as Tab) : 'profile'))
 const current = computed(() => items.value.find((i) => i.value === tab.value)!)
@@ -68,7 +69,11 @@ onMounted(load)
         <AccountSecurity v-else-if="tab === 'security'" :account="account" @changed="load" />
         <AccountNotifications v-else-if="tab === 'notifications'" />
         <AccountLinks v-else-if="tab === 'links'" />
-        <AccountDevices v-else />
+        <AccountAbout v-else-if="tab === 'about'" />
+        <template v-else>
+          <AccountDevices />
+          <AccountDeviceLibraries v-if="account.apps.lens" />
+        </template>
       </div>
     </div>
   </HomeFrame>

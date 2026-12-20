@@ -13,8 +13,14 @@ RUN go build -trimpath -ldflags="-s -w" -o /out/cloudy-media ./cmd/cloudy-media
 FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 RUN apk add --no-cache vips-tools=8.16.1-r0 vips-heif=8.16.1-r0 ffmpeg=6.1.2-r2 exiftool=13.30-r0 \
 	&& vipsthumbnail --vips-version && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libwebp
+# Intel GPU drivers for video conversions (D-170): VAAPI (iHD: decode, scale, rotate, H.264 encode) and Vulkan
+# (anv: HDR tone mapping through libplacebo). Used only when the render node is passed in and the worker's
+# probe succeeds; without it nothing changes.
+RUN apk add --no-cache intel-media-driver=25.2.6-r0 mesa-vulkan-intel=25.1.9-r0 vulkan-loader=1.4.313.0-r0 \
+	&& ffmpeg -hide_banner -encoders 2>/dev/null | grep -q h264_vaapi
 COPY --from=build /out/cloudy-media /usr/local/bin/cloudy-media
 # libvips: refuse loaders marked untrusted (ImageMagick, Matlab, …) and use one worker thread.
-ENV VIPS_BLOCK_UNTRUSTED=1 VIPS_CONCURRENCY=1 MALLOC_ARENA_MAX=2
+# Mesa: no shader cache on the read-only root.
+ENV VIPS_BLOCK_UNTRUSTED=1 VIPS_CONCURRENCY=1 MALLOC_ARENA_MAX=2 MESA_SHADER_CACHE_DISABLE=true
 USER 1000:1000
 ENTRYPOINT ["/usr/local/bin/cloudy-media"]

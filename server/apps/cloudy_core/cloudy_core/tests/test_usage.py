@@ -10,7 +10,7 @@ from cloudy_core import audit
 from cloudy_core.identity import accounts
 from cloudy_core.storage import engine
 from cloudy_core.tests import test_storage
-from cloudy_core.tests.utils import make_user
+from cloudy_core.tests.utils import call, make_user
 
 
 def split(u: dict) -> dict:
@@ -234,3 +234,91 @@ class TestPermanentDeletion(TestUsage):
 		frappe.db.commit()
 		self.assertEqual(frappe.db.get_value("Cloudy Blob", blob, "state"), "gc_candidate")
 		self.assertEqual(engine.gc_claim(50)["quarantine"], [])
+
+
+class TestSummaryV2(test_storage.StorageCase):
+	"""Storage summary v2 (2026-12-18): the account's own available space, never the server's figures for
+	ordinary users; volumes as the filesystem reports them for administrators."""
+
+	GB = test_storage.GB
+
+	def volume(self, free, used=None, reserved=None):
+		engine.report_volume(
+			{
+				"ready": True,
+				"writable": True,
+				"total_bytes": 1000 * self.GB,
+				"free_bytes": free,
+				"floor_bytes": 50 * self.GB,
+				"used_bytes": used if used is not None else 1000 * self.GB - free,
+				"reserved_bytes": reserved or 0,
+				"storage_id": "test",
+				"fs_uuid": "test",
+			}
+		)
+
+	def stored(self, size):
+		sha = hashlib.sha256(uuid.uuid4().bytes).hexdigest()
+		up = self.ticket(size=size, sha=sha, app="drive")
+		self.finish(up["upload_id"], size=size, sha=sha)
+
+	def test_ordinary_user_sees_own_available_space_not_the_server_disk(self):
+		self.volume(free=300 * self.GB)
+		self.stored(4000)
+		status, body = call("GET", "storage/usage", as_user=self.user)
+		self.assertEqual(status, 200)
+		self.assertIsNone(body["disk"])
+		self.assertNotIn("server", body["summary"])
+		account = body["summary"]["account"]
+		self.assertEqual(body["summary"]["version"], 2)
+		self.assertEqual(account["used_bytes"], 4000)
+		# No quota: what the server can still accept above its reserve floor.
+		self.assertEqual((account["available_bytes"], account["limited_by"]), (250 * self.GB, "server"))
+		self.assertEqual(account["apps"]["drive"]["stored_bytes"], 4000)
+
+	def test_quota_limits_available_space_when_smaller(self):
+		self.volume(free=300 * self.GB)
+		frappe.db.set_value("Cloudy Account", {"user": self.user}, "quota_bytes", 10_000)
+		self.stored(4000)
+		account = engine.summary(self.user, engine.usage(self.user), admin=False)["account"]
+		self.assertEqual((account["available_bytes"], account["limited_by"]), (6000, "quota"))
+		self.assertEqual(account["quota_bytes"], 10_000)
+
+	def test_full_server_leaves_no_room_whatever_the_quota(self):
+		self.volume(free=40 * self.GB)  # below the 50 GB floor
+		frappe.db.set_value("Cloudy Account", {"user": self.user}, "quota_bytes", 900 * self.GB)
+		account = engine.summary(self.user, engine.usage(self.user), admin=False)["account"]
+		self.assertEqual((account["available_bytes"], account["limited_by"]), (0, "server"))
+
+	def test_administrator_gets_volume_figures(self):
+		admin = make_user("storeadmin", admin=True)
+		self.volume(free=300 * self.GB, used=690 * self.GB, reserved=10 * self.GB)
+		self.stored(4000)
+		status, body = call("GET", "storage/usage", as_user=admin)
+		self.assertEqual(status, 200)
+		self.assertEqual(body["disk"]["total_bytes"], 1000 * self.GB)
+		vol = body["summary"]["server"]["volumes"][0]
+		self.assertEqual(vol["role"], "primary")
+		self.assertEqual(
+			vol["used_bytes"] + vol["fs_reserved_bytes"] + vol["available_bytes"], vol["total_bytes"]
+		)
+		self.assertGreaterEqual(vol["originals_bytes"], 4000)
+		self.assertEqual(vol["other_bytes"], vol["used_bytes"] - vol["originals_bytes"])
+		self.assertFalse(body["summary"]["server"]["backup_disk"]["counted_as_space"])
+
+	def test_older_transfer_service_without_used_bytes_reports_unknown(self):
+		engine.report_volume(
+			{
+				"ready": True,
+				"writable": True,
+				"total_bytes": 1000 * self.GB,
+				"free_bytes": 300 * self.GB,
+				"floor_bytes": 50 * self.GB,
+				"storage_id": "test",
+				"fs_uuid": "test",
+			}
+		)
+		vol = engine.server_storage()["volumes"][0]
+		self.assertIsNone(vol["used_bytes"])
+		self.assertIsNone(vol["other_bytes"])
+		self.assertEqual(vol["available_bytes"], 300 * self.GB)

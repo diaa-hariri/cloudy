@@ -21,7 +21,14 @@
   "release_attempts",
   "release_error",
   "quarantined_at",
-  "deleted_at"
+  "deleted_at",
+  "storage_path",
+  "storage_target",
+  "storage_prev",
+  "storage_prev_since",
+  "relocate_leased_until",
+  "relocate_attempts",
+  "relocate_error"
  ],
  "fields": [
   {
@@ -138,11 +145,59 @@
    "fieldtype": "Datetime",
    "label": "Deleted at",
    "read_only": 1
+  },
+  {
+   "fieldname": "storage_path",
+   "fieldtype": "Data",
+   "label": "Storage path",
+   "length": 200,
+   "read_only": 1,
+   "description": "Path of the object relative to the storage root; empty for the legacy layout"
+  },
+  {
+   "fieldname": "storage_target",
+   "fieldtype": "Data",
+   "label": "Relocation target",
+   "length": 200,
+   "read_only": 1
+  },
+  {
+   "fieldname": "storage_prev",
+   "fieldtype": "Data",
+   "label": "Previous path (being removed)",
+   "length": 200,
+   "read_only": 1
+  },
+  {
+   "fieldname": "storage_prev_since",
+   "fieldtype": "Datetime",
+   "label": "Previous path kept since",
+   "read_only": 1
+  },
+  {
+   "fieldname": "relocate_leased_until",
+   "fieldtype": "Datetime",
+   "label": "Relocation leased until",
+   "read_only": 1
+  },
+  {
+   "fieldname": "relocate_attempts",
+   "fieldtype": "Int",
+   "label": "Relocation attempts",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "relocate_error",
+   "fieldtype": "Data",
+   "label": "Relocation error",
+   "length": 140,
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-08 12:30:00.000000",
+ "modified": "2026-12-12 04:00:00.000000",
  "modified_by": "Administrator",
  "module": "Cloudy Core",
  "name": "Cloudy Blob",

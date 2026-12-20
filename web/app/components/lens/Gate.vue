@@ -8,10 +8,11 @@ const splash = useSplash()
 const status = useState<AppStatus | null>('lens-status', () => null)
 const checked = ref(!!status.value?.ready)
 const allowed = computed(() => session.value?.apps.lens === true)
+// Watches access too: an app turned back on (D-189) loads without reloading the page.
 watch(
-  () => session.value,
-  async (s) => {
-    if (!s || checked.value) return
+  () => [session.value, allowed.value] as const,
+  async ([s]) => {
+    if (!s || (checked.value && (status.value || !allowed.value))) return
     if (allowed.value) status.value = await splash.block(api.get<AppStatus>('/lens/status').catch(() => null))
     checked.value = true
   },
