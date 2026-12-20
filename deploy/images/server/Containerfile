@@ -1,5 +1,5 @@
-# Cloudy Server application image: Frappe v16.63.1 with the Cloudy Core, Lens and Drive apps and the
-# prebuilt Frappe Desk assets. One image runs every Frappe role (web, realtime, worker, scheduler, setup);
+# Cloudy Server application image: Frappe v16.63.1 with the six Cloudy apps (Core, Lens, Drive, Basket, Agenda,
+# Tempo) and the prebuilt Frappe Desk assets. One image runs every Frappe role (web, realtime, worker, scheduler, setup);
 # compose.yaml chooses the role with the command. Build context: the repository root.
 #
 #   docker build -f deploy/images/server/Containerfile -t cloudy-server .
@@ -20,10 +20,14 @@ WORKDIR /home/frappe/frappe-bench
 COPY --chown=frappe:frappe server/apps/cloudy_core apps/cloudy_core
 COPY --chown=frappe:frappe server/apps/cloudy_lens apps/cloudy_lens
 COPY --chown=frappe:frappe server/apps/cloudy_drive apps/cloudy_drive
+COPY --chown=frappe:frappe server/apps/cloudy_basket apps/cloudy_basket
+COPY --chown=frappe:frappe server/apps/cloudy_agenda apps/cloudy_agenda
+COPY --chown=frappe:frappe server/apps/cloudy_tempo apps/cloudy_tempo
 # opentelemetry-api 1.46 breaks frappe-flow's FastAPI integration in Frappe 16.63.1: keep 1.45.0.
 RUN env/bin/pip install --no-cache-dir -e apps/cloudy_core -e apps/cloudy_lens -e apps/cloudy_drive \
+		-e apps/cloudy_basket -e apps/cloudy_agenda -e apps/cloudy_tempo \
 	&& env/bin/pip install --no-cache-dir opentelemetry-api==1.45.0 \
-	&& printf '%s\n' frappe cloudy_core cloudy_lens cloudy_drive > sites/apps.txt \
+	&& printf '%s\n' frappe cloudy_core cloudy_lens cloudy_drive cloudy_basket cloudy_agenda cloudy_tempo > sites/apps.txt \
 	&& echo '{"socketio_port": 9000}' > sites/common_site_config.json \
 	&& bench build --production \
 	&& mv sites/assets built-assets && ln -s ../built-assets sites/assets \
@@ -35,7 +39,7 @@ FROM frappe/base:v16.63.1@sha256:713b8ff6afb14896e7f6d3da50c4ca0045f1b4cc1046ac9
 ARG CLOUDY_VERSION=0.0.0-dev
 ARG CLOUDY_SOURCE_COMMIT=unknown
 LABEL org.opencontainers.image.title="Cloudy Server" \
-	org.opencontainers.image.description="Cloudy Core, Lens and Drive on Frappe v16 (self-hosted)" \
+	org.opencontainers.image.description="Cloudy Core, Lens, Drive, Basket, Agenda and Tempo on Frappe v16 (self-hosted)" \
 	org.opencontainers.image.source="https://github.com/diaa-hariri/cloudy" \
 	org.opencontainers.image.url="https://cloudy.hariri.ch" \
 	org.opencontainers.image.licenses="AGPL-3.0-only" \
@@ -47,7 +51,7 @@ COPY --from=build --chown=frappe:frappe /home/frappe/frappe-commit.txt /home/fra
 COPY --chown=frappe:frappe deploy/images/server/entry.sh deploy/images/server/setup.sh deploy/images/server/cloudy_wsgi.py /home/frappe/cloudy/
 RUN printf '{"version": "%s", "source_commit": "%s", "frappe": "v16.63.1", "frappe_commit": "%s"}\n' \
 		"$CLOUDY_VERSION" "$CLOUDY_SOURCE_COMMIT" "$(cat /home/frappe/cloudy/frappe-commit.txt)" > /home/frappe/cloudy/release.json \
-	&& cd /home/frappe/frappe-bench && env/bin/python -c 'import frappe, cloudy_core, cloudy_lens, cloudy_drive' \
+	&& cd /home/frappe/frappe-bench && env/bin/python -c 'import frappe, cloudy_core, cloudy_lens, cloudy_drive, cloudy_basket, cloudy_agenda, cloudy_tempo' \
 	&& command -v bench && node --version
 WORKDIR /home/frappe/frappe-bench
 ENTRYPOINT ["bash", "/home/frappe/cloudy/entry.sh"]
