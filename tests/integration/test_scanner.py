@@ -23,16 +23,25 @@ FAKE_UUID = "4d9c1f0e-0000-4000-8000-0000000c1a0d"
 NETWORK = "172.31.243.0/28"
 
 
+BEFORE = {}
+
+
 def setUpModule():
 	s.connect()
+	BEFORE["integration"] = scanners.integration_enabled()  # put back afterwards, whatever it was
 
 
 def tearDownModule():
 	frappe.db.rollback()
 	frappe.db.sql(f"delete from `{scanners.TABLE}` where device_uuid = %s", FAKE_UUID)
-	scanners.set_integration("Administrator", False)  # as installed (the suite turned it on)
+	scanners.set_integration("Administrator", BEFORE.get("integration", False))
 	frappe.db.commit()
 	s.cleanup()
+
+
+def mine(admin, sid: str) -> dict:
+	"""The suite's own scanner in the administrators' list (a site may have other scanners set up)."""
+	return next(x for x in admin.get("/admin/scanners").json()["scanners"] if x["id"] == sid)
 
 
 def fake(path: str, method="POST") -> dict:
@@ -80,7 +89,7 @@ class TestScanner(unittest.TestCase):
 			lambda: (sv := admin.get("/admin/scanners").json()["service"])["ocr"]["online"] and sv,
 			60,
 		)
-		self.assertEqual((service["enabled"], service["worker"]["version"]), (False, "1.1.0"))
+		self.assertEqual((service["enabled"], service["worker"]["version"]), (False, "1.1.1"))
 		on = admin.call("PUT", "/admin/scanner-integration", {"enabled": True})
 		self.assertEqual((on.status_code, on.json()["enabled"]), (200, True), on.text)
 		# (the idle worker syncs every 30 s: the discovery below waits for its next sync)
@@ -113,7 +122,7 @@ class TestScanner(unittest.TestCase):
 		frappe.db.rollback()  # no snapshot kept open while the worker updates this row
 		self.wait(
 			"armed",
-			lambda: (admin.get("/admin/scanners").json()["scanners"][0].get("status") or {}).get("armed"),
+			lambda: (mine(admin, sid).get("status") or {}).get("armed"),
 			30,
 		)
 
@@ -130,7 +139,7 @@ class TestScanner(unittest.TestCase):
 		fake("/control/unload")
 		self.wait(
 			"armed again",
-			lambda: (admin.get("/admin/scanners").json()["scanners"][0].get("status") or {}).get("armed"),
+			lambda: (mine(admin, sid).get("status") or {}).get("armed"),
 			30,
 		)
 		fake("/control/load?pages=2")
@@ -163,7 +172,7 @@ class TestScanner(unittest.TestCase):
 		status = self.wait(
 			"verified",
 			lambda: (
-				(st := admin.get("/admin/scanners").json()["scanners"][0]["status"])
+				(st := mine(admin, sid)["status"])
 				and st["verified"] >= 1
 				and st
 			),
@@ -187,7 +196,7 @@ class TestScanner(unittest.TestCase):
 
 		# Removal revokes the credential; scans already in Drive stay.
 		self.assertEqual(admin.call("DELETE", f"/admin/scanners/{sid}").status_code, 200)
-		self.assertEqual(admin.get("/admin/scanners").json()["scanners"], [])
+		self.assertNotIn(sid, [x["id"] for x in admin.get("/admin/scanners").json()["scanners"]])
 		self.assertTrue(scans_folder())
 		# An account without administration cannot see or set up scanners.
 		self.assertEqual(owner.get("/admin/scanners").status_code, 403)

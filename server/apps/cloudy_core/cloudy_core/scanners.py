@@ -103,6 +103,10 @@ def _invalid(field: str, message: str) -> ApiError:
 # --- validation ---------------------------------------------------------------------------------------------
 
 
+# IPv4 link-local (cloud instance metadata lives at 169.254.169.254) and AWS's IPv6 metadata endpoint.
+METADATA_NETS = (ipaddress.ip_network("169.254.0.0/16"), ipaddress.ip_network("fd00:ec2::254/128"))
+
+
 def clean_address(value: str) -> str:
 	"""http(s)://host[:port] of a scanner on a private network: an IP literal of a private, link-local or ULA
 	range, or a host name (resolved by the worker, which refuses a public address)."""
@@ -118,6 +122,8 @@ def clean_address(value: str) -> str:
 	try:
 		ip = ipaddress.ip_address(host.strip("[]"))
 		if not (ip.is_private or ip.is_link_local) or ip.is_loopback or ip.is_multicast or ip.is_unspecified:
+			raise _invalid("address", "the scanner must be on a private network")
+		if any(ip in net for net in METADATA_NETS):  # cloud instance metadata, never a scanner
 			raise _invalid("address", "the scanner must be on a private network")
 	except ValueError:
 		if host.lower() in ("localhost",) or host.startswith("-") or ".." in host:
