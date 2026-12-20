@@ -10,6 +10,7 @@
   "label",
   "cover_face",
   "cover_locked",
+  "cover_manual",
   "hidden",
   "favorite",
   "birth_date",
@@ -40,6 +41,12 @@
    "default": "0"
   },
   {
+   "fieldname": "cover_manual",
+   "fieldtype": "Data",
+   "label": "Cover Chosen By User",
+   "length": 140
+  },
+  {
    "fieldname": "hidden",
    "fieldtype": "Check",
    "label": "Hidden",
@@ -64,7 +71,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-06 00:00:00.000000",
+ "modified": "2026-12-17 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Cloudy Lens",
  "name": "Lens Person",

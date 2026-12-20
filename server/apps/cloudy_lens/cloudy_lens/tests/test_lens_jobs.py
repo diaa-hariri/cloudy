@@ -188,10 +188,42 @@ class TestLensPermanentDeletion(TestLensJobs):
 		self.assertEqual(frappe.db.get_value("Cloudy Blob", kept, "state"), "committed")
 		for doctype in ("Lens Face",):
 			self.assertFalse(frappe.db.exists(doctype, {"asset": name}))
-		with self.assertRaises(Exception):  # a repeated request finds nothing
-			lens.apply(self.user, [name], "delete")
-		frappe.db.rollback()
+		# A request sent again (its answer was lost, N-033) succeeds without changing anything more.
+		self.assertEqual(lens.apply(self.user, [name], "delete"), 0)
+		frappe.db.commit()
 		self.assertEqual(engine.usage(self.user)["used_bytes"], total - size)
+
+	def test_empty_trash_in_bounded_requests(self):
+		from cloudy_core.storage import engine
+
+		names = [self.asset()[0] for _ in range(5)]
+		lens.apply(self.user, names, "trash")
+		frappe.db.commit()
+		steps = []
+		while True:
+			deleted, remaining = lens.empty_trash(self.user, limit=2)
+			frappe.db.commit()
+			steps.append((deleted, remaining))
+			if not remaining:
+				break
+		self.assertEqual(steps, [(2, 3), (2, 1), (1, 0)])
+		self.assertFalse(frappe.db.exists("Lens Asset", {"owner_user": self.user, "trashed": 1}))
+		self.assertEqual(engine.usage(self.user)["by_app"]["trash"]["lens"], 0)
+		self.assertEqual(lens.empty_trash(self.user, limit=2), (0, 0))  # once more: nothing left, no error
+
+	def test_delete_never_reaches_another_accounts_items(self):
+		mine, blob, _ = self.asset()
+		lens.apply(self.user, [mine], "trash")
+		frappe.db.commit()
+		# Another account naming this item: nothing happens (and nothing says the item exists).
+		self.assertEqual(lens.apply("someone-else@cloudy-test.example", [mine], "delete"), 0)
+		frappe.db.commit()
+		self.assertTrue(frappe.db.exists("Lens Asset", mine))
+		self.assertEqual(frappe.db.get_value("Cloudy Blob", blob, "state"), "committed")
+		for action in ("trash", "restore"):
+			with self.assertRaises(Exception):
+				lens.apply("someone-else@cloudy-test.example", [mine], action)
+			frappe.db.rollback()
 
 	def test_expired_trash_is_released_without_another_delay(self):
 		from frappe.utils import add_to_date, now_datetime

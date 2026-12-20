@@ -208,5 +208,8 @@ def revoke(doc, reason: str) -> bool:
 	from cloudy_core.storage.engine import revoke_uploads
 
 	revoke_uploads(doc.user, device=doc.name, reason="device_revoked")
+	from cloudy_core import push
+
+	push.unregister(doc.name)  # no more lock-screen alerts for a revoked device
 	audit.record("device.revoked", subject=doc.user, device=doc.name, reason=reason)
 	return True

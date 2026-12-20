@@ -12,6 +12,7 @@ Model (study doc 09, Revision 1 doc 06):
 
 from __future__ import annotations
 
+import json
 import os
 import posixpath
 import unicodedata
@@ -20,6 +21,7 @@ import uuid
 import frappe
 from cloudy_core import audit
 from cloudy_core.api.router import ApiError
+from cloudy_core.storage.engine import usage_changed
 from frappe.utils import add_to_date, cint, get_datetime, now_datetime
 
 ROLES = {"viewer": 1, "editor": 2, "owner": 3}
@@ -30,8 +32,38 @@ RECOVERED = "Recovered items"
 NODE_FIELDS = (
 	"name, owner_user, parent_node, kind, title, color, name_key, path, is_root, size, content_type, sha256, "
 	"current_version, content_version, metadata_version, trashed, trash_root, trashed_at, trashed_by, "
-	"trash_group, created_by_user, updated_by_user, updated_at, creation"
+	"trash_group, created_by_user, updated_by_user, updated_at, creation, file_modified_at, file_created_at, "
+	"source"
 )
+# Original file times sent by clients (D-176): accepted from 1970 to one day ahead, otherwise ignored.
+EARLIEST_FILE_TIME = "1970-01-01 00:00:00"
+
+
+def file_times(modified, created) -> dict:
+	"""Original modification and creation times a client read from the file (D-176), in system time, or
+	nothing for a value that is missing or implausible. Kept apart from `updated_at` (when Cloudy changed it)."""
+	from cloudy_core.timeutil import to_system
+
+	latest = add_to_date(now_datetime(), days=1)
+	out = {}
+	for key, value in (("file_modified_at", modified), ("file_created_at", created)):
+		if not value:
+			continue
+		try:
+			t = to_system(value)
+		except Exception:
+			continue
+		if get_datetime(EARLIEST_FILE_TIME) <= get_datetime(t) <= latest:
+			out[key] = t
+	return out
+
+
+def clean_source(value) -> str | None:
+	"""The upload's origin (shared contract with Lens `origin`, D-174/D-175), stored as compact JSON."""
+	if not value:
+		return None
+	keep = {k: value[k] for k in ("v", "kind", "client", "pages", "ocr", "naming") if k in value}
+	return json.dumps(keep, separators=(",", ":"), sort_keys=True)
 
 
 # --- names --------------------------------------------------------------------------------------------
@@ -145,18 +177,40 @@ def _live_folder(n) -> None:
 		raise ApiError(409, "in_trash", "The folder is in the trash")
 
 
+def _current_root(user: str, lock: bool = False) -> str | None:
+	# Newest first: where duplicates from before D-176 remain, the root in use stays the one in use.
+	rows = frappe.db.sql(
+		"""select name from `tabDrive Node` where owner_user = %s and is_root = 1
+		order by creation desc, name desc limit 1"""
+		+ (" for update" if lock else ""),
+		user,
+	)
+	return rows[0][0] if rows else None
+
+
 def root_of(user: str):
-	name = frappe.db.get_value("Drive Node", {"owner_user": user, "is_root": 1}, "name")
+	"""The account's My Drive, created on first use. Exactly one per account (D-176, `roots`)."""
+	name = _current_root(user)
 	if name:
 		return node(name)
-	# Serialise root creation per account (the account row is the lock).
+	# Serialise creation per account (the account row is the lock) and read the latest committed rows: a
+	# plain re-read inside REPEATABLE READ would reuse the snapshot and miss a root committed meanwhile.
 	frappe.db.sql("select name from `tabCloudy Account` where user = %s for update", user)
-	name = frappe.db.get_value("Drive Node", {"owner_user": user, "is_root": 1}, "name")
+	name = _current_root(user, lock=True)
 	if not name:
 		name = str(uuid.uuid7())
-		_insert_node(name, user, None, "folder", "My Drive", f"/{name}/", user, is_root=1)
-		# Created on first use, often by a GET (which Frappe does not commit): keep it now.
-		frappe.db.commit()
+		frappe.db.savepoint("drive_root")
+		try:
+			_insert_node(name, user, None, "folder", "My Drive", f"/{name}/", user, is_root=1)
+		except Exception as e:
+			if not _is_duplicate(e):
+				raise
+			# The unique root index refused it: another request created the root first.
+			frappe.db.rollback(save_point="drive_root")
+			name = _current_root(user, lock=True)
+		else:
+			# Created on first use, often by a GET (which Frappe does not commit): keep it now.
+			frappe.db.commit()
 	return node(name)
 
 
@@ -274,10 +328,16 @@ def views(nodes: list, user: str, role: str | None = None) -> list[dict]:
 				"favorite": n.name in favorites,
 				"shared": n.name in shared,
 				"role": r,
+				# The top of a share: shared with the caller, its parent not (apps show it under "Shared").
+				"shared_root": r != "owner" and _grants(user, ancestor_ids(n)[:-1]) == {},
 				"owner": {"email": n.owner_user, "name": names.get(n.owner_user)},
 				"updated_by": names.get(n.updated_by_user),
 				"updated_at": n.updated_at,
 				"created_at": n.creation,
+				# Times the file itself carries, when a client sent them (D-176); null when unknown.
+				"file_modified_at": getattr(n, "file_modified_at", None),
+				"file_created_at": getattr(n, "file_created_at", None),
+				"source_kind": _source_kind(getattr(n, "source", None)),
 				"thumb": thumbs.get(n.name, {}).get("thumb"),
 				"preview": thumbs.get(n.name, {}).get("preview"),
 				# Office documents: PDF rendition link once made, and its state (pending, ready, failed).
@@ -286,6 +346,13 @@ def views(nodes: list, user: str, role: str | None = None) -> list[dict]:
 			}
 		)
 	return out
+
+
+def _source_kind(source: str | None) -> str | None:
+	try:
+		return json.loads(source).get("kind") if source else None
+	except ValueError:
+		return None
 
 
 def _thumbnails(nodes: list, user: str) -> dict[str, dict]:
@@ -517,6 +584,7 @@ def update(
 
 def trash(user: str, node_id: str):
 	n = require(node_id, user, "editor", lock=True)
+	usage_changed(n.owner_user)  # the owner's storage split counts it as trash now
 	if n.is_root:
 		raise ApiError(409, "root_immutable", "The top folder cannot be moved to the trash")
 	if n.trashed:
@@ -549,6 +617,7 @@ def recovered_folder(space_user: str):
 
 def restore(user: str, node_id: str):
 	n = require(node_id, user, "editor", lock=True)
+	usage_changed(n.owner_user)
 	if not n.trash_root:
 		raise ApiError(409, "not_in_trash", "The item is not in the trash")
 	parent = node(n.parent_node, lock=True) if n.parent_node else None
@@ -651,6 +720,17 @@ def trashed_refs() -> str:
 		where n.trashed = 1 and o.user = %(user)s"""
 
 
+def logical_usage() -> tuple[str, str]:
+	"""Hook `cloudy_logical_usage`: every version of every Drive file the person owns (trash included), at its
+	own size, before Core's deduplication (the same bytes in two versions or files are stored once)."""
+	return (
+		"drive",
+		"""select coalesce(sum(v.size), 0) from `tabDrive Version` v
+		join `tabCloudy Object Ref` o on o.name = v.ref
+		where o.user = %(user)s""",
+	)
+
+
 def list_trash(user: str) -> list:
 	"""Trashed items in the caller's own space (others' trash is theirs)."""
 	return frappe.db.sql(
@@ -664,7 +744,7 @@ def list_trash(user: str) -> list:
 # --- files and versions ---------------------------------------------------------------------------------
 
 
-def _add_version(n, ref, user: str) -> str:
+def _add_version(n, ref, user: str, times: dict | None = None) -> str:
 	number = (
 		cint(
 			frappe.db.sql("select coalesce(max(number), 0) from `tabDrive Version` where node = %s", n.name)[
@@ -685,12 +765,18 @@ def _add_version(n, ref, user: str) -> str:
 			"content_type": ref.content_type,
 			"created_by_user": user,
 			"created_at": now_datetime(),
+			"file_modified_at": (times or {}).get("file_modified_at"),
 		}
 	).insert(ignore_permissions=True)
+	# A new version without a time from the client was modified now (Cloudy's time is the best known).
+	original = {"file_modified_at": (times or {}).get("file_modified_at") or now_datetime()}
+	if (times or {}).get("file_created_at") and not getattr(n, "file_created_at", None):
+		original["file_created_at"] = times["file_created_at"]
 	frappe.db.set_value(
 		"Drive Node",
 		n.name,
 		{
+			**original,
 			"current_version": version.name,
 			"size": cint(ref.size),
 			"content_type": ref.content_type,
@@ -729,6 +815,8 @@ def attach(
 	title: str,
 	ref,
 	on_conflict: str,
+	times: dict | None = None,
+	source: str | None = None,
 ):
 	"""Place a committed reference: a new version of `target_id`, or a new file in `parent_id`.
 
@@ -739,7 +827,7 @@ def attach(
 	if target and not target.trashed and target.kind == "file":
 		if ROLES.get(role_on(target, user) or "", 0) < ROLES["editor"]:
 			raise ApiError(403, "drive_forbidden", "No longer allowed to change this file")
-		_add_version(target, ref, user)
+		_add_version(target, ref, user, times)
 		journal(target.owner_user, "upsert", target.name, target.parent_node)
 		return target.name
 	parent = node(parent_id or (target.parent_node if target else None) or "", lock=True)
@@ -755,16 +843,24 @@ def attach(
 	if existing and on_conflict == "version" and not target:
 		same = node(existing, lock=True)
 		if same.kind == "file":
-			_add_version(same, ref, user)
+			_add_version(same, ref, user, times)
 			journal(same.owner_user, "upsert", same.name, same.parent_node)
 			return same.name
 	if existing:
 		title = suggest_name(parent.name, title)
 	new_id = str(uuid.uuid7())
 	_insert_node(
-		new_id, parent.owner_user, parent.name, "file", title, _child_path(parent, new_id), user, size=0
+		new_id,
+		parent.owner_user,
+		parent.name,
+		"file",
+		title,
+		_child_path(parent, new_id),
+		user,
+		size=0,
+		source=source,
 	)
-	_add_version(node(new_id), ref, user)
+	_add_version(node(new_id), ref, user, times)
 	return new_id
 
 
@@ -775,16 +871,40 @@ def on_upload_committed(upload_id: str, ref, user: str, app: str) -> None:
 	up = frappe.db.get_value(
 		"Drive Upload",
 		upload_id,
-		["name", "space_user", "parent_node", "target_node", "title", "on_conflict", "result_node"],
+		[
+			"name",
+			"space_user",
+			"parent_node",
+			"target_node",
+			"title",
+			"on_conflict",
+			"result_node",
+			"file_modified_at",
+			"file_created_at",
+			"source",
+		],
 		as_dict=True,
 		for_update=True,
 	)
 	if not up or up.result_node:
 		return
+	times = {k: up[k] for k in ("file_modified_at", "file_created_at") if up[k]}
 	result = attach(
-		user, up.space_user, up.parent_node, up.target_node, up.title, ref, up.on_conflict or "rename"
+		user,
+		up.space_user,
+		up.parent_node,
+		up.target_node,
+		up.title,
+		ref,
+		up.on_conflict or "rename",
+		times,
+		up.source,
 	)
 	frappe.db.set_value("Drive Upload", upload_id, "result_node", result, update_modified=False)
+	if not up.target_node:  # a new scanned PDF gets a name suggestion (D-174)
+		from cloudy_drive import scannames
+
+		scannames.on_file_added(result, up.source)
 
 
 def ref_readable(ref_id: str, user: str) -> bool:
@@ -936,7 +1056,9 @@ def copy(user: str, node_id: str, parent_id: str, name: str | None = None):
 			ref = frappe.db.get_value(
 				"Cloudy Object Ref", copied["id"], ["name", "blob", "size", "content_type"], as_dict=True
 			)
-			_add_version(created, ref, user)
+			# A copy keeps the file's own times (as Finder and Explorer do); Cloudy's times are new.
+			times = {k: getattr(item, k, None) for k in ("file_modified_at", "file_created_at")}
+			_add_version(created, ref, user, {k: v for k, v in times.items() if v})
 	audit.record("drive.item_copied", subject=source.name, copy=mapping[source.name], items=len(items))
 	return node(mapping[source.name])
 
@@ -1149,7 +1271,13 @@ def archive_entries(user: str, ids: list[str]) -> tuple[str, list[tuple[str, str
 
 
 def children(n, sort: str, descending: bool, limit: int, offset: int) -> tuple[list, int]:
-	order = {"name": "name_key", "updated": "updated_at", "size": "size"}[sort]
+	order = {
+		"name": "name_key",
+		"updated": "updated_at",
+		"size": "size",
+		# The file's own modification time where known (D-176), else when Cloudy last changed it.
+		"modified": "coalesce(file_modified_at, updated_at)",
+	}[sort]
 	direction = "desc" if descending else "asc"
 	rows = frappe.db.sql(
 		f"""select {NODE_FIELDS} from `tabDrive Node` where parent_node = %s and trashed = 0

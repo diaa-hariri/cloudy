@@ -4,6 +4,8 @@ The web app combines this with what only the client knows (whether the server an
 in progress). Apps add their own counters through the `cloudy_activity` hook: a list of dotted paths to
 functions `(user) -> dict` (for example Lens: imports running, photos whose previews are being prepared).
 Each counter is a plain number so clients can show "nothing in progress" only when every one is zero.
+A provider's keys ending in `_failed` are not work: they go to `problems` (items the server could not
+process), which never keeps an indicator busy.
 """
 
 from __future__ import annotations
@@ -22,9 +24,16 @@ def for_user(user: str) -> dict:
 	except Exception:
 		ready = False
 	counters: dict[str, int] = {}
+	problems: dict[str, int] = {}
 	for path in frappe.get_hooks("cloudy_activity"):
 		try:
-			counters.update({k: int(v) for k, v in frappe.get_attr(path)(user).items()})
+			for k, v in frappe.get_attr(path)(user).items():
+				(problems if k.endswith("_failed") else counters)[k] = int(v)
 		except Exception:
 			frappe.log_error(title=f"Cloudy activity provider {path} failed")
-	return {"server_time": to_iso(now_datetime()), "storage_ready": ready, "counters": counters}
+	return {
+		"server_time": to_iso(now_datetime()),
+		"storage_ready": ready,
+		"counters": counters,
+		"problems": problems,
+	}

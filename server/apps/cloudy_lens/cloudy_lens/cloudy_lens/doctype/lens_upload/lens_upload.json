@@ -13,6 +13,7 @@
   "result_asset",
   "duplicate",
   "source",
+  "origin",
   "favorite",
   "archived",
   "hidden",
@@ -68,6 +69,12 @@
    "length": 80,
    "read_only": 1,
    "description": "Where an imported item came from (for example immich:<id>); makes imports resumable"
+  },
+  {
+   "fieldname": "origin",
+   "fieldtype": "Small Text",
+   "label": "Origin evidence",
+   "read_only": 1
   },
   {
    "fieldname": "favorite",

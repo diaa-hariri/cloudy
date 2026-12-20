@@ -12,6 +12,9 @@
   "target_node",
   "title",
   "on_conflict",
+  "file_modified_at",
+  "file_created_at",
+  "source",
   "result_node"
  ],
  "fields": [
@@ -56,6 +59,24 @@
    "fieldtype": "Select",
    "label": "On name conflict",
    "options": "rename\nversion",
+   "read_only": 1
+  },
+  {
+   "fieldname": "file_modified_at",
+   "fieldtype": "Datetime",
+   "label": "File modified at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "file_created_at",
+   "fieldtype": "Datetime",
+   "label": "File created at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Small Text",
+   "label": "Source",
    "read_only": 1
   },
   {

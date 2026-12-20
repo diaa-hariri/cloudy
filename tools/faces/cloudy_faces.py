@@ -1,11 +1,11 @@
 """cloudy-faces: local face detection and recognition embeddings for Cloudy Lens.
 
-Same models and processing as Immich's machine-learning service (InsightFace buffalo_l through ONNX
-Runtime on the CPU):
-- detection: SCRFD-10GF (`det_10g`, called RetinaFace by Immich) on a 640x640 letterbox of the upright
-  preview, score threshold = the configured minimum score, NMS 0.4;
-- alignment: five landmarks to the ArcFace template (similarity transform, Umeyama), 112x112;
-- recognition: ArcFace ResNet-50 (`w600k_r50`), 512 numbers, L2-normalised.
+Models with licences that allow public and commercial distribution (OpenCV Zoo, run by OpenCV's DNN module
+on the CPU; docs/implementation/MODELS.md):
+- detection: YuNet (`face_detection_yunet_2023mar`, MIT) on the upright preview scaled to 640 px on its long
+  side, score threshold = the configured minimum score, NMS 0.4;
+- alignment: five landmarks to the ArcFace template (similarity transform, Umeyama), 112x112, as SFace expects;
+- recognition: SFace (`face_recognition_sface_2021dec`, Apache-2.0), 128 numbers, L2-normalised.
 
 The worker reads previews from the storage disk (read-only), writes one small WebP per face to the
 asset's derived directory (derived/<key>/faces/<id>.webp) and reports boxes, scores and embeddings to
@@ -16,6 +16,7 @@ unloaded after `idle_unload` seconds without work; the process runs at low CPU p
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import hmac
 import json
@@ -35,17 +36,18 @@ import numpy as np
 CORE = os.environ.get("CLOUDY_CORE_URL", "http://bench:8000")
 CORE_HOST = os.environ.get("CLOUDY_CORE_HOST", "cloudy.localhost")
 STORAGE = os.environ.get("CLOUDY_STORAGE_ROOT", "/storage")
-MODELS = os.environ.get("CLOUDY_FACES_MODELS", "/models/buffalo_l")
+MODELS = os.environ.get("CLOUDY_FACES_MODELS", "/models/yunet-sface")
+DET_FILE = "face_detection_yunet_2023mar.onnx"
+REC_FILE = "face_recognition_sface_2021dec.onnx"
 WORKER = os.environ.get("HOSTNAME", "faces")[:64]
-VERSION = "1.2"
+VERSION = "2.0"
 # Job contract with Core (cloudy_core/storage/workers.py): Core gives work only to a compatible worker,
 # and this worker skips any job whose task or contract it does not know.
-CONTRACT = 2
-TASKS = ("faces", "crop")
+CONTRACT = 5
+TASKS = ("faces", "crop", "quality")
 DET_SIZE = 640
 NMS = 0.4
 THUMB = 256
-REC_BATCH = 8
 KEY_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 # ArcFace's reference landmarks for 112x112 crops (insightface face_align.arcface_dst).
 ARCFACE_DST = np.array(
@@ -118,39 +120,25 @@ def core(route: str, body: dict) -> dict:
 
 
 class Models:
-    """ONNX Runtime sessions (inside the engine process, see Engine)."""
+    """YuNet and SFace (inside the engine process, see Engine). OpenCV's DNN module runs both; the thread
+    count is OpenCV's, and both nets are released when the engine unloads."""
 
     def __init__(self) -> None:
         self.det = self.rec = None
         self.threads = 0
         self.last_used = 0.0
-        self.anchors: dict = {}
 
     def load(self, threads: int) -> None:
-        import onnxruntime as ort
-
         if self.det is not None and threads == self.threads:
             return
         self.unload()
-        ort.disable_telemetry_events()  # never report anything (the container has no egress anyway)
-        ort.set_default_logger_severity(3)
-        opts = ort.SessionOptions()
-        opts.intra_op_num_threads = threads
-        opts.inter_op_num_threads = 1
-        opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        # No arena and no memory patterns: inputs vary in size (faces per photo), and an arena keeps every
-        # peak; without it memory returns to the steady state after each image.
-        opts.enable_cpu_mem_arena = False
-        opts.enable_mem_pattern = False
-        providers = ["CPUExecutionProvider"]
+        cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)  # JSON log lines only
+        cv2.setNumThreads(threads)
         started = time.monotonic()
-        self.det = ort.InferenceSession(
-            os.path.join(MODELS, "detection", "model.onnx"), opts, providers=providers
+        self.det = cv2.FaceDetectorYN.create(
+            os.path.join(MODELS, DET_FILE), "", (DET_SIZE, DET_SIZE), 0.5, NMS, 5000
         )
-        self.rec = ort.InferenceSession(
-            os.path.join(MODELS, "recognition", "model.onnx"), opts, providers=providers
-        )
+        self.rec = cv2.FaceRecognizerSF.create(os.path.join(MODELS, REC_FILE), "")
         self.threads = threads
         log(
             "models_loaded",
@@ -164,101 +152,33 @@ class Models:
             self.threads = 0
             log("models_unloaded")
 
-    # Detection (SCRFD) ---------------------------------------------------------------------------------
-
-    def _centers(self, h: int, w: int, stride: int) -> np.ndarray:
-        key = (h, w, stride)
-        if key not in self.anchors:
-            grid = np.stack(np.mgrid[:h, :w][::-1], axis=-1).astype(np.float32)
-            centers = (grid * stride).reshape(-1, 2)
-            self.anchors[key] = np.repeat(
-                centers, 2, axis=0
-            )  # two anchors per location
-        return self.anchors[key]
-
     def detect(
-        self, img: np.ndarray, threshold: float
+        self, img: np.ndarray, threshold: float, size: int = DET_SIZE
     ) -> tuple[np.ndarray, np.ndarray]:
         """Boxes (n, 5: x1 y1 x2 y2 score) and landmarks (n, 5, 2) in image pixels."""
         h, w = img.shape[:2]
-        scale = min(DET_SIZE / h, DET_SIZE / w)
-        nh, nw = round(h * scale), round(w * scale)
-        canvas = np.zeros((DET_SIZE, DET_SIZE, 3), dtype=np.uint8)
-        canvas[:nh, :nw] = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_LINEAR)
-        blob = cv2.dnn.blobFromImage(
-            canvas, 1.0 / 128, (DET_SIZE, DET_SIZE), (127.5, 127.5, 127.5), swapRB=True
+        scale = size / max(h, w)
+        nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
+        self.det.setInputSize((nw, nh))
+        self.det.setScoreThreshold(threshold)
+        _, found = self.det.detect(
+            cv2.resize(img, (nw, nh), interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
         )
-        outs = self.det.run(None, {self.det.get_inputs()[0].name: blob})
-        outs = [
-            o[0] if o.ndim == 3 else o for o in outs
-        ]  # with or without a batch dimension
-        boxes, kpss = [], []
-        for i, stride in enumerate((8, 16, 32)):
-            scores = outs[i].reshape(-1)
-            keep = np.flatnonzero(scores >= threshold)
-            if not len(keep):
-                continue
-            centers = self._centers(DET_SIZE // stride, DET_SIZE // stride, stride)[
-                keep
-            ]
-            d = outs[i + 3][keep] * stride
-            k = outs[i + 6][keep].reshape(-1, 5, 2) * stride
-            b = np.stack(
-                [
-                    centers[:, 0] - d[:, 0],
-                    centers[:, 1] - d[:, 1],
-                    centers[:, 0] + d[:, 2],
-                    centers[:, 1] + d[:, 3],
-                ],
-                axis=1,
-            )
-            boxes.append(np.hstack([b, scores[keep, None]]))
-            kpss.append(centers[:, None, :] + k)
-        if not boxes:
+        if found is None or not len(found):
             return np.zeros((0, 5), np.float32), np.zeros((0, 5, 2), np.float32)
-        boxes = np.vstack(boxes)
-        kpss = np.vstack(kpss)
-        boxes[:, :4] /= scale
-        kpss /= scale
-        order = _nms(boxes, NMS)
+        found = found.astype(np.float32) / np.float32(scale)
+        found[:, 14] *= np.float32(scale)  # the score is not a coordinate
+        x, y, bw, bh = found[:, 0], found[:, 1], found[:, 2], found[:, 3]
+        boxes = np.stack([x, y, x + bw, y + bh, found[:, 14]], axis=1)
+        # YuNet's landmarks: eyes, nose tip, mouth corners, in the ArcFace template's order.
+        kpss = found[:, 4:14].reshape(-1, 5, 2)
+        order = boxes[:, 4].argsort()[::-1]
         return boxes[order], kpss[order]
 
-    # Recognition (ArcFace) -----------------------------------------------------------------------------
-
     def embed(self, crops: list[np.ndarray]) -> np.ndarray:
-        name = self.rec.get_inputs()[0].name
-        parts = []
-        for start in range(
-            0, len(crops), REC_BATCH
-        ):  # bounded batches keep memory flat in crowd photos
-            blob = cv2.dnn.blobFromImages(
-                crops[start : start + REC_BATCH],
-                1.0 / 127.5,
-                (112, 112),
-                (127.5, 127.5, 127.5),
-                swapRB=True,
-            )
-            parts.append(self.rec.run(None, {name: blob})[0])
-        out = np.vstack(parts).astype(np.float32)
+        """SFace features of aligned 112x112 crops, one at a time (memory stays flat in crowd photos)."""
+        out = np.vstack([self.rec.feature(c).reshape(1, -1) for c in crops]).astype(np.float32)
         return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
-
-
-def _nms(dets: np.ndarray, thresh: float) -> list[int]:
-    x1, y1, x2, y2, scores = dets.T
-    areas = (x2 - x1 + 1) * (y2 - y1 + 1)
-    order = scores.argsort()[::-1]
-    keep = []
-    while order.size:
-        i = order[0]
-        keep.append(int(i))
-        xx1 = np.maximum(x1[i], x1[order[1:]])
-        yy1 = np.maximum(y1[i], y1[order[1:]])
-        xx2 = np.minimum(x2[i], x2[order[1:]])
-        yy2 = np.minimum(y2[i], y2[order[1:]])
-        inter = np.maximum(0.0, xx2 - xx1 + 1) * np.maximum(0.0, yy2 - yy1 + 1)
-        ovr = inter / (areas[i] + areas[order[1:]] - inter)
-        order = order[np.flatnonzero(ovr <= thresh) + 1]
-    return keep
 
 
 def similarity_transform(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
@@ -296,7 +216,76 @@ def thumbnail(img: np.ndarray, box: np.ndarray) -> np.ndarray:
     return cv2.resize(crop, (THUMB, THUMB), interpolation=cv2.INTER_AREA)
 
 
+def _ramp(value: float, low: float, high: float) -> float:
+    return float(min(1.0, max(0.0, (value - low) / (high - low))))
+
+
+def rate(models: Models, thumb: np.ndarray, score: float, face_px: float) -> float:
+    """How good a face is as a person's picture, 0-1, from its THUMB px thumbnail (the image people see, and
+    the only one read when rating faces found by older workers): sharpness and exposure of the aligned face,
+    a frontal pose from the landmarks, resolution on the preview, detection confidence (masks, hands and
+    hair lower it) and framing. A weighted geometric mean: one bad trait is enough to rank a face low."""
+    found, kpss = models.detect(thumb, 0.5, THUMB)
+    centre = np.array([THUMB / 2, THUMB / 2], np.float32)
+    if len(found):
+        # The face the thumbnail was made for: near the centre (thumbnails shift only at photo edges), large.
+        centres = (found[:, :2] + found[:, 2:4]) / 2
+        sizes = np.maximum(found[:, 2] - found[:, 0], 1.0)
+        i = int(np.argmin(np.linalg.norm(centres - centre, axis=1) / sizes - 0.002 * sizes))
+        kps, seen = kpss[i], float(found[i][4])
+        face = cv2.cvtColor(align(thumb, kps), cv2.COLOR_BGR2GRAY)
+        le, re_, nose, ml, mr = kps
+        eye_d = max(float(np.linalg.norm(re_ - le)), 1.0)
+        roll = abs(float(np.degrees(np.arctan2(re_[1] - le[1], re_[0] - le[0]))))
+        c, s_ = np.cos(np.radians(-roll)), np.sin(np.radians(-roll))
+        rot = np.array([[c, -s_], [s_, c]], np.float32)
+        eyes, mouth = rot @ ((le + re_) / 2), rot @ ((ml + mr) / 2)
+        n = rot @ nose
+        yaw = abs(float(n[0] - eyes[0])) / eye_d
+        pitch = float(n[1] - eyes[1]) / max(float(mouth[1] - eyes[1]), 1.0)
+        frontal = (1 - _ramp(yaw, 0.08, 0.45)) * (1 - 0.5 * _ramp(roll, 12, 40)) * (1 - _ramp(abs(pitch - 0.55), 0.12, 0.4))
+        offset = float(np.linalg.norm(centres[i] - centre)) / (THUMB / 2)
+    else:  # the detector does not find it again: a profile, a covered or a blurred face
+        seen, frontal, offset = 0.0, 0.15, 0.5
+        m = THUMB // 5
+        face = cv2.resize(cv2.cvtColor(thumb[m:-m, m:-m], cv2.COLOR_BGR2GRAY), (112, 112), interpolation=cv2.INTER_AREA)
+    inner = face[16:104, 16:96]
+    sharp = _ramp(float(np.log10(cv2.Laplacian(inner, cv2.CV_64F).var() + 1.0)), 1.0, 2.6)
+    mean, std = float(inner.mean()), float(inner.std())
+    clipped = float(((inner < 8) | (inner > 247)).mean())
+    exposure = (1 - _ramp(abs(mean - 120), 35, 100)) * _ramp(std, 12, 40) * (1 - _ramp(clipped, 0.05, 0.4))
+    size = _ramp(face_px, 32, 160)
+    confidence = (_ramp(score, 0.85, 1.0) * _ramp(seen, 0.55, 0.9)) ** 0.5
+    framing = 1 - _ramp(offset, 0.15, 0.6)
+    parts = ((sharp, 0.3), (frontal, 0.25), (exposure, 0.15), (size, 0.15), (confidence, 0.1), (framing, 0.05))
+    return round(float(np.prod([max(v, 0.05) ** w for v, w in parts])), 4)
+
+
+def quality(models: Models, job: dict, config: dict) -> dict:
+    """Ratings of faces found before workers rated them (job "quality"): only their thumbnails are read,
+    one at a time; never the preview or the original."""
+    folder = os.path.join(derived_dir(job["key"]), "faces")
+    out = []
+    for f in job.get("faces") or []:
+        thumb = f.get("thumb") or ""
+        img = cv2.imread(os.path.join(folder, thumb + ".webp"), cv2.IMREAD_COLOR) if thumb.isalnum() else None
+        value = None
+        if img is not None and img.shape[:2] == (THUMB, THUMB):
+            value = rate(models, img, float(f.get("score") or 0), float(f.get("px") or 0))
+        out.append({"id": f["id"], "quality": value})
+    return {"faces": out}
+
+
 # --- jobs -------------------------------------------------------------------------------------------------
+
+
+# Storage errors that pass (a USB disk resetting, a stale handle): the item is retried, within Core's attempts,
+# instead of failing for good on the first read (Production 2026-12-14: five photos failed on EIO).
+TRANSIENT_ERRNOS = frozenset({errno.EIO, errno.ENXIO, errno.ENODEV, errno.ESTALE, errno.EAGAIN, errno.EINTR})
+
+
+def transient(e: BaseException) -> bool:
+    return isinstance(e, OSError) and e.errno in TRANSIENT_ERRNOS
 
 
 def derived_dir(key: str) -> str:
@@ -304,7 +293,12 @@ def derived_dir(key: str) -> str:
         key or ""
     ):  # the storage engine's key format (a UUID); never a path
         raise ValueError("bad object key")
-    return os.path.join(STORAGE, "derived", key[0:2], key[2:4], key)
+    # Random-tail sharding (storage review of 2026-12-12); a legacy directory is used while it exists,
+    # exactly as the transfer service resolves it (transfer/internal/objects DerivedDir).
+    legacy = os.path.join(STORAGE, "derived", key[0:2], key[2:4], key)
+    if os.path.isdir(legacy) and not os.path.islink(legacy):
+        return legacy
+    return os.path.join(STORAGE, "derived", key[32:34], key[34:36], key)
 
 
 def process(models: Models, job: dict, config: dict) -> dict:
@@ -324,9 +318,8 @@ def process(models: Models, job: dict, config: dict) -> dict:
     for box, emb in zip(boxes, embeddings, strict=True):
         thumb_id = secrets.token_hex(8)
         path = os.path.join(faces_dir, thumb_id + ".webp")
-        ok, data = cv2.imencode(
-            ".webp", thumbnail(img, box), [cv2.IMWRITE_WEBP_QUALITY, 82]
-        )
+        small = thumbnail(img, box)
+        ok, data = cv2.imencode(".webp", small, [cv2.IMWRITE_WEBP_QUALITY, 82])
         if ok:
             with open(path + ".tmp", "wb") as f:
                 f.write(data.tobytes())
@@ -342,6 +335,7 @@ def process(models: Models, job: dict, config: dict) -> dict:
                 "score": round(float(box[4]), 4),
                 "embedding": base64.b64encode(emb.astype("<f4").tobytes()).decode(),
                 "thumb": thumb_id if ok else "",
+                "quality": rate(models, small, float(box[4]), float(box[2] - box[0])),
             }
         )
     return {"faces": out}
@@ -382,6 +376,7 @@ def crop(models: Models, job: dict, config: dict) -> dict:
         box = [x1 * w, y1 * h, x2 * w, y2 * h]
         item = {"id": face["id"], "thumb": _write_thumb(folder, img, box)}
         bw, bh = box[2] - box[0], box[3] - box[1]
+        item["quality"] = rate(models, thumbnail(img, np.asarray(box, dtype=np.float32)), 0.9, bw)
         left, top = int(max(0, box[0] - bw / 2)), int(max(0, box[1] - bh / 2))
         right, bottom = int(min(w, box[2] + bw / 2)), int(min(h, box[3] + bh / 2))
         region = img[top:bottom, left:right]
@@ -493,7 +488,8 @@ def _engine_main(conn, threads: int) -> None:
             return
         job, config = item
         try:
-            conn.send(("ok", (crop if job.get("task") == "crop" else process)(models, job, config)))
+            task = {"crop": crop, "quality": quality}.get(job.get("task"), process)
+            conn.send(("ok", task(models, job, config)))
         except FileNotFoundError as e:
             conn.send(("missing", str(e)[:300]))
         except Exception as e:  # noqa: BLE001 - one bad image must not stop the worker
@@ -599,18 +595,19 @@ def serve(once: bool = False) -> None:
                 }
             except TimeoutError as e:
                 body = {"asset": job["asset"], "error": str(e), "permanent": False}
-            except RuntimeError as e:
-                body = {"asset": job["asset"], "error": str(e)[:300], "permanent": True}
+            except (RuntimeError, OSError) as e:
+                body = {"asset": job["asset"], "error": str(e)[:300], "permanent": not transient(e)}
             elapsed = (time.monotonic() - started) * 1000
-            if job.get("task") == "crop":  # drawn faces: thumbnails only, nothing to prune
+            if job.get("task") in ("crop", "quality"):  # drawn faces and ratings: nothing to prune
+                task = job["task"]
                 if not body.get("error"):
                     try:
-                        core("internal/lens/faces/crop", body)
-                        log("crop_done", asset=job["asset"], faces=len(body["faces"]), ms=round(elapsed))
+                        core("internal/lens/faces/" + task, body)
+                        log(task + "_done", asset=job["asset"], faces=len(body["faces"]), ms=round(elapsed))
                     except (CoreError, urllib.error.URLError, OSError) as e:
                         log("report_failed", asset=job["asset"], error=str(e)[:300])
                 else:
-                    log("crop_failed", asset=job["asset"], error=body["error"])
+                    log(task + "_failed", asset=job["asset"], error=body["error"])
                 continue
             try:
                 reply = core("internal/lens/faces/report", body)

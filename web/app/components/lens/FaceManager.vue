@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { intlLocale } from '~~/i18n/plurals'
 import type { LensFace, LensPerson } from '~/utils/types'
 
 // Review the faces of a person (or the ones nobody was recognised in): select faces, then move them to
@@ -31,7 +32,7 @@ async function undoInline() {
   }
 }
 const errorText = useErrorText()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const id = computed(() => (props.person === 'unassigned' ? 'unassigned' : props.person.id))
 const faces = ref<LensFace[] | null>(null)
@@ -95,8 +96,9 @@ async function makeCover() {
   const [face] = selected.value
   if (!face) return
   try {
-    await lens.updatePerson(props.person.id, { cover_face: face })
-    toast.add({ title: t('lens.people.coverSet'), color: 'success' })
+    const answer = await lens.updatePerson(props.person.id, { cover_face: face })
+    if (answer.undo) offerUndo(t('lens.people.coverSet'), answer.undo, () => emit('changed'))
+    else toast.add({ title: t('lens.people.coverSet'), color: 'success' })
     selected.value = new Set()
     emit('changed')
   } catch (e) {
@@ -131,7 +133,7 @@ async function makeCover() {
           class="grid aspect-square w-full place-items-center overflow-hidden rounded-2xl bg-(--ui-bg-elevated) outline-none transition-[transform,box-shadow] focus-visible:ring-2 focus-visible:ring-(--ui-primary)"
           :class="selected.has(face.id) ? 'scale-[0.92] ring-3 ring-(--ui-primary)' : ''"
           :aria-pressed="selected.has(face.id)"
-          :aria-label="$t('lens.people.faceFrom', { date: new Date(face.taken_at).toLocaleDateString() })"
+          :aria-label="$t('lens.people.faceFrom', { date: new Date(face.taken_at).toLocaleDateString(intlLocale(locale)) })"
           @click="toggle(face)"
         >
           <img v-if="face.thumb" :src="face.thumb" alt="" loading="lazy" class="size-full object-cover">

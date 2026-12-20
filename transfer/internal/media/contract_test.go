@@ -84,6 +84,7 @@ func TestSupports(t *testing.T) {
 		{Job{Task: "meta", Contract: 3}, true},
 		{Job{Task: "tile", Contract: 4}, true},
 		{Job{Task: "tile", Contract: 5}, true},
+		{Job{Task: "recolour", Contract: 11}, true},
 		{Job{Task: "motion", Contract: Contract + 1}, false}, // a newer contract than this worker knows
 		{Job{Task: "reindex", Contract: 1}, false},           // a task this worker does not implement
 		{Job{Task: "derive", Contract: 0}, false},            // no contract: never guess "derive"
@@ -205,6 +206,32 @@ func TestParseProbe(t *testing.T) {
 		`{"codec_type":"audio","codec_name":"aac","channels":2}]}`), out)
 	if out["video_codec"] != "hevc" || out["audio_codec"] != "aac" || out["frame_rate"] != 20.6 || out["bit_rate"] != 13181786.0 {
 		t.Fatalf("%v", out)
+	}
+}
+
+// Source marks come from container tags; their values (comments, coordinates, models) are never reported.
+func TestProbeVideoMarks(t *testing.T) {
+	out := map[string]any{}
+	ParseProbe([]byte(`{"format":{"format_name":"mov,mp4","tags":{"major_brand":"qt  ",`+
+		`"com.apple.quicktime.make":"Apple","com.apple.quicktime.model":"iPhone 15","com.apple.quicktime.location.ISO6709":"+46.2+006.1/"}},"streams":[]}`), out)
+	if out["video_marks"] != "apple_cam,gps" || out["signals"] != SignalsVersion || out["encoder"] != nil {
+		t.Fatalf("camera: %v", out)
+	}
+	out = map[string]any{}
+	ParseProbe([]byte(`{"format":{"format_name":"mov,mp4","tags":{"major_brand":"isom","compatible_brands":"isomiso2avc1mp41",`+
+		`"encoder":"Lavf58.76.100","comment":"vid:v0d044g40000abcdef"}},"streams":[]}`), out)
+	if out["video_marks"] != "tiktok_id,lavf" || out["encoder"] != "Lavf58.76.100" {
+		t.Fatalf("download: %v", out)
+	}
+	for _, v := range out {
+		if s, ok := v.(string); ok && strings.Contains(s, "abcdef") {
+			t.Fatalf("a tag value leaked: %v", out)
+		}
+	}
+	out = map[string]any{}
+	ParseProbe([]byte(`{"format":{"format_name":"mov,mp4","tags":{"major_brand":"iso5","compatible_brands":"iso5dash"}},"streams":[]}`), out)
+	if out["video_marks"] != "streaming" {
+		t.Fatalf("streaming: %v", out)
 	}
 }
 

@@ -11,6 +11,7 @@
   "token_hash",
   "grant_lens",
   "grant_drive",
+  "grant_apps",
   "grant_admin",
   "invited_by",
   "accepted_by",
@@ -68,6 +69,13 @@
    "read_only": 1
   },
   {
+   "fieldname": "grant_apps",
+   "fieldtype": "Small Text",
+   "label": "Other apps",
+   "read_only": 1,
+   "description": "JSON list of the further apps granted on acceptance (D-190: basket, agenda, tempo). Empty: none."
+  },
+  {
    "fieldname": "grant_admin",
    "fieldtype": "Check",
    "label": "Administrator",
@@ -109,7 +117,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-04 12:00:00.000000",
+ "modified": "2026-12-19 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Cloudy Core",
  "name": "Cloudy Invitation",

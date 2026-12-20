@@ -89,7 +89,7 @@ func SniffDocument(path, contentType string) (string, error) {
 
 // Document converts one office file to PDF and publishes it as the doc variant.
 func (w *Worker) Document(ctx context.Context, job Job) error {
-	src, err := w.Objects.Path(job.Key)
+	src, err := w.Objects.Resolve(job.Key, job.Path)
 	if err != nil {
 		return err
 	}

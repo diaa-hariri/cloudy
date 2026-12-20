@@ -16,6 +16,7 @@ type Config struct {
 	InternalListen  string
 	StorageRoot     string
 	FSUUID          string
+	StorageID       string // optional: the installation's marker id (CLOUDY_STORAGE_ID)
 	FloorBytes      uint64
 	CoreURL         string
 	CoreHost        string
@@ -77,6 +78,7 @@ func FromEnv() (Config, error) {
 		InternalListen:  env("CLOUDY_INTERNAL_LISTEN", ":8081"),
 		StorageRoot:     env("CLOUDY_STORAGE_ROOT", "/storage"),
 		FSUUID:          os.Getenv("CLOUDY_STORAGE_FS_UUID"),
+		StorageID:       os.Getenv("CLOUDY_STORAGE_ID"),
 		FloorBytes:      uint64(envInt("CLOUDY_STORAGE_FLOOR_BYTES", 0)),
 		CoreURL:         env("CLOUDY_CORE_URL", "http://bench:8000"),
 		CoreHost:        env("CLOUDY_CORE_HOST", "cloudy.localhost"),

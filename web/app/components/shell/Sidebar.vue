@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { APP_ORDER } from '~/utils/types'
 import type { NavItem, Space } from '~/utils/types'
 
 // The shell's left column (design "Clarté", 280 px): space brand and theme button, the space switcher, the
@@ -15,15 +16,20 @@ onMounted(() => {
   if (!usage.value) refresh()
 })
 
-const brand = computed(() => (props.space === 'lens' || props.space === 'drive' ? props.space : 'cloudy'))
-const accent = computed(() => ({ lens: 'var(--cloudy-lens-fill)', drive: 'var(--cloudy-drive-fill)', home: 'var(--cloudy-accent)', admin: 'var(--cloudy-accent)' })[props.space])
+const brand = computed(() => (props.space === 'home' || props.space === 'admin' ? 'cloudy' : props.space))
+const accent = computed(() => ({
+  lens: 'var(--cloudy-lens-fill)', drive: 'var(--cloudy-drive-fill)', basket: 'var(--cloudy-basket)', agenda: 'var(--cloudy-agenda)',
+  tempo: 'var(--cloudy-tempo)', home: 'var(--cloudy-accent)', admin: 'var(--cloudy-accent)',
+})[props.space])
 
 const spaces = computed(() => [
   { id: 'home', to: '/', label: t('shell.home'), icon: '/brand/cloudy-small.svg' },
-  ...(['lens', 'drive'] as const)
+  ...APP_ORDER
     .filter((id) => session.value?.apps[id])
     .map((id) => ({ id, to: '/' + id, label: t(`apps.${id}.name`), icon: `/brand/${id}-small.svg` })),
 ])
+// Up to three entries side by side; beyond, icon above a short label so six still fit 280 px (design 04).
+const stacked = computed(() => spaces.value.length > 3)
 
 const active = (item: NavItem) => isActive(item, route.path)
 
@@ -52,16 +58,18 @@ const card = computed(() => {
   if (!u) return null
   const scale = u.quota_bytes || Math.max(1, u.used_bytes)
   const pct = (v: number) => Math.min(100, (v / scale) * 100)
-  const app = appSpace.value
+  // Without the split (not computed in time, D-166) the card shows the account's total.
+  const app = u.by_app && !u.by_app.unavailable ? appSpace.value : null
   const mine = app ? (u.by_app?.[app] ?? 0) : u.used_bytes
   return {
-    title: app === 'lens' ? t('launcher.storageLens') : app === 'drive' ? t('launcher.storageDrive') : t('launcher.storageTotal'),
-    value: f.bytes(mine),
+    title: app === 'lens' ? t('launcher.storageLens') : app === 'drive' ? t('launcher.storageDrive') : t('launcher.storage'),
+    value: app ? f.bytes(mine) : t('launcher.used', { used: f.bytes(mine) }),
     mine: u.quota_bytes || app ? Math.max(mine ? 2 : 0, pct(mine)) : 100,
     rest: app ? pct(Math.max(0, u.used_bytes - mine)) : 0,
     line: app
       ? u.quota_bytes ? t('launcher.accountUsedOf', { used: f.bytes(u.used_bytes), quota: f.bytes(u.quota_bytes) }) : t('launcher.accountUsed', { used: f.bytes(u.used_bytes) })
-      : u.quota_bytes ? t('launcher.usedOf', { used: f.bytes(u.used_bytes), quota: f.bytes(u.quota_bytes) }) : t('launcher.unlimited'),
+      : u.summary ? t('launcher.availableNow', { size: f.bytes(u.summary.account.available_bytes) })
+        : u.quota_bytes ? t('launcher.usedOf', { used: f.bytes(u.used_bytes), quota: f.bytes(u.quota_bytes) }) : t('launcher.unlimited'),
   }
 })
 </script>
@@ -83,12 +91,15 @@ const card = computed(() => {
         v-for="s in spaces"
         :key="s.id"
         :to="s.to"
-        class="flex min-w-0 flex-auto items-center justify-center gap-1.5 rounded-[10px] px-2 py-1.5 text-[13px] font-medium transition-colors"
-        :class="space === s.id ? 'bg-(--ui-bg) text-(--ui-text-highlighted) shadow-sm' : 'text-(--ui-text-muted) hover:text-(--ui-text-highlighted)'"
+        class="flex min-w-0 flex-1 items-center justify-center rounded-[10px] font-medium transition-colors"
+        :class="[
+          stacked ? 'flex-col gap-0.5 px-0 py-1.5 text-[10px] tracking-[-0.01em]' : 'gap-1.5 px-2 py-1.5 text-[13px]',
+          space === s.id ? 'bg-(--ui-bg) text-(--ui-text-highlighted) shadow-sm' : 'text-(--ui-text-muted) hover:text-(--ui-text-highlighted)',
+        ]"
         :aria-current="space === s.id ? 'page' : undefined"
       >
         <img :src="s.icon" alt="" width="18" height="18" class="size-[18px] shrink-0">
-        <span class="truncate">{{ s.label }}</span>
+        <span class="max-w-full truncate">{{ s.label }}</span>
       </NuxtLink>
     </nav>
 

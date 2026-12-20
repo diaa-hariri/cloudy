@@ -1,7 +1,7 @@
 <script setup lang="ts">
 definePageMeta({ layout: 'app' })
 const { t } = useI18n()
-useHead({ title: () => `${t('lens.nav.favorites')} · Lens` })
+useHead({ title: () => `${t('lens.nav.favorites')} · ${t('apps.lens.name')}` })
 </script>
 
 <template>

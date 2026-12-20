@@ -1,19 +1,25 @@
-import type { GeoPlace, LensExplore, LensPlaceCard, LensSearchOptions, LensUtilities, LensDupDetail, LensDupLevel, LensDupOverview, LensDupPreview, LensDupResult, LensLargeFiles, LensStack, LensAlbum, LensAsset, LensAssetDetail, LensAssetFace, LensBucket, LensFace, LensFacesStatus, LensMemory, LensPeopleSuggestion, LensPerson, LensPlaceCollections, LensPlaces, LensSearchFilters, LensSearchPage, LensShare, LensView, LensLockedStatus, LensPartner, LensPartners, ShareLink } from '~/utils/types'
+import type { GeoPlace, LensExplore, LensPlaceCard, LensSearchOptions, LensUtilities, LensDupDetail, LensDupLevel, LensDupOverview, LensDupPreview, LensDupResult, LensLargeFiles, LensStack, LensAlbum, LensAsset, LensAssetDetail, LensAssetFace, LensBucket, LensFolder, LensFace, LensFacesStatus, LensMemory, LensPeopleSuggestion, LensPerson, LensReview, LensPlaceCollections, LensPlaces, LensSearchFilters, LensSearchPage, LensShare, LensView, LensLockedStatus, LensPartner, LensPartners, ShareLink } from '~/utils/types'
 import type { ArchiveLink } from '~/utils/download'
 
 export type LensAction = 'favorite' | 'unfavorite' | 'archive' | 'unarchive' | 'trash' | 'restore' | 'delete'
 
 // Lens API calls and the shared "something changed, reload" signal.
+export interface TrashStatus { deleting: boolean, remaining: number, total: number, in_trash: number }
+
 export function useLens() {
   const api = useApi()
   const revision = useState('lens-revision', () => 0)
   const changed = () => revision.value++
-  const scope = (view: LensView, album?: string | null) => `view=${view}` + (album ? `&${view === 'person' ? 'person' : 'album'}=${album}` : '')
+  const subjects: Partial<Record<LensView, string>> = { person: 'person', day: 'day' }
+  const scope = (view: LensView, album?: string | null) => `view=${view}` + (album ? `&${subjects[view] ?? 'album'}=${album}` : '')
 
   return {
     revision,
     changed,
     buckets: (view: LensView, album?: string | null) => api.get<{ buckets: LensBucket[] }>(`/lens/timeline?${scope(view, album)}`),
+    // Folders: years ('' parent), the months of 'YYYY' or the days of 'YYYY-MM'.
+    folders: (parent: string, order: 'desc' | 'asc' = 'desc') =>
+      api.get<{ parent: string | null; folders: LensFolder[] }>(`/lens/folders${parent ? '/' + parent.split('-').join('/') : ''}?order=${order}`),
     month: (month: string, view: LensView, album?: string | null) =>
       api.get<{ month: string; items: LensAsset[] }>(`/lens/timeline/${month}?${scope(view, album)}`),
     asset: (id: string) => api.get<LensAssetDetail>(`/lens/assets/${id}`),
@@ -21,7 +27,9 @@ export function useLens() {
     // A ZIP of an album or a selection (Live Photos with their motion part).
     archive: (body: { ids?: string[]; album?: string }) => api.post<ArchiveLink>('/lens/archive', body),
     bulk: (ids: string[], action: LensAction) => api.post<{ changed: number }>('/lens/assets/bulk', { ids, action }),
-    emptyTrash: () => api.post<{ deleted: number }>('/lens/trash/empty'),
+    // Bounded requests (N-033): call again while `remaining` is above 0.
+    emptyTrash: () => api.post<TrashStatus>('/lens/trash/empty', { background: true }),
+    trashStatus: () => api.get<TrashStatus>('/lens/trash/status'),
     // Duplicate review and stacks
     duplicates: (level: LensDupLevel = 'duplicate') => api.get<LensDupOverview>(`/lens/duplicates?level=${level}`),
     duplicate: (id: string) => api.get<LensDupDetail>(`/lens/duplicates/${id}`),
@@ -42,6 +50,8 @@ export function useLens() {
     largeFiles: (kind?: 'photo' | 'video' | null, offset = 0) =>
       api.get<LensLargeFiles>(`/lens/large-files?offset=${offset}` + (kind ? `&kind=${kind}` : '')),
     albums: () => api.get<{ albums: LensAlbum[] }>('/lens/albums'),
+    /** The pinned albums in their order (pin, unpin and reorder in one call; the account's preference). */
+    pinAlbums: (albums: string[]) => api.put<{ albums: string[] }>('/lens/album-pins', { albums }),
     album: (id: string) => api.get<LensAlbum>(`/lens/albums/${id}`),
     createAlbum: (title: string, asset_ids: string[] = []) => api.post<LensAlbum>('/lens/albums', { title, asset_ids }),
     updateAlbum: (id: string, body: { title?: string; cover_asset?: string }) => api.patch<LensAlbum>(`/lens/albums/${id}`, body),
@@ -82,9 +92,18 @@ export function useLens() {
     // People
     people: () => api.get<{ people: LensPerson[]; unassigned_faces: number; status: LensFacesStatus }>('/lens/people'),
     person: (id: string) => api.get<LensPerson>(`/lens/people/${id}`),
-    updatePerson: (id: string, body: { name?: string | null; hidden?: boolean; favorite?: boolean; cover_face?: string; birth_date?: string | null }) =>
-      api.patch<LensPerson>(`/lens/people/${id}`, body),
-    mergePeople: (id: string, ids: string[]) => api.post<LensPerson>(`/lens/people/${id}/merge`, { ids }),
+    updatePerson: (id: string, body: { name?: string | null; hidden?: boolean; favorite?: boolean; cover_face?: string; cover_auto?: boolean; birth_date?: string | null }) =>
+      api.patch<LensPerson & { undo?: string }>(`/lens/people/${id}`, body), // undo: cover changes
+    // Corrections from a person's photos: only this person's faces in them change, never the photos.
+    // Check a person's group with the current recognition rule (the user's request); Undo with the run.
+    // Group check (the user's request, never automatic): runs in the background; follow it with reviewStatus.
+    reviewPerson: (id: string) => api.post<LensReview>(`/lens/people/${id}/review`, {}),
+    reviewStatus: (id: string) => api.get<LensReview>(`/lens/people/${id}/review`),
+    undoReview: (run: string) => api.post<{ restored: number }>('/lens/people/review/undo', { run }),
+    dismissReview: (run: string) => api.post('/lens/people/review/dismiss', { run }),
+    correctPerson: (id: string, body: { ids: string[]; action: 'remove' | 'move' | 'new' | 'cover'; target?: string; name?: string }) =>
+      api.post<{ changed: number; assets?: number; undo?: string; person: LensPerson | null; source?: LensPerson | null }>(`/lens/people/${id}/correct`, body),
+    mergePeople: (id: string, ids: string[]) => api.post<LensPerson & { undo?: string }>(`/lens/people/${id}/merge`, { ids }),
     notSame: (id: string, other: string) => api.post(`/lens/people/${id}/not-same`, { other }),
     suggestions: () => api.get<{ suggestions: LensPeopleSuggestion[] }>('/lens/people/suggestions'),
     searchPeople: (q: string) => api.get<{ people: LensPerson[] }>(`/lens/people/search?q=${encodeURIComponent(q)}`),

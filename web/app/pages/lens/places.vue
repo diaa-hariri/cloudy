@@ -7,7 +7,7 @@ import type { MapMode } from '~/utils/mapStyle'
 // one click away from being given one.
 definePageMeta({ layout: 'app' })
 const { t, locale } = useI18n()
-useHead({ title: () => `${t('lens.nav.places')} · Lens` })
+useHead({ title: () => `${t('lens.nav.places')} · ${t('apps.lens.name')}` })
 const lens = useLens()
 const placeName = usePlaceName()
 const f = useFormat()
@@ -30,9 +30,12 @@ async function load() {
 }
 onMounted(load)
 watch(lens.revision, load)
+watch(locale, load) // place names come in the interface language
 
 // --- filters (in the URL, so places can be linked) -------------------------------------------------------
 const country = computed(() => (typeof route.query.country === 'string' ? route.query.country : ''))
+// A place is its stable key ("CC|region|name" of the stored names), the same in every language; an older
+// link may still give its name.
 const city = computed(() => (typeof route.query.place === 'string' ? route.query.place : ''))
 function setFilter(patch: { country?: string; place?: string }) {
   const query: Record<string, string> = {}
@@ -52,8 +55,8 @@ const points = computed<LensMapPoint[]>(() => {
   if (!country.value && !city.value) return all
   const places = data.value!.places
   return all.filter((p) => {
-    const [name, , cc] = places[p[4]] ?? ['', '', '']
-    return (!country.value || cc === country.value) && (!city.value || name === city.value)
+    const [name, , cc, key] = places[p[4]] ?? ['', '', '', '']
+    return (!country.value || cc === country.value) && (!city.value || key === city.value || (!city.value.includes('|') && name === city.value))
   })
 })
 const ALL = '*' // select items need a non-empty value
@@ -65,7 +68,7 @@ const cityItems = computed(() => [
   { label: t('lens.places.allPlaces'), value: ALL },
   ...(collections.value?.cities ?? [])
     .filter((c) => !country.value || c.country === country.value)
-    .map((c) => ({ label: `${c.name} (${c.count})`, value: c.name })),
+    .map((c) => ({ label: `${c.name} (${c.count})`, value: c.key })),
 ])
 
 // --- the gallery beside the map ---------------------------------------------------------------------------
@@ -140,11 +143,12 @@ watch(query, (q) => {
 const mine = computed(() => {
   const q = query.value.trim().toLocaleLowerCase()
   if (q.length < 2) return []
-  const own = (collections.value?.cities ?? []).filter((c) => c.name.toLocaleLowerCase().includes(q)).slice(0, 5)
+  // Shown or stored name: "Genève" and "Geneva" both find it.
+  const own = (collections.value?.cities ?? []).filter((c) => `${c.name} ${c.original_name ?? ''}`.toLocaleLowerCase().includes(q)).slice(0, 5)
   const lands = (collections.value?.countries ?? []).filter((c) => countryName(c.country).toLocaleLowerCase().includes(q)).slice(0, 3)
   return [
     ...lands.map((c) => ({ key: `c:${c.country}`, label: countryName(c.country), hint: t('lens.places.yourPhotos', { count: c.count }), icon: 'i-lucide-flag', act: () => setFilter({ country: c.country, place: '' }) })),
-    ...own.map((c) => ({ key: `p:${c.name}:${c.region}`, label: placeName(c), hint: t('lens.places.yourPhotos', { count: c.count }), icon: 'i-lucide-images', act: () => (setFilter({ country: c.country, place: c.name })) })),
+    ...own.map((c) => ({ key: `p:${c.key}`, label: placeName(c), hint: t('lens.places.yourPhotos', { count: c.count }), icon: 'i-lucide-images', act: () => (setFilter({ country: c.country, place: c.key })) })),
   ]
 })
 const results = computed(() => [
@@ -328,12 +332,12 @@ const filtered = computed(() => !!country.value || !!city.value)
               </li>
             </ul>
             <ul v-else class="space-y-0.5">
-              <li v-for="c in (collections?.cities ?? []).filter((x) => !country || x.country === country)" :key="`${c.name}:${c.region}:${c.country}`">
-                <button type="button" class="flex w-full items-center gap-3 rounded-lg p-1.5 text-start hover:bg-(--ui-bg-elevated)" :class="city === c.name ? 'bg-(--ui-bg-elevated)' : ''" @click="setFilter({ country: c.country, place: city === c.name ? '' : c.name })">
+              <li v-for="c in (collections?.cities ?? []).filter((x) => !country || x.country === country)" :key="c.key">
+                <button type="button" class="flex w-full items-center gap-3 rounded-lg p-1.5 text-start hover:bg-(--ui-bg-elevated)" :class="city === c.key ? 'bg-(--ui-bg-elevated)' : ''" @click="setFilter({ country: c.country, place: city === c.key ? '' : c.key })">
                   <span class="size-12 shrink-0 overflow-hidden rounded-md bg-(--ui-bg-elevated)"><img v-if="c.thumb" :src="c.thumb" alt="" loading="lazy" class="size-full object-cover"></span>
                   <span class="min-w-0 flex-1">
                     <span class="block truncate text-sm font-medium text-(--ui-text-highlighted)">{{ c.name }}</span>
-                    <span class="block truncate text-xs text-(--ui-text-muted)">{{ [c.region !== c.name ? c.region : null, countryName(c.country)].filter(Boolean).join(', ') }} · {{ $t('lens.count', { count: c.count }) }}</span>
+                    <span class="block truncate text-xs text-(--ui-text-muted)">{{ [sameRegion(c) ? null : c.region, countryName(c.country)].filter(Boolean).join(', ') }} · {{ $t('lens.count', { count: c.count }) }}</span>
                   </span>
                 </button>
               </li>

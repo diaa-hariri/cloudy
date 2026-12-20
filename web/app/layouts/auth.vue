@@ -1,12 +1,32 @@
+<script setup lang="ts">
+// Sign-in, recovery, invitation and app-consent pages: the form column (wordmark, theme, page, server line,
+// language) and, on wide screens, the decorative photo panel. In right-to-left languages the columns mirror.
+const { discovery, load } = useDiscovery()
+const host = ref('')
+onMounted(() => {
+  host.value = window.location.host
+  load()
+})
+</script>
+
 <template>
-  <div class="min-h-dvh flex flex-col items-center justify-center px-4 py-10">
-    <NuxtLink to="/" class="mb-8 flex items-center gap-3 rounded-md focus-visible:outline-2 focus-visible:outline-(--ui-primary)">
-      <img src="/brand/cloudy.svg" alt="" width="40" height="40" class="rounded-[10px]">
-      <span class="text-xl font-semibold text-(--ui-text-highlighted)">{{ $t('brand.name') }}</span>
-    </NuxtLink>
-    <main id="main" class="w-full max-w-sm rounded-xl bg-(--ui-bg) p-6 sm:p-8 shadow-(--cloudy-shadow-sheet) ring-1 ring-(--ui-border)">
-      <slot />
-    </main>
-    <LanguageSwitch class="mt-6" />
+  <div class="min-h-dvh bg-(--ui-bg-muted) lg:grid lg:grid-cols-[minmax(26rem,35rem)_1fr] dark:bg-(--ui-text-inverted)">
+    <div class="flex min-h-dvh flex-col px-6 py-6 sm:px-12 lg:py-10 xl:px-[4.5rem]">
+      <header class="flex items-center justify-between gap-4">
+        <NuxtLink to="/" class="rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--ui-primary)">
+          <img src="/brand/word-cloudy.svg" :alt="$t('brand.name')" width="118" height="32" class="h-8 w-auto dark:hidden">
+          <img src="/brand/word-cloudy-dark.svg" :alt="$t('brand.name')" width="118" height="32" class="hidden h-8 w-auto dark:block">
+        </NuxtLink>
+        <AuthThemeToggle />
+      </header>
+      <main id="main" class="mx-auto flex w-full max-w-[26rem] flex-1 flex-col justify-center py-10 lg:mx-0">
+        <slot />
+      </main>
+      <footer class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-(--ui-text-dimmed)">
+        <span v-if="host" class="hidden lg:inline" dir="auto">{{ $t('auth.server', { host }) }}<template v-if="discovery?.version"> · {{ $t('brand.name') }} {{ discovery.version }}</template></span>
+        <LanguageSwitch class="-ms-2.5" />
+      </footer>
+    </div>
+    <AuthCollage class="hidden lg:block" />
   </div>
 </template>

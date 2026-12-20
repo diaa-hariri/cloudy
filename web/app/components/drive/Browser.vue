@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { createReusableTemplate } from '@vueuse/core'
 import type { ContextMenuItem } from '@nuxt/ui'
+import type { ScanHandoff } from '~/utils/scanprefill'
 import { isProblem } from '~/utils/problem'
 import type { DriveGrant, DriveNode } from '~/utils/types'
-import { DRIVE_FILTERS, FILTER_ICON, fileKind, matchesFilter, type DriveFilter } from '~/utils/files'
+import { DEFAULT_FOLDER_TONE, DRIVE_FILTERS, FILTER_ICON, FOLDER_TONES, fileKind, matchesFilter, type DriveFilter, type Tone } from '~/utils/files'
 
 // One Drive listing: a folder, a collection (shared, recent, favorites, trash) or search results.
 const props = defineProps<{ mode: 'folder' | 'shared' | 'recent' | 'favorites' | 'trash' | 'search'; folderId?: string; query?: string }>()
@@ -28,14 +29,29 @@ const descending = ref(false)
 const selected = ref(new Set<string>())
 let anchor: string | null = null
 
+// "Modified" is the file's own time (D-176), falling back to when it changed in Drive.
+const modifiedAt = (i: DriveNode) => i.file_modified_at || i.updated_at
+let loadToken = 0
 async function load() {
   loadError.value = ''
+  const token = ++loadToken
   try {
     if (props.mode === 'folder') {
       const id = props.folderId || (await drive.root()).id
-      const r = await drive.children(id, sort.value, descending.value ? 'desc' : 'asc')
+      const order = descending.value ? 'desc' : 'asc'
+      const by = sort.value === 'updated' ? 'modified' : sort.value
+      const r = await drive.children(id, by, order)
+      if (token !== loadToken) return
       folder.value = r.folder
       items.value = r.items
+      // Large folders arrive in pages of 500: the first shows at once, the rest follow in order.
+      let next = r.next_offset
+      while (next != null) {
+        const page = await drive.children(id, by, order, next)
+        if (token !== loadToken) return
+        items.value = [...(items.value || []), ...page.items]
+        next = page.next_offset
+      }
     } else if (props.mode === 'search') {
       items.value = props.query?.trim() ? (await drive.search(props.query.trim())).items : []
     } else {
@@ -72,7 +88,7 @@ const sorted = computed(() => {
   list.sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1
     if (sort.value === 'size') return (a.size - b.size) * dir
-    if (sort.value === 'updated') return (a.updated_at < b.updated_at ? -1 : 1) * dir
+    if (sort.value === 'updated') return (modifiedAt(a) < modifiedAt(b) ? -1 : 1) * dir
     return a.name.localeCompare(b.name) * dir
   })
   return list
@@ -147,11 +163,24 @@ async function act(fn: () => Promise<unknown>, done?: string) {
     drive.changed()
   }
 }
-const trashItems = (list: DriveNode[]) =>
-  act(async () => {
-    for (const i of list) await drive.trash(i.id)
+const trashItems = async (list: DriveNode[]) => {
+  const trashed: DriveNode[] = []
+  await act(async () => {
+    for (const i of list) {
+      await drive.trash(i.id)
+      trashed.push(i)
+    }
     selected.value = new Set()
-  }, t('drive.done.trashed', { count: list.length }))
+  })
+  if (!trashed.length) return
+  // Undo puts them back where they were (the trash keeps their place).
+  toast.add({
+    title: t('drive.done.trashed', { count: trashed.length }),
+    color: 'success',
+    icon: 'i-lucide-circle-check',
+    actions: [{ label: t('common.undo'), icon: 'i-lucide-undo-2', color: 'neutral', variant: 'outline', onClick: () => { void restoreItems(trashed) } }],
+  })
+}
 const restoreItems = (list: DriveNode[]) =>
   act(async () => {
     for (const i of list) await drive.restore(i.id)
@@ -164,6 +193,10 @@ const deleteItems = (list: DriveNode[]) =>
     confirmDelete.value = null
   }, t('drive.done.deleted', { count: list.length }))
 const favorite = (item: DriveNode) => act(() => drive.favorite(item.id, !item.favorite))
+// The same request as the iPhone: the colour with the version the list showed (D-114).
+const recolor = (item: DriveNode, color: Tone) => {
+  if ((item.color || DEFAULT_FOLDER_TONE) !== color) void act(() => drive.update(item.id, { color, version: item.metadata_version }))
+}
 const moveTo = (list: DriveNode[], target: string, copy: boolean) =>
   act(async () => {
     for (const i of list) {
@@ -192,11 +225,41 @@ function menu(item: DriveNode): ContextMenuItem[][] {
       { label: item.favorite ? t('drive.actions.unstar') : t('drive.actions.star'), icon: item.favorite ? 'i-lucide-star-off' : 'i-lucide-star', onSelect: () => favorite(item) },
       ...(edit ? [{ label: t('drive.actions.rename'), icon: 'i-lucide-pencil', kbds: ['F2'], onSelect: () => (naming.value = { mode: 'rename', item }) }] : []),
       ...(edit ? [{ label: t('drive.actions.move'), icon: 'i-lucide-folder-input', onSelect: () => (moving.value = { items: [item], copy: false }) }] : []),
+      ...(edit && item.kind === 'folder'
+        ? [{
+            label: t('drive.actions.color'),
+            icon: 'i-lucide-palette',
+            children: [FOLDER_TONES.map((c) => ({
+              label: t(`drive.colors.${c}`),
+              type: 'checkbox' as const,
+              checked: (item.color || DEFAULT_FOLDER_TONE) === c,
+              onSelect: () => recolor(item, c),
+            }))],
+          }]
+        : []),
       { label: t('drive.actions.copy'), icon: 'i-lucide-copy', onSelect: () => (moving.value = { items: [item], copy: true }) },
       { label: t('drive.actions.details'), icon: 'i-lucide-info', onSelect: () => (details.value = item) },
     ],
+    scanActions(item),
     edit ? [{ label: t('drive.actions.trash'), icon: 'i-lucide-trash-2', color: 'error' as const, kbds: ['delete'], onSelect: () => trashItems([item]) }] : [],
   ].filter((g) => g.length)
+}
+// Smart Scan (D-192): a scanned letter or bill already in Drive becomes an appointment or a reminder that links to it
+// (never copied). Offered on PDFs and pictures when Agenda or Tempo is available to this person.
+const scanning = ref<{ item: DriveNode; app: 'agenda' | 'tempo' } | null>(null)
+const smartScan = useSmartScan()
+function scanActions(item: DriveNode): ContextMenuItem[] {
+  const ct = item.content_type || ''
+  if (item.kind !== 'file' || !(ct === 'application/pdf' || ct.startsWith('image/'))) return []
+  const can = (app: 'agenda' | 'tempo') => !!session.value?.apps[app] && session.value?.app_states?.[app] !== false
+  return [
+    ...(can('agenda') ? [{ label: t('scan.toAgenda'), icon: 'i-lucide-calendar-plus', onSelect: () => (scanning.value = { item, app: 'agenda' }) }] : []),
+    ...(can('tempo') ? [{ label: t('scan.toTempo'), icon: 'i-lucide-alarm-clock-plus', onSelect: () => (scanning.value = { item, app: 'tempo' }) }] : []),
+  ]
+}
+function scanReview(h: ScanHandoff) {
+  smartScan.handoff.value = h
+  navigateTo(`/${h.app}`)
 }
 const contextTarget = ref<DriveNode | null>(null)
 const contextItems = computed(() => (contextTarget.value ? menu(contextTarget.value) : []))
@@ -346,7 +409,14 @@ const newItems = computed(() => [
     { label: t('drive.actions.uploadFiles'), icon: 'i-lucide-file-up', onSelect: () => fileInput.value?.click() },
     { label: t('drive.actions.uploadFolder'), icon: 'i-lucide-folder-up', onSelect: () => folderInput.value?.click() },
   ],
+  // Smart Scan (D-192): pages scanned here are kept in this folder as one searchable PDF.
+  [{ label: t('scan.scanHere'), icon: 'i-lucide-scan-text', onSelect: () => (scanningHere.value = true) }],
 ])
+const scanningHere = ref(false)
+function scannedHere(node: string) {
+  drive.changed()
+  toast.add({ title: t('scan.savedInDrive'), icon: 'i-lucide-folder-check', actions: [{ label: t('drive.actions.preview'), onClick: () => router.replace({ query: { ...route.query, preview: node } }) }] })
+}
 const sortItems = computed(() => [
   (['name', 'updated', 'size'] as const).map((k) => ({
     label: t(`drive.sort.${k}`),
@@ -494,7 +564,7 @@ const starSelection = () =>
                   <DriveIcon v-else :node="item" />
                   <span class="min-w-0 flex-1">
                     <span class="flex items-center gap-2">
-                      <span class="truncate text-[15px] font-semibold text-(--ui-text-highlighted)">{{ item.name }}</span>
+                      <span class="truncate text-[15px] font-semibold text-(--ui-text-highlighted)"><bdi>{{ item.name }}</bdi></span>
                       <UIcon v-if="item.favorite" name="i-lucide-star" class="size-3.5 shrink-0 text-amber-500" :aria-label="$t('drive.actions.star')" />
                       <UIcon v-if="item.shared" name="i-lucide-users" class="size-3.5 shrink-0 text-(--ui-text-dimmed)" :aria-label="$t('drive.sharedBadge')" />
                     </span>
@@ -505,7 +575,7 @@ const starSelection = () =>
                   <span class="grid size-[22px] shrink-0 place-items-center rounded-full text-[9px] font-semibold text-white" :style="{ background: avatar(item.owner.email) }" aria-hidden="true">{{ initials(item.owner.name || item.owner.email) }}</span>
                   <span class="truncate">{{ ownerName(item) }}</span>
                 </span>
-                <span role="gridcell" class="hidden truncate text-(--ui-text-muted) md:block">{{ f.short(mode === 'trash' ? item.trashed_at : item.updated_at) }}</span>
+                <span role="gridcell" class="hidden truncate text-(--ui-text-muted) md:block">{{ f.short(mode === 'trash' ? item.trashed_at : modifiedAt(item)) }}</span>
                 <span role="gridcell" class="pe-4 text-end tabular-nums text-(--ui-text-muted)">{{ item.kind === 'folder' ? $t('drive.itemsCount', item.items ?? 0) : f.bytes(item.size) }}</span>
                 <span role="gridcell" class="flex justify-center">
                   <UDropdownMenu :items="menu(item)" :content="{ align: 'end' }">
@@ -633,8 +703,12 @@ const starSelection = () =>
         </div>
       </header>
 
+      <DriveScanNames v-if="mode === 'folder' && folder" :folder-id="folder.id" :can-edit="!!canEdit" />
       <UAlert v-if="loadError" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="loadError" :actions="[{ label: $t('common.retry'), onClick: load }]" />
       <div v-else-if="!items" class="space-y-2" role="status"><USkeleton v-for="i in 6" :key="i" class="h-14 rounded-xl" /></div>
+      <AppEmptyState v-else-if="!sorted.length && mode === 'folder' && folder?.is_root" app="drive" :title="emptyText" :body="canEdit ? $t('drive.empty.hint') : undefined">
+        <UButton v-if="canEdit" class="rounded-control" size="lg" icon="i-lucide-file-up" @click="fileInput?.click()">{{ $t('drive.actions.uploadFiles') }}</UButton>
+      </AppEmptyState>
       <div v-else-if="!sorted.length" class="grid place-items-center rounded-3xl border border-dashed border-(--ui-border-accented) py-20 text-center">
         <UIcon :name="emptyIcon" class="size-10 text-(--ui-text-dimmed)" />
         <p class="mt-3 font-medium text-(--ui-text)">{{ emptyText }}</p>
@@ -719,7 +793,7 @@ const starSelection = () =>
                   <div class="flex items-center gap-2.5 px-1 pb-0.5">
                     <DriveIcon :node="item" size="xs" />
                     <span class="min-w-0 flex-1">
-                      <span class="block truncate text-[15px] font-semibold text-(--ui-text-highlighted)">{{ item.name }}</span>
+                      <span class="block truncate text-[15px] font-semibold text-(--ui-text-highlighted)"><bdi>{{ item.name }}</bdi></span>
                       <span class="block truncate text-[13px] text-(--ui-text-dimmed)">{{ $t('drive.itemsCount', item.items ?? 0) }}</span>
                     </span>
                     <UDropdownMenu :items="menu(item)" :content="{ align: 'end' }">
@@ -762,10 +836,10 @@ const starSelection = () =>
                     <DriveIcon :node="item" size="xs" />
                     <span class="min-w-0 flex-1">
                       <span class="flex items-center gap-1.5">
-                        <span class="truncate text-[15px] font-semibold text-(--ui-text-highlighted)">{{ item.name }}</span>
+                        <span class="truncate text-[15px] font-semibold text-(--ui-text-highlighted)"><bdi>{{ item.name }}</bdi></span>
                         <UIcon v-if="item.favorite" name="i-lucide-star" class="size-3.5 shrink-0 text-amber-500" :aria-label="$t('drive.actions.star')" />
                       </span>
-                      <span class="block truncate text-[13px] text-(--ui-text-dimmed)">{{ f.bytes(item.size) }} · {{ f.short(mode === 'trash' ? item.trashed_at : item.updated_at) }}</span>
+                      <span class="block truncate text-[13px] text-(--ui-text-dimmed)">{{ f.bytes(item.size) }} · {{ f.short(mode === 'trash' ? item.trashed_at : modifiedAt(item)) }}</span>
                     </span>
                     <UDropdownMenu :items="menu(item)" :content="{ align: 'end' }">
                       <UButton icon="i-lucide-ellipsis" size="sm" color="neutral" variant="ghost" :aria-label="$t('drive.actions.more', { name: item.name })" @click.stop />
@@ -785,6 +859,8 @@ const starSelection = () =>
     <DriveNameDialog v-if="naming" :mode="naming.mode" :item="naming.item" :parent-id="folder?.id" :parent-name="folder?.is_root ? $t('drive.nav.mine') : folder?.name" @close="naming = null" />
     <DriveMoveDialog v-if="moving" :items="moving.items" :copy="moving.copy" @close="moving = null" @confirm="(target: string) => moveTo(moving!.items, target, moving!.copy)" />
     <DriveShareDialog v-if="sharing" :item="sharing" @close="sharing = null; load()" />
+    <ScanDialog v-if="folder" v-model:open="scanningHere" source="drive" :folder="{ id: folder.id, name: folder.is_root ? $t('drive.nav.mine') : folder.name }" @review="scanReview" @saved-in-drive="scannedHere" />
+    <ScanDialog v-if="scanning" :open="true" :source="scanning.app" :drive-file="scanning.item" @update:open="(v: boolean) => !v && (scanning = null)" @review="scanReview" />
     <DriveDetails v-if="details" :item="details" @close="details = null" @share="(n: DriveNode) => { details = null; sharing = n }" />
     <DrivePreview v-if="preview" :item="preview" :items="files" @close="preview = null" @navigate="(n: DriveNode) => (preview = n)" @share="(n: DriveNode) => (sharing = n)" />
 

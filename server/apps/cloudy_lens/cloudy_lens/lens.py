@@ -9,15 +9,20 @@ are found and reviewed by dupes.py; stacks (stacks.py) group shots under one cov
 from __future__ import annotations
 
 import datetime as dt
+import json
+import time
 import uuid
 
 import frappe
 from cloudy_core.api.router import ApiError
 from cloudy_core.storage import media
+from cloudy_core.storage.engine import usage_changed
 from cloudy_core.timeutil import to_iso, to_system
 from frappe.utils import add_days, cint, flt, now_datetime
 
-VIEWS = ("timeline", "favorites", "archive", "trash", "album", "person", "locked", "partner")
+from cloudy_lens import placement
+
+VIEWS = ("timeline", "favorites", "archive", "trash", "album", "person", "place", "locked", "partner", "day")
 TRASH_DAYS = 30
 ALBUM_LIMIT = 10_000
 ASSET_FIELDS = (
@@ -153,17 +158,22 @@ def views(rows: list, user: str) -> list[dict]:
 				# The owner's stack: id, item count and cover (the timeline shows the cover only).
 				"stack": stacked.get(r.get("stack")),
 				# The place's name for the day line (design 10); only the owner sees where their items were.
-				"place": _place_name(r, items.get(r.blob)) if r.owner_user == user else None,
+				"place": _place(r, items.get(r.blob)) if r.owner_user == user else None,
 			}
 		)
+	from cloudy_core.storage import places
+
+	places.localize([v["place"] for v in out])  # one query for the page
+	for v in out:
+		v["place"] = v["place"]["name"] if v["place"] else None
 	return out
 
 
-def _place_name(r, m) -> str | None:
+def _place(r, m) -> dict | None:
 	from cloudy_lens import geo
 
 	place = geo.location(r, m)["place"]
-	return place["name"] if place else None
+	return dict(place) if place else None
 
 
 def detail(a, user: str) -> dict:
@@ -172,6 +182,12 @@ def detail(a, user: str) -> dict:
 	view = views([a], user)[0]
 	m = media.item(a.blob) if a.blob else None
 	where = geo.location(a, m)
+	if where["place"]:
+		from cloudy_core.storage import places
+
+		p = where["place"] = dict(where["place"])
+		p["key"] = places.place_key(p["country"], p["region"], p["name"])  # links to the map filter
+		places.localize([p])
 	view["metadata"] = {
 		"camera_make": m.camera_make if m else None,
 		"camera_model": m.camera_model if m else None,
@@ -200,10 +216,10 @@ def detail(a, user: str) -> dict:
 	extra = frappe.db.get_value("Lens Asset", a.name, ["description", "folder"], as_dict=True) or {}
 	view["description"] = (extra.get("description") or "") if view["mine"] else None
 	view["folder"] = extra.get("folder") if view["mine"] else None
-	if view["mine"] and a.kind == "photo":
+	if view["mine"] and a.kind in ("photo", "video"):
 		from cloudy_lens import ocr
 
-		view["text"] = ocr.text_of(user, a.name)  # lines read in the picture (owner only)
+		view["text"] = ocr.text_of(user, a.name)  # lines read in the picture or video frame (owner only)
 	view["live_video"] = a.live_video or None
 	# Videos: "original" plays as stored; otherwise a converted copy is "pending"/"processing", "ready"
 	# (link in `play`), "failed" or "skipped" (too long), and the original is the fallback.
@@ -222,9 +238,16 @@ def create_asset(
 	if existing:
 		if extra.get("source") and not frappe.db.get_value("Lens Asset", existing, "source"):
 			frappe.db.set_value("Lens Asset", existing, "source", extra["source"], update_modified=False)
+		if extra.get("origin") and not frappe.db.get_value("Lens Asset", existing, "origin"):
+			frappe.db.set_value("Lens Asset", existing, "origin", extra["origin"], update_modified=False)
 		from cloudy_core.storage import engine
 
+		from cloudy_lens import devicesync
+
 		engine.drop_ref(user, ref.name)  # nothing new to keep: the same bytes are already in the library
+		devicesync.asset_arrived(
+			user, existing, extra.get("source"), frappe.db.get_value("Lens Asset", existing, "sha256")
+		)
 		return existing, True
 	kind = "video" if media.kind_of(ref.content_type) == "video" else "photo"
 	m = media.item(ref.blob) or {}
@@ -256,9 +279,15 @@ def create_asset(
 			"archived": int(bool(extra.get("archived"))),
 			"hidden": int(bool(extra.get("hidden"))),
 			"folder": extra.get("folder"),
+			"origin": extra.get("origin"),
 		}
 	).db_insert()
 	sync_facts(names=[name])
+	from cloudy_lens import devicesync
+
+	devicesync.asset_arrived(
+		user, name, extra.get("source"), frappe.db.get_value("Lens Asset", name, "sha256")
+	)
 	if m.get("state") == "ready":
 		# Known bytes (a re-upload or re-import): media processing will not report again, so start the
 		# steps that follow it now, as on_media_ready does.
@@ -269,6 +298,7 @@ def create_asset(
 		ocr.on_asset_ready(name)
 	if album:
 		_add_to_album(album, user, [name])
+	placement.relocate_assets([name])  # placed by the upload's hint; the file's own date may differ
 	return name, False
 
 
@@ -288,7 +318,18 @@ def on_upload_committed(upload_id: str, ref, user: str, app: str) -> None:
 	up = frappe.db.get_value(
 		"Lens Upload",
 		upload_id,
-		["name", "taken_hint", "album", "result_asset", "source", "favorite", "archived", "hidden", "folder"],
+		[
+			"name",
+			"taken_hint",
+			"album",
+			"result_asset",
+			"source",
+			"favorite",
+			"archived",
+			"hidden",
+			"folder",
+			"origin",
+		],
 		as_dict=True,
 		for_update=True,
 	)
@@ -301,6 +342,7 @@ def on_upload_committed(upload_id: str, ref, user: str, app: str) -> None:
 		"archived": up.archived,
 		"hidden": up.hidden,
 		"folder": up.folder,
+		"origin": up.origin,
 	}
 	if up.source and frappe.db.exists("Cloudy Media Item", ref.blob):
 		media.deprioritise(ref.blob)
@@ -329,6 +371,8 @@ def on_media_ready(blob: str, item: dict) -> None:
 			if item.get("taken_at"):
 				values.update(taken_at=item["taken_at"], taken_source="metadata")
 		frappe.db.set_value("Lens Asset", a.name, values, update_modified=False)
+		if values.get("taken_at"):
+			placement.relocate_assets([a.name])
 		if values["media_state"] == "ready":
 			from cloudy_lens import clip, faces, ocr
 
@@ -385,6 +429,25 @@ def _scope(view: str, user: str, album: str | None) -> tuple[str, dict]:
 			"(select asset from `tabLens Face` where person = %(person)s)",
 			params,
 		)
+	if view == "place":  # `album` carries the place key of the places directory: "country|region|name"
+		parts = (album or "").split("|")
+		if len(parts) != 3 or not parts[2]:
+			raise ApiError(
+				400, "validation_error", "Invalid request", errors=[{"field": "place", "message": "invalid"}]
+			)
+		# The place as the directory counts it (outside the archive), from the asset's own copy (D-098).
+		where = (
+			"a.owner_user = %(user)s and a.hidden = 0 and a.locked = 0 and a.trashed = 0 and a.archived = 0"
+			" and a.stack_hidden = 0 and a.loc_known = 1 and a.loc_name = %(city)s"
+		)
+		params["city"] = parts[2]
+		for key, value in (("country", parts[0]), ("region", parts[1])):
+			if value:
+				params[key] = value
+				where += f" and a.loc_{key} = %({key})s"
+			else:
+				where += f" and a.loc_{key} is null"
+		return where, params
 	if view == "locked":  # the locked folder: only with this session's unlock (fails closed here)
 		from cloudy_lens import locked
 
@@ -399,7 +462,14 @@ def _scope(view: str, user: str, album: str | None) -> tuple[str, dict]:
 			" and a.stack_hidden = 0",
 			params,
 		)
-	if view == "timeline":  # stacks: the cover stands for its members
+	if view == "day":  # `album` carries YYYY-MM-DD: one folder of Folders (the timeline of that day)
+		start = _day(album)
+		params.update(day_start=start, day_end=start + dt.timedelta(days=1))
+		where = (
+			"a.trashed = 0 and a.archived = 0 and a.stack_hidden = 0"
+			" and a.taken_at >= %(day_start)s and a.taken_at < %(day_end)s"
+		)
+	elif view == "timeline":  # stacks: the cover stands for its members
 		where = "a.trashed = 0 and a.archived = 0 and a.stack_hidden = 0"
 	elif view == "favorites":
 		where = "a.trashed = 0 and a.favorite = 1"
@@ -451,6 +521,96 @@ def month_assets(view: str, user: str, month: str, album: str | None = None) -> 
 	)
 
 
+# --- folders (Folders: the library by year, month and day of capture, as files are placed on disk) -------
+
+FOLDER_LEVELS = {0: ("%%Y", 4), 1: ("%%Y-%%m", 7), 2: ("%%Y-%%m-%%d", 10)}
+
+
+def _day(value: str | None) -> dt.datetime:
+	try:
+		return dt.datetime.strptime(value or "", "%Y-%m-%d")
+	except ValueError:
+		raise ApiError(
+			400, "validation_error", "Invalid request", errors=[{"field": "day", "message": "invalid"}]
+		) from None
+
+
+def folders(user: str, parent: str = "", order: str = "desc") -> list[dict]:
+	"""The folders below `parent` ("" for years, "YYYY" for months, "YYYY-MM" for days): each with its
+	item count and a cover (the newest item, or the oldest when sorted oldest first). The same items as
+	the timeline (no locked, archived, trashed or hidden item; a stack counts once)."""
+	level = {0: 0, 4: 1, 7: 2}.get(len(parent))
+	if level is None:
+		raise ApiError(404, "not_found", "Not found")
+	fmt, _ = FOLDER_LEVELS[level]
+	where, params = _scope("timeline", user, None)
+	if parent:
+		start = dt.datetime.strptime(parent + ("-01-01" if level == 1 else "-01"), "%Y-%m-%d")
+		end = (
+			start.replace(year=start.year + 1)
+			if level == 1
+			else (start + dt.timedelta(days=32)).replace(day=1)
+		)
+		where += " and a.taken_at >= %(start)s and a.taken_at < %(end)s"
+		params.update(start=start, end=end)
+	direction = "asc" if order == "asc" else "desc"
+	rows = frappe.db.sql(
+		f"""select date_format(a.taken_at, '{fmt}') as folder_key, count(*) as count,
+			substring_index(group_concat(a.name order by a.taken_at {direction}, a.name {direction}), ',', 1) as cover
+		from `tabLens Asset` a where {where} and a.taken_at is not null
+		group by folder_key order by folder_key {direction}""",
+		params,
+		as_dict=True,
+	)
+	covers = {}
+	names = [r.cover for r in rows if r.cover]
+	if names:
+		covers = {
+			v["id"]: v
+			for v in views(
+				frappe.db.sql(
+					f"select {ASSET_FIELDS} from `tabLens Asset` a where a.name in %(names)s",
+					{"names": tuple(names)},
+					as_dict=True,
+				),
+				user,
+			)
+		}
+	return [{"folder": r.folder_key, "count": cint(r.count), "cover": covers.get(r.cover)} for r in rows]
+
+
+def folder_items(user: str, day: str, order: str = "desc", after: str = "", limit: int = 200) -> dict:
+	"""One day's items, a page at a time (keyset: the last item's id; stable under inserts)."""
+	start = _day(day)
+	where, params = _scope("day", user, day)
+	direction, cmp = ("asc", ">") if order == "asc" else ("desc", "<")
+	limit = max(1, min(cint(limit) or 200, 500))
+	if after:
+		pivot = frappe.db.sql(
+			f"select a.taken_at, a.name from `tabLens Asset` a where a.name = %(after)s and {where}",
+			{**params, "after": after},
+		)
+		if not pivot:
+			raise ApiError(
+				400, "validation_error", "Invalid request", errors=[{"field": "after", "message": "invalid"}]
+			)
+		where += f" and (a.taken_at, a.name) {cmp} (%(p_at)s, %(p_name)s)"
+		params.update(p_at=pivot[0][0], p_name=pivot[0][1])
+	rows = frappe.db.sql(
+		f"""select {ASSET_FIELDS} from `tabLens Asset` a where {where}
+		order by a.taken_at {direction}, a.name {direction} limit %(limit)s""",
+		{**params, "limit": limit + 1},
+		as_dict=True,
+	)
+	more = len(rows) > limit
+	rows = rows[:limit]
+	return {
+		"day": start.strftime("%Y-%m-%d"),
+		"items": views(rows, user),
+		"next": rows[-1].name if more else None,
+	}
+
+
 # --- changes ---------------------------------------------------------------------------------------------
 
 
@@ -458,12 +618,15 @@ def apply(user: str, ids: list[str], action: str) -> int:
 	"""Bulk changes on the caller's assets; returns how many changed."""
 	if not ids:
 		return 0
+	usage_changed(user)  # trash, restore and deletion move bytes between the storage split's parts
 	rows = frappe.db.sql(
 		f"select {ASSET_FIELDS} from `tabLens Asset` where owner_user = %s and name in %s for update",
 		(user, tuple(ids)),
 		as_dict=True,
 	)
-	if len(rows) != len(set(ids)):
+	# A permanent deletion sent again (its answer was lost) finds some items already gone: they count as done,
+	# so the retry succeeds. Other actions still need every item (an item that is not the caller's is not found).
+	if len(rows) != len(set(ids)) and action != "delete":
 		raise ApiError(404, "not_found", "Not found")
 	for a in rows:
 		_locked_gate(a, user)
@@ -514,9 +677,11 @@ def apply(user: str, ids: list[str], action: str) -> int:
 			frappe.db.set_value("Lens Asset", {"name": a.live_video, "owner_user": user}, values)
 		changed += 1
 	if action in ("trash", "restore", "delete") and changed:
-		from cloudy_lens import dupes, stacks
+		from cloudy_lens import dupes, faces, stacks
 
 		stacks.normalize_for([a.name for a in rows])  # a trashed cover hands over to another member
+		if action != "delete":  # people's pictures follow their photos (deletion: faces.forget_assets)
+			faces.assets_changed(user, [a.name for a in rows] + [a.live_video for a in rows if a.live_video])
 		dupes.schedule(user)  # duplicate groups follow the trash
 	return changed
 
@@ -546,6 +711,10 @@ def _purge(a, release: bool = False) -> None:
 	clip.forget_assets([a.name])
 	dupes.forget_assets([a.name])
 	ocr.forget_assets([a.name])
+	from cloudy_lens import devicesync, organize
+
+	devicesync.on_assets_purged([a.name])
+	organize.on_assets_purged([a.name])
 	frappe.db.delete("Lens Asset", {"name": a.name})
 	if a.get("stack"):
 		from cloudy_lens import stacks
@@ -554,20 +723,166 @@ def _purge(a, release: bool = False) -> None:
 	engine.drop_ref(a.owner_user, a.ref, release=release)  # the Blob goes once no app references it
 
 
-def empty_trash(user: str) -> int:
-	ids = frappe.get_all(
-		"Lens Asset", filters={"owner_user": user, "trashed": 1, "hidden": 0, "locked": 0}, pluck="name"
+def empty_trash(user: str, limit: int | None = None) -> tuple[int, int]:
+	"""Deletes the trash for good; returns (deleted, remaining). Clients that empty step by step (the iPhone
+	app, N-033) get at most PURGE_BATCH per request: each item also clears faces, search vectors, duplicates
+	and text, so 250 at once outlasted the browser (Production 2026-12-17). One step per library at a time."""
+	lock = f"cloudy-lens-purge:{user}"[:64]
+	if not frappe.db.sql("select get_lock(%s, 60)", lock)[0][0]:
+		frappe.throw("busy", frappe.ValidationError)
+	try:
+		filters = {"owner_user": user, "trashed": 1, "hidden": 0, "locked": 0}
+		ids = frappe.get_all(
+			"Lens Asset",
+			filters=filters,
+			pluck="name",
+			limit=min(limit or PURGE_BATCH, PURGE_BATCH),
+			order_by="name",
+		)
+		apply(user, ids, "delete")  # takes Live Photo motion parts along
+		remaining = frappe.db.count("Lens Asset", filters)
+	finally:
+		frappe.db.sql("select release_lock(%s)", lock)
+	if not remaining:
+		for name in frappe.get_all("Lens Asset", filters={"owner_user": user, "trashed": 1}, pluck="name"):
+			apply(user, [name], "delete")  # motion parts whose photo is gone
+	return len(ids), remaining
+
+
+# --- emptying the trash in the background ---------------------------------------------------------------------------
+# "Empty trash" records a request: the items in the trash at that moment (restored ones stay, later ones wait for the
+# next request). A background job deletes them PURGE_BATCH at a time, committing each batch, for PURGE_SECONDS per
+# run; the scheduler resumes unfinished requests every 10 minutes, so a restart or a deploy never loses one.
+PURGE_PARENT = "__cloudy_lens_purge"  # Frappe defaults: one key per library, value {"at", "total"}
+PURGE_BATCH = 25
+PURGE_SECONDS = 10 * 60
+
+
+def _purge_request(user: str) -> dict | None:
+	raw = frappe.db.sql(
+		"select defvalue from `tabDefaultValue` where parent = %s and defkey = %s", (PURGE_PARENT, user)
 	)
-	for i in range(0, len(ids), 500):
-		apply(user, ids[i : i + 500], "delete")  # takes Live Photo motion parts along
-	for name in frappe.get_all("Lens Asset", filters={"owner_user": user, "trashed": 1}, pluck="name"):
-		apply(user, [name], "delete")  # motion parts whose photo is gone
-	return len(ids)
+	return json.loads(raw[0][0]) if raw and raw[0][0] else None
+
+
+def _purge_filter(at: str) -> str:
+	return "owner_user = %(user)s and trashed = 1 and (trashed_at is null or trashed_at <= %(at)s)"
+
+
+def _purge_left(user: str, at: str) -> int:
+	return frappe.db.sql(
+		f"select count(*) from `tabLens Asset` where {_purge_filter(at)} and hidden = 0 and locked = 0",
+		{"user": user, "at": at},
+	)[0][0]
+
+
+def request_empty_trash(user: str) -> dict:
+	"""The owner empties the trash: everything in it now is deleted for good in the background."""
+	if not _purge_request(user):
+		at = str(now_datetime())
+		total = _purge_left(user, at)
+		frappe.db.sql("delete from `tabDefaultValue` where parent = %s and defkey = %s", (PURGE_PARENT, user))
+		frappe.get_doc(
+			{
+				"doctype": "DefaultValue",
+				"parent": PURGE_PARENT,
+				"parenttype": "__default",
+				"parentfield": "system_defaults",
+				"defkey": user,
+				"defvalue": json.dumps({"at": at, "total": total}),
+			}
+		).db_insert()
+		frappe.logger("cloudy").info(f"lens_purge_requested items={total}")
+	_schedule_purge(user)
+	return trash_status(user)
+
+
+def trash_status(user: str) -> dict:
+	"""Progress of a permanent deletion in the background (`deleting` false when none is running)."""
+	req = _purge_request(user)
+	in_trash = frappe.db.count("Lens Asset", {"owner_user": user, "trashed": 1, "hidden": 0, "locked": 0})
+	if not req:
+		return {"deleting": False, "remaining": 0, "total": 0, "in_trash": in_trash}
+	left = _purge_left(user, req["at"])
+	return {"deleting": True, "remaining": left, "total": max(req["total"], left), "in_trash": in_trash}
+
+
+def _schedule_purge(user: str) -> None:
+	from cloudy_core import jobs
+
+	jobs.enqueue_once(
+		"cloudy_lens.lens.purge_trash",
+		f"cloudy-lens-purge-{user}",
+		queue="long",
+		enqueue_after_commit=True,
+		user=user,
+	)
+
+
+def purge_trash(user: str) -> None:
+	"""Background job: delete the requested trash in committed batches, for PURGE_SECONDS at most."""
+	lock = f"cloudy-lens-purge:{user}"[:64]
+	if not frappe.db.sql("select get_lock(%s, 5)", lock)[0][0]:
+		return  # a step or another run is working on this library: the scheduler comes back
+	try:
+		started, deleted = time.monotonic(), 0
+		while req := _purge_request(user):
+			ids = [
+				r[0]
+				for r in frappe.db.sql(
+					f"""select name from `tabLens Asset` where {_purge_filter(req["at"])} and hidden = 0 and locked = 0
+					order by name limit {PURGE_BATCH}""",
+					{"user": user, "at": req["at"]},
+				)
+			]
+			if not ids:  # motion parts whose photo went earlier, then the request is done
+				for (name,) in frappe.db.sql(
+					f"select name from `tabLens Asset` where {_purge_filter(req['at'])} and hidden = 1 and locked = 0",
+					{"user": user, "at": req["at"]},
+				):
+					apply(user, [name], "delete")
+				frappe.db.sql(
+					"delete from `tabDefaultValue` where parent = %s and defkey = %s", (PURGE_PARENT, user)
+				)
+				frappe.db.commit()
+				frappe.logger("cloudy").info(f"lens_purge_done deleted={deleted}")
+				break
+			apply(user, ids, "delete")
+			frappe.db.commit()  # each batch is kept: a stop, a restart or a deploy loses nothing
+			deleted += len(ids)
+			if time.monotonic() - started >= PURGE_SECONDS:
+				left = _purge_left(user, req["at"])
+				frappe.logger("cloudy").info(
+					f"lens_purge_progress deleted={deleted} remaining={left} (resumed within 10 minutes)"
+				)
+				break
+	finally:
+		frappe.db.sql("select release_lock(%s)", lock)
+
+
+def resume_purges() -> None:
+	"""Scheduler (every 10 minutes): unfinished requests get a run (one job per library)."""
+	for (user,) in frappe.db.sql("select defkey from `tabDefaultValue` where parent = %s", PURGE_PARENT):
+		_schedule_purge(user)
 
 
 def trashed_refs() -> str:
 	"""Hook `cloudy_trashed_refs`: Lens references in the trash (Core's storage split)."""
 	return "select ref from `tabLens Asset` where owner_user = %(user)s and trashed = 1 and ref is not null"
+
+
+def logical_usage() -> tuple[str, str]:
+	"""Hook `cloudy_logical_usage`: the size of every Lens item as the person sees it (trash included), before
+	Core's deduplication. Live Photo motion parts are items of their own, so they are counted."""
+	return "lens", "select coalesce(sum(size), 0) from `tabLens Asset` where owner_user = %(user)s"
+
+
+def on_blob_merged(old: str, new: str, user: str) -> None:
+	"""Hook `cloudy_blob_merged`: Core kept one copy of bytes stored twice (D-167). The assets stay (an exact
+	duplicate shows in duplicate review); they now use the kept file and its thumbnails."""
+	frappe.db.sql(
+		"update `tabLens Asset` set `blob` = %s where `blob` = %s and owner_user = %s", (new, old, user)
+	)
 
 
 def purge_expired_trash() -> int:
@@ -597,6 +912,7 @@ def set_taken_at(user: str, asset_id: str, value: str) -> None:
 			errors=[{"field": "taken_at", "message": "is not a date"}],
 		) from None
 	frappe.db.set_value("Lens Asset", asset_id, {"taken_at": taken, "taken_source": "file"})
+	placement.relocate_assets([asset_id])  # the file follows its date (library/<account>/<date>/)
 
 
 # --- albums ----------------------------------------------------------------------------------------------
@@ -802,6 +1118,12 @@ def albums(user: str) -> list[dict]:
 		)
 	}
 	cover_views = {v["id"]: v for v in views(list(cover_rows.values()), user)}
+	from cloudy_lens import devicesync
+
+	synced = devicesync.sync_badge(list(owned))  # "Synced from iPhone" (owner only)
+	from cloudy_lens import pins
+
+	pinned = pins.positions(user)  # the person's pinned albums and their order (D-196)
 	return [
 		{
 			"id": r.name,
@@ -815,6 +1137,9 @@ def albums(user: str) -> list[dict]:
 			"owner_name": None if meta[r.name].owner_user == user else meta[r.name].owner_name,
 			"shared_with": cint(meta[r.name].shared_with),
 			"shared_names": names.get(r.name, [])[:2],
+			"synced_from": synced.get(r.name, {}).get("devices", []),
+			"smart": synced.get(r.name, {}).get("smart"),
+			"pinned": pinned.get(r.name),
 		}
 		for r in rows
 	]
@@ -869,7 +1194,12 @@ def _add_to_album(album_id: str, user: str, asset_ids: list[str]) -> int:
 
 
 def add_to_album(album_id: str, user: str, asset_ids: list[str]) -> int:
-	return _add_to_album(album_id, user, asset_ids)
+	"""A person adds items in Cloudy: they are manual items (album synchronization never removes them)."""
+	from cloudy_lens import devicesync
+
+	added = _add_to_album(album_id, user, asset_ids)
+	devicesync.on_items_added(album_id, list(dict.fromkeys(asset_ids)))
+	return added
 
 
 def remove_from_album(album_id: str, user: str, asset_ids: list[str]) -> int:
@@ -881,6 +1211,14 @@ def remove_from_album(album_id: str, user: str, asset_ids: list[str]) -> int:
 		if foreign:
 			raise ApiError(403, "album_read_only", "You cannot change this album")
 	removed = 0
+	from cloudy_lens import devicesync
+
+	present = frappe.get_all(
+		"Lens Album Item",
+		filters={"album": album_id, "asset": ["in", list(set(asset_ids)) or [""]]},
+		pluck="asset",
+	)
+	devicesync.on_items_removed(album_id, present)  # a synced album never adds them back
 	for asset_id in set(asset_ids):
 		removed += cint(frappe.db.delete("Lens Album Item", {"album": album_id, "asset": asset_id}) or 0)
 	if album.cover_asset in asset_ids:
@@ -894,6 +1232,10 @@ def update_album(album_id: str, user: str, title: str | None, cover: str | None)
 	values = {"updated_at": now_datetime()}
 	if title is not None:
 		values["title"] = clean_title(title)
+		if values["title"] != frappe.db.get_value("Lens Album", album_id, "title"):
+			from cloudy_lens import devicesync
+
+			devicesync.on_album_renamed(album_id)
 	if cover is not None:
 		if not frappe.db.exists("Lens Album Item", {"album": album_id, "asset": cover}):
 			raise ApiError(409, "not_in_album", "The cover must be in the album")
@@ -906,6 +1248,12 @@ def delete_album(album_id: str, user: str) -> None:
 
 	album_of(album_id, user)
 	links.revoke_for_target("lens_album", album_id, "deleted")
+	from cloudy_lens import devicesync
+
+	devicesync.on_album_deleted(album_id)
+	from cloudy_lens import pins
+
+	pins.forget_album(album_id)
 	frappe.db.delete("Lens Album Item", {"album": album_id})
 	frappe.db.delete("Lens Album Share", {"album": album_id})
 	frappe.db.delete("Lens Album", {"name": album_id})
@@ -1229,7 +1577,10 @@ def _smart_search(user: str, f: dict, vector: bytes) -> dict:
 
 
 def _suggestions(user: str, q: str) -> dict:
-	"""People and places whose name matches the words: offered as precise filters next to the results."""
+	"""People and places whose name matches the words: offered as precise filters next to the results.
+	Places match their stored name or their name in the reader's language, and are shown in it."""
+	from cloudy_core.storage import places as gazetteer
+
 	from cloudy_lens import geo
 
 	like = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
@@ -1239,15 +1590,19 @@ def _suggestions(user: str, q: str) -> dict:
 		(user, like),
 		as_dict=True,
 	)
+	names, _ = gazetteer.stored_names(like)
 	places = frappe.db.sql(
-		f"""select {geo.NAME} as name, {geo.COUNTRY} as country, count(*) as count from `tabLens Asset` a
-		left join `tabCloudy Media Item` m on m.name = a.`blob`
-		where a.owner_user = %s and a.hidden = 0 and a.locked = 0 and a.trashed = 0 and {geo.NAME} like %s
-		group by 1, 2 order by count(*) desc limit 3""",
-		(user, like),
+		f"""select {geo.NAME} as name, {geo.REGION} as region, {geo.COUNTRY} as country, count(*) as count
+		from `tabLens Asset` a left join `tabCloudy Media Item` m on m.name = a.`blob`
+		where a.owner_user = %(user)s and a.hidden = 0 and a.locked = 0 and a.trashed = 0
+		and ({geo.NAME} like %(like)s or {geo.NAME} in %(names)s)
+		group by 1, 2, 3 order by count(*) desc limit 3""",
+		{"user": user, "like": like, "names": tuple(names) or ("",)},
 		as_dict=True,
 	)
-	return {"people": people, "places": [{**p, "count": cint(p.count)} for p in places]}
+	out = [{**p, "region": p.region or None, "count": cint(p.count)} for p in places]
+	gazetteer.localize(out)  # filters use original_name/original_region (the stored names)
+	return {"people": people, "places": out}
 
 
 def _metadata_search(user: str, f: dict) -> dict:
@@ -1347,6 +1702,16 @@ def purge_account(user: str) -> None:
 			_purge(a)
 	for doctype in ("Lens Face", "Lens Person", "Lens Stack", "Lens Duplicate Group"):
 		frappe.db.delete(doctype, {"owner_user": user})
+	from cloudy_lens import faces
+
+	faces.forget_user(user)
 	frappe.db.delete("Lens Upload", {"user": user})
+	from cloudy_lens import devicesync, organize
+
+	devicesync.forget_user(user)
+	organize.forget_user(user)
+	from cloudy_lens import pins
+
+	pins.forget_user(user)
 	frappe.db.delete("Lens Import", {"target_user": user})
 	frappe.db.sql("update `tabLens Import` set created_by_user = null where created_by_user = %s", (user,))

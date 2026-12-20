@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { intlLocale } from '~~/i18n/plurals'
 import { firstBelow, firstStartingBelow, justify, ratioOf } from '~/utils/justified'
 import type { LensAsset } from '~/utils/types'
 import type { RangePreview } from '~/composables/useRangePreview'
@@ -104,7 +105,7 @@ watch(
 const selecting = computed(() => props.selected.size > 0)
 const describe = (a: LensAsset) =>
   props.itemLabel?.(a) ??
-  `${a.kind === 'video' ? t('lens.video') : t('lens.photo')}, ${new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium' }).format(new Date(a.taken_at.includes('T') ? a.taken_at : a.taken_at.replace(' ', 'T')))}`
+  `${a.kind === 'video' ? t('lens.video') : t('lens.photo')}, ${new Intl.DateTimeFormat(intlLocale(locale.value), { dateStyle: 'medium' }).format(new Date(a.taken_at.includes('T') ? a.taken_at : a.taken_at.replace(' ', 'T')))}`
 </script>
 
 <template>

@@ -14,7 +14,7 @@ watch(() => route.fullPath, () => {
   if (route.path === '/drive/search') driveQuery.value = String(route.query.q || '')
 })
 const mac = ref(false)
-onMounted(() => (mac.value = /Mac|iPhone|iPad/.test(navigator.platform)))
+onMounted(() => (mac.value = usesAppleKeys()))
 
 function searchDrive() {
   const q = driveQuery.value.trim()

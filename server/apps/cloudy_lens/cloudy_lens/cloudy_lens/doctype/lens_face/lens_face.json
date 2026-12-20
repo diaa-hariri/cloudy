@@ -14,6 +14,9 @@
   "x2",
   "y2",
   "score",
+  "quality",
+  "quality_at",
+  "quality_attempts",
   "embedding",
   "model",
   "source",
@@ -72,6 +75,25 @@
    "precision": "4"
   },
   {
+   "fieldname": "quality",
+   "fieldtype": "Float",
+   "label": "Quality",
+   "precision": "4",
+   "default": "0"
+  },
+  {
+   "fieldname": "quality_at",
+   "fieldtype": "Datetime",
+   "label": "Quality At",
+   "search_index": 1
+  },
+  {
+   "fieldname": "quality_attempts",
+   "fieldtype": "Int",
+   "label": "Quality Attempts",
+   "default": "0"
+  },
+  {
    "fieldname": "embedding",
    "fieldtype": "Long Text",
    "label": "Embedding (base64 float32, L2-normalised)"
@@ -114,7 +136,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-06 04:33:36.098686",
+ "modified": "2026-12-17 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Cloudy Lens",
  "name": "Lens Face",

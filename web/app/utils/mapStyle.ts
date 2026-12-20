@@ -66,7 +66,7 @@ export async function mapStyle(opts: { dark: boolean; lang: string; mode: MapMod
       layers: layers('protomaps', namedFlavor(opts.dark ? 'dark' : 'light'), { lang: opts.lang }),
     }
   }
-  const [countries, cities] = await Promise.all([countryData(opts.lang), cityData()])
+  const [countries, cities] = await Promise.all([countryData(opts.lang), cityData(opts.lang)])
   const c = opts.dark
     ? { water: '#0d1722', land: '#1b2531', border: '#46566a', text: '#d6dde6', halo: '#0d1722', city: '#9fb0c3' }
     : { water: '#d7e6f2', land: '#f6f4f0', border: '#b6aea4', text: '#3f4852', halo: '#f6f4f0', city: '#5d6874' }
@@ -211,14 +211,18 @@ async function buildCountries(lang: string) {
   }
 }
 
-let cityCache: Promise<FeatureCollection> | null = null
-function cityData() {
-  cityCache ??= fetch('/api/cloudy/v1/lens/places/cities', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+// City labels named in the map's language (one request per language).
+const cityCache = new Map<string, Promise<FeatureCollection>>()
+function cityData(lang: string) {
+  const cached = cityCache.get(lang)
+  if (cached) return cached
+  const loading = fetch('/api/cloudy/v1/lens/places/cities', { credentials: 'same-origin', headers: { Accept: 'application/json', 'Accept-Language': lang } })
     .then((r) => (r.ok ? r.json() : { cities: [] }))
     .then(({ cities }: { cities: [string, string, number, number, number][] }) => ({
       type: 'FeatureCollection' as const,
       features: cities.map(([n, cc, lat, lon, p]) => ({ type: 'Feature' as const, properties: { n, cc, p }, geometry: { type: 'Point', coordinates: [lon, lat] } })),
     }))
     .catch(() => ({ type: 'FeatureCollection' as const, features: [] }))
-  return cityCache
+  cityCache.set(lang, loading)
+  return loading
 }

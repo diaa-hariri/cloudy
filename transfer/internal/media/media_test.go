@@ -1,9 +1,12 @@
 package media
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,6 +37,13 @@ func TestParseTags(t *testing.T) {
 	}
 	if video.TakenAt == nil || *video.TakenAt != "2023-12-31T23:00:00Z" || video.Latitude != nil {
 		t.Fatalf("QuickTime dates are UTC; 0,0 is no location: %v %v", video.TakenAt, video.Latitude)
+	}
+
+	// ASF (WMV): exiftool's Duration is the play duration, preroll included (exiftool 13.30 on a 2 s clip).
+	wmv := &Result{}
+	ParseTags(map[string]any{"Duration": 5.146, "SendDuration": 2.046, "Preroll": 3100.0}, "video", wmv)
+	if math.Abs(wmv.Duration-2.046) > 1e-9 {
+		t.Fatalf("ASF duration without preroll: %v", wmv.Duration)
 	}
 
 	empty := &Result{}
@@ -93,6 +103,12 @@ func TestSniff(t *testing.T) {
 		"BM\x00\x00\x00\x00\x00\x00\x00\x00\x36\x00\x00\x00\x28\x00\x00\x00": "image", // BITMAPINFOHEADER
 		"BMP is not a bitmap header":                                         "",
 		"":                                                                   "",
+
+		// Older video containers: ASF (.wmv, .asf) and MPEG program streams (.vob, .mpg); a bare MPEG video
+		// stream is not accepted.
+		"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\x00\xaa\x00\x62\xce\x6c....": "video",
+		"\x00\x00\x01\xba\x44\x00\x04\x00\x04\x01":                             "video",
+		"\x00\x00\x01\xb3\x16\x01\x20\x13":                                     "",
 	}
 	i := 0
 	for content, want := range cases {
@@ -130,6 +146,8 @@ func TestPlayable(t *testing.T) {
 		{"h264 in mkv", probe("matroska,webm", v("h264", "yuv420p"), a("aac")), false},
 		{"pcm audio", probe(mov, v("h264", "yuv420p"), a("pcm_s16le")), false},
 		{"avi", probe("avi", v("mpeg4", "yuv420p")), false},
+		{"wmv", probe("asf", v("wmv2", "yuv420p"), a("wmav2")), false},
+		{"vob", probe("mpeg", v("mpeg2video", "yuv420p"), a("mp2")), false},
 		{"audio only", probe(mov, a("aac")), false},
 		{"cover art", probe(mov, v("h264", "yuv420p"), v("mjpeg", "yuvj444p"), a("aac")), true},
 		{"garbage", []byte("nope"), false},
@@ -138,5 +156,80 @@ func TestPlayable(t *testing.T) {
 		if got := Playable(c.in); got != c.want {
 			t.Errorf("%s: %v", c.name, got)
 		}
+	}
+}
+
+// A JPEG libvips refuses is decoded by ffmpeg's JPEG demuxer only, then turned upright (D-169).
+func TestConcealedDamagedJPEG(t *testing.T) {
+	for _, tc := range []struct{ orientation, angle string }{{"1", ""}, {"6", "d90"}, {"3", "d180"}, {"8", "d270"}} {
+		var calls [][]string
+		w := &Worker{Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			calls = append(calls, append([]string{name}, args...))
+			if name == "exiftool" {
+				return []byte(tc.orientation + "\n"), nil
+			}
+			return nil, nil
+		}}
+		if err := w.concealed(context.Background(), "/s/photo.jpg", "/w/preview.webp", "/w"); err != nil {
+			t.Fatal(err)
+		}
+		ff := strings.Join(calls[0], " ")
+		if calls[0][0] != "ffmpeg" || !strings.Contains(ff, "-format_whitelist jpeg_pipe -f jpeg_pipe -i /s/photo.jpg") {
+			t.Fatalf("ffmpeg must read the JPEG with its JPEG demuxer only: %s", ff)
+		}
+		rotated := false
+		for _, c := range calls {
+			if c[0] == "vips" && c[1] == "rot" {
+				rotated = c[len(c)-1] == tc.angle
+			}
+		}
+		if rotated != (tc.angle != "") {
+			t.Fatalf("orientation %s: rotation %q expected, calls %v", tc.orientation, tc.angle, calls)
+		}
+		if last := calls[len(calls)-1]; last[0] != "vips" || last[1] != "copy" || last[3] != "/w/preview.webp[Q=80,strip]" {
+			t.Fatalf("preview not written: %v", last)
+		}
+	}
+	w := &Worker{Run: func(_ context.Context, name string, _ ...string) ([]byte, error) {
+		if name == "ffmpeg" {
+			return nil, errors.New("exit status 69")
+		}
+		return nil, nil
+	}}
+	if w.concealed(context.Background(), "/s/photo.jpg", "/w/preview.webp", "/w") == nil {
+		t.Fatal("an undecodable JPEG must fail (the job is then retried and marked failed)")
+	}
+}
+
+func TestColourProfilesAreKept(t *testing.T) {
+	// Profiled images (iPhone Display P3) become Display P3 with only their profile; others stay sRGB, stripped.
+	for _, tagged := range []bool{true, false} {
+		w := &Worker{Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			if name == "vipsheader" && tagged {
+				return []byte("profile"), nil
+			}
+			return nil, errors.New("no profile")
+		}}
+		got := strings.Join(w.imageArgs(context.Background(), "/in", "/out.webp", 80, "--size", "1920x1920"), " ")
+		want := "/in --size 1920x1920 -o /out.webp[Q=80,strip]"
+		if tagged {
+			want = "/in --size 1920x1920 --export-profile p3 -o /out.webp[Q=80,keep=icc]"
+		}
+		if got != want {
+			t.Fatalf("tagged=%v: %q, want %q", tagged, got, want)
+		}
+	}
+}
+
+func TestHDRPostersAreMappedToSDR(t *testing.T) {
+	if !strings.Contains(posterFilter(true), hdrToSDR+",format=yuv420p") || strings.Contains(posterFilter(false), "tonemap") {
+		t.Fatalf("poster filters: %q / %q", posterFilter(true), posterFilter(false))
+	}
+}
+
+func TestRecolourIsForPhotosOnly(t *testing.T) {
+	w := &Worker{Run: func(context.Context, string, ...string) ([]byte, error) { t.Fatal("no tool runs"); return nil, nil }}
+	if _, err := w.Recolour(context.Background(), Job{Task: "recolour", Contract: 11, Kind: "video"}); !errors.Is(err, errUnsupported) {
+		t.Fatalf("video: %v", err)
 	}
 }

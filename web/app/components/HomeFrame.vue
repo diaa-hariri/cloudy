@@ -26,6 +26,8 @@ const items = computed<NavItem[]>(() => [
     })),
   // Storage is the whole account's (Lens, Drive and their trashes), so it lives in Cloudy's space.
   { label: t('storage.title'), icon: 'i-lucide-cloud', to: '/storage', section: t('shell.sections.manage') },
+  // Settings > Applications (D-189): administrators change it, members read it.
+  { label: t('appsSettings.title'), icon: 'i-lucide-layout-grid', to: '/applications' },
 ])
 </script>
 

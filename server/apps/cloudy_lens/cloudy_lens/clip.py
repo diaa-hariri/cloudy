@@ -23,7 +23,10 @@ import urllib.request
 
 import frappe
 from cloudy_core.api.router import ApiError
+from cloudy_core.apps import enabled as app_enabled
 from frappe.utils import add_to_date, cint, flt, now_datetime
+
+from cloudy_lens import lens_settings
 
 MODEL = "ViT-B-16-SigLIP2__webli"
 DIM = 768
@@ -145,7 +148,7 @@ def save_settings(changes: dict) -> dict:
 				errors=[{"field": key, "message": f"between {low} and {high}"}],
 			)
 		current[key] = value
-	frappe.db.set_global(SETTINGS_KEY, json.dumps(current))
+	lens_settings.save(SETTINGS_KEY, json.dumps(current))
 	return current
 
 
@@ -225,6 +228,9 @@ def claim(b: dict) -> dict:
 	allowed = workers.check_in(
 		"clip", b.get("worker", ""), b.get("contract"), b.get("tasks"), stats.get("version", "")
 	)
+	# A storage migration, or Lens turned off (D-189): no work, and not an outdated worker.
+	if workers.migrating() or not app_enabled("lens"):
+		return {"jobs": [], "paused": True, "config": _config(s)}
 	if "clip" not in allowed:
 		return {"jobs": [], "paused": True, "outdated": True, "config": _config(s)}
 	if not s["enabled"] or s["paused"]:

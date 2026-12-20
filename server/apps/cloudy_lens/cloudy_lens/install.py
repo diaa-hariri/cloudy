@@ -1,7 +1,16 @@
 import frappe
+from cloudy_core.apps import when_enabled
 
 
 def after_migrate():
+	# Device libraries and album synchronization (D-175).
+	from cloudy_lens import devicesync, organize
+
+	devicesync.ensure_tables()
+	organize.ensure_tables()  # library organisation (D-175 part 4)
+	from cloudy_lens import pins
+
+	pins.ensure_tables()  # pinned albums (D-196)
 	# One asset per stored content in a library, and an asset at most once per album.
 	# (`blob` is a reserved word, which frappe.db.add_unique does not quote.)
 	if not frappe.db.sql("show index from `tabLens Asset` where Key_name = 'lens_asset_owner_blob'"):
@@ -29,6 +38,8 @@ def after_migrate():
 		if frappe.db.sql(f"show index from `tabLens Asset` where Key_name = '{old}'"):
 			frappe.db.sql_ddl(f"alter table `tabLens Asset` drop index `{old}`")
 	frappe.db.add_index("Lens Asset", ["owner_user", "taken_at"], index_name="lens_asset_taken")
+	# Duplicate review: copies found by their file name (a candidate only; dupes.name_candidates).
+	frappe.db.add_index("Lens Asset", ["owner_user", "filename(64)"], index_name="lens_asset_filename")
 	frappe.db.add_index("Lens Asset", ["owner_user", "trashed", "trashed_at"], index_name="lens_asset_trash")
 	# Activity indicator: photos of a user still being prepared.
 	frappe.db.add_index("Lens Asset", ["owner_user", "media_state"], index_name="lens_asset_media_state")
@@ -79,17 +90,23 @@ def after_migrate():
 		index_name="lens_asset_gear",
 	)
 	frappe.db.add_index("Lens Asset", ["owner_user", "cam_model"], index_name="lens_asset_camera")
-	from cloudy_lens import clip, dupes, ocr
+	from cloudy_lens import clip, dupes, faces, ocr
 
+	faces.ensure_rejections()
+	faces.ensure_regroup()
+	faces.ensure_reviews()
+	faces.ensure_undos()
 	clip.ensure_table()
 	dupes.ensure_table()
 	ocr.ensure_table()
 
 
+@when_enabled("lens")
 def daily():
-	from cloudy_lens import dupes, lens
+	from cloudy_lens import dupes, faces, lens
 
 	lens.purge_expired_trash()
+	faces.expire_undos()
 	# Safety net for duplicate detection runs that were lost (a restart while queued).
 	for (user,) in frappe.db.sql(
 		"select distinct owner_user from `tabLens Asset` where dup_state = 'pending'"

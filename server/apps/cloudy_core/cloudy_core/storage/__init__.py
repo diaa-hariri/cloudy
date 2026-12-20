@@ -28,6 +28,8 @@ def volume_state() -> dict:
 			"free_bytes",
 			"total_bytes",
 			"floor_bytes",
+			"used_bytes",
+			"fs_reserved_bytes",
 			"checked_at",
 			"storage_id",
 		],
@@ -46,6 +48,8 @@ def volume_state() -> dict:
 		"free_bytes": row.free_bytes,
 		"total_bytes": row.total_bytes,
 		"floor_bytes": row.floor_bytes,
+		"used_bytes": row.used_bytes,
+		"fs_reserved_bytes": row.fs_reserved_bytes,
 		"checked_at": row.checked_at,
 		"storage_id": row.storage_id,
 	}

@@ -211,7 +211,7 @@ const percent = computed(() => Math.round(scale.value * 100))
           </div>
           <footer class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs">
             <span class="grid size-5 place-items-center rounded bg-white/15 font-semibold tabular-nums">{{ items.indexOf(a) + 1 }}</span>
-            <span class="min-w-0 max-w-[16rem] truncate font-medium">{{ a.filename }}</span>
+            <span class="min-w-0 max-w-[16rem] truncate font-medium"><bdi>{{ a.filename }}</bdi></span>
             <span class="tabular-nums text-white/65">{{ a.width }} × {{ a.height }} · {{ f.bytes(a.size) }}</span>
             <UBadge v-if="a.recommended" color="primary" variant="solid" size="sm">{{ $t('lens.dupes.recommended') }}</UBadge>
             <div class="ms-auto inline-flex rounded-md bg-white/10 p-0.5" role="radiogroup" :aria-label="$t('lens.dupes.decisionFor', { name: a.filename })">

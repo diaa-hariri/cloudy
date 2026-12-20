@@ -5,7 +5,7 @@ import type { LensAsset } from '~/utils/types'
 // capture date; new uploads appear on their own. Pages follow a cursor, so they never shift.
 definePageMeta({ layout: 'app' })
 const { t } = useI18n()
-useHead({ title: () => `${t('lens.explore.recent')} · Lens` })
+useHead({ title: () => `${t('lens.explore.recent')} · ${t('apps.lens.name')}` })
 const lens = useLens()
 const items = ref<LensAsset[] | null>(null)
 const next = ref<string | null>(null)

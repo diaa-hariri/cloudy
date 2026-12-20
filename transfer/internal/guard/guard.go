@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,7 +20,29 @@ import (
 
 // Areas of the storage root. Each must exist, be a directory owned by this process's user and
 // be private to it (no group or other permissions).
-var Areas = []string{"staging", "objects", "derived", "tmp", "quarantine"}
+var Areas = []string{"staging", "objects", "library", "derived", "tmp", "quarantine"}
+
+// EnsureArea creates a missing storage area added by an upgrade (library/ since 2026-12-12). It never
+// follows a link: Mkdir fails if anything, a symbolic link included, already has the name, and the
+// root must carry this installation's marker.
+func (g *Guard) EnsureArea(area string) error {
+	if _, err := g.readMarker(); err != nil {
+		return err
+	}
+	p := filepath.Join(g.root, area)
+	if _, err := os.Lstat(p); err == nil {
+		return nil
+	}
+	if err := os.Mkdir(p, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	d, err := os.Open(g.root)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
 
 const (
 	MarkerFile      = ".cloudy-storage-id"
@@ -43,16 +66,20 @@ type Marker struct {
 }
 
 type Status struct {
-	Ready      bool      `json:"ready"`
-	Writable   bool      `json:"writable"`
-	Reason     string    `json:"reason,omitempty"`
-	Detail     string    `json:"detail,omitempty"`
-	StorageID  string    `json:"storage_id,omitempty"`
-	FSUUID     string    `json:"fs_uuid"`
-	TotalBytes uint64    `json:"total_bytes"`
-	FreeBytes  uint64    `json:"free_bytes"`
-	FloorBytes uint64    `json:"floor_bytes"`
-	CheckedAt  time.Time `json:"checked_at"`
+	Ready      bool   `json:"ready"`
+	Writable   bool   `json:"writable"`
+	Reason     string `json:"reason,omitempty"`
+	Detail     string `json:"detail,omitempty"`
+	StorageID  string `json:"storage_id,omitempty"`
+	FSUUID     string `json:"fs_uuid"`
+	TotalBytes uint64 `json:"total_bytes"`
+	FreeBytes  uint64 `json:"free_bytes"`
+	FloorBytes uint64 `json:"floor_bytes"`
+	// UsedBytes: blocks in use on the filesystem (everything, not only Cloudy). ReservedBytes: blocks
+	// ext4 keeps for root (free, but not available to Cloudy). Total = used + reserved + free.
+	UsedBytes     uint64    `json:"used_bytes"`
+	ReservedBytes uint64    `json:"reserved_bytes"`
+	CheckedAt     time.Time `json:"checked_at"`
 }
 
 type Guard struct {
@@ -62,6 +89,7 @@ type Guard struct {
 	floor     uint64 // 0: max(5 % of the volume, 20 GiB)
 	statfs    func(string, *syscall.Statfs_t) error
 	uid       int
+	storageID string // when set, the marker must carry exactly this id (one installation, one storage root)
 	mu        sync.Mutex
 	marker    *Marker
 	markerAt  time.Time
@@ -76,6 +104,10 @@ func New(root, fsUUID string, floor uint64) (*Guard, error) {
 	return &Guard{root: filepath.Clean(root), fsUUID: strings.ToLower(fsUUID), fsid: fsid, floor: floor,
 		statfs: syscall.Statfs, uid: os.Geteuid()}, nil
 }
+
+// ExpectStorageID binds the guard to one installation's storage root: development and production share the
+// external disk, so the filesystem alone cannot tell them apart. An empty id keeps the filesystem-only check.
+func (g *Guard) ExpectStorageID(id string) { g.storageID = strings.TrimSpace(id) }
 
 // SetStatfs replaces statfs (tests inject read-only, foreign or full filesystems).
 func (g *Guard) SetStatfs(f func(string, *syscall.Statfs_t) error) { g.statfs = f }
@@ -117,6 +149,9 @@ func (g *Guard) Check() Status {
 	if !strings.EqualFold(marker.FSUUID, g.fsUUID) {
 		return fail("storage_wrong_filesystem", "storage marker names another filesystem")
 	}
+	if g.storageID != "" && marker.StorageID != g.storageID {
+		return fail("storage_unavailable", "storage marker belongs to another Cloudy installation")
+	}
 	st.StorageID = marker.StorageID
 	for _, area := range Areas {
 		if err := g.checkArea(area); err != nil {
@@ -126,6 +161,10 @@ func (g *Guard) Check() Status {
 	bsize := uint64(fs.Bsize)
 	st.TotalBytes = fs.Blocks * bsize
 	st.FreeBytes = fs.Bavail * bsize
+	if fs.Bfree >= fs.Bavail && fs.Blocks >= fs.Bfree {
+		st.UsedBytes = (fs.Blocks - fs.Bfree) * bsize
+		st.ReservedBytes = (fs.Bfree - fs.Bavail) * bsize
+	}
 	st.FloorBytes = g.floorFor(st.TotalBytes)
 	st.Ready = true
 	if fs.Flags&stRdonly != 0 {

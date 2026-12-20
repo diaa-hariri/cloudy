@@ -21,9 +21,11 @@ const items = computed<NavItem[]>(() => {
   return [
     { label: t('lens.nav.photos'), icon: 'i-lucide-images', to: '/lens', exact: true, section: t('shell.sections.library'), badge: n(c?.photos) },
     { label: t('lens.nav.explore'), icon: 'i-lucide-compass', to: '/lens/explore' },
+    { label: t('lens.nav.memories'), icon: 'i-lucide-calendar-heart', to: '/lens/memories' },
     { label: t('lens.nav.people'), icon: 'i-lucide-users-round', to: '/lens/people', badge: n(c?.people) },
     { label: t('lens.nav.map'), icon: 'i-lucide-map', to: '/lens/places', badge: n(c?.located) },
     { label: t('lens.nav.albums'), icon: 'i-lucide-book-image', to: '/lens/albums', badge: n(c?.albums) },
+    { label: t('lens.nav.folders'), icon: 'i-lucide-folder-tree', to: '/lens/folders' },
     { label: t('lens.nav.favorites'), icon: 'i-lucide-heart', to: '/lens/favorites', badge: n(c?.favorites) },
     { label: t('lens.nav.archive'), icon: 'i-lucide-archive', to: '/lens/archive', section: t('shell.sections.organize'), badge: n(c?.archive, false) },
     { label: t('lens.nav.utilities'), icon: 'i-lucide-toolbox', to: '/lens/utilities', badge: n(c?.to_review, false), alert: true },
@@ -41,7 +43,7 @@ const tabs = computed<NavItem[]>(() => [
     label: t('lens.nav.library'),
     icon: 'i-lucide-layout-grid',
     to: '/lens/library',
-    also: ['/lens/explore', '/lens/people', '/lens/places', '/lens/favorites', '/lens/archive', '/lens/trash', '/lens/utilities', '/lens/similar'],
+    also: ['/lens/explore', '/lens/people', '/lens/places', '/lens/favorites', '/lens/folders', '/lens/archive', '/lens/trash', '/lens/utilities', '/lens/similar', '/lens/memories'],
   },
 ])
 </script>

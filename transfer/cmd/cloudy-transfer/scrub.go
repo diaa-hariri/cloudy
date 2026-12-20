@@ -35,6 +35,7 @@ func scrub() int {
 		var page struct {
 			Items []struct {
 				Key    string `json:"key"`
+				Path   string `json:"path"`
 				SHA256 string `json:"sha256"`
 				Size   int64  `json:"size"`
 			} `json:"items"`
@@ -45,12 +46,22 @@ func scrub() int {
 			return 2
 		}
 		for _, it := range page.Items {
-			path, err := store.Path(it.Key)
+			path, err := store.Resolve(it.Key, it.Path)
 			if err != nil {
 				damaged = append(damaged, it.Key)
 				continue
 			}
 			f, err := os.Open(path)
+			if err != nil { // moved since the page was read? ask for the current name once
+				var loc struct {
+					Path string `json:"path"`
+				}
+				if c.Call(ctx, "internal/storage/locate", map[string]any{"key": it.Key}, &loc) == nil && loc.Path != it.Path {
+					if p, perr := store.Resolve(it.Key, loc.Path); perr == nil {
+						f, err = os.Open(p)
+					}
+				}
+			}
 			if err != nil {
 				missing = append(missing, it.Key)
 				continue

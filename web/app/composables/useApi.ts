@@ -41,9 +41,11 @@ type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 export function useApi() {
   const csrf = useState<string | null>('csrf', () => null)
   const session = useState<Session | null | undefined>('session')
+  const i18n = useNuxtApp().$i18n
 
   async function request<T>(method: Method, path: string, body?: unknown, extra: Record<string, string> = {}, signal?: AbortSignal): Promise<T> {
-    const headers: Record<string, string> = { Accept: 'application/json', ...extra }
+    // The interface language, not the browser's: the server names places in it.
+    const headers: Record<string, string> = { Accept: 'application/json', 'Accept-Language': i18n.locale.value, ...extra }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     if (method !== 'GET' && csrf.value) headers['X-Frappe-CSRF-Token'] = csrf.value
     let response: Response

@@ -9,3 +9,8 @@ cloudy_lens.patches.v0_6.duplicate_review
 cloudy_lens.patches.v0_6.explore_search
 cloudy_lens.patches.v0_6.asset_facts
 cloudy_lens.patches.v0_7.exact_duplicates
+cloudy_lens.patches.v0_8.face_models
+cloudy_lens.patches.v0_9.complete_ai_queues
+cloudy_lens.patches.v0_10.retry_failed_ai
+cloudy_lens.patches.v0_11.people_corrections
+cloudy_lens.patches.v1_1.video_signals

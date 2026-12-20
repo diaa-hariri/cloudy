@@ -31,14 +31,16 @@ export function activeFilterCount(f: LensSearchFilters) {
 // Filter options of the caller's library, shared and kept for a minute (the server caches them too).
 export function useSearchOptions() {
   const lens = useLens()
-  const state = useState<{ at: number; data: LensSearchOptions | null }>('lens-search-options', () => ({ at: 0, data: null }))
+  const { locale } = useI18n()
+  // Kept a minute, and per language: place labels come in the interface language.
+  const state = useState<{ at: number; lang: string; data: LensSearchOptions | null }>('lens-search-options', () => ({ at: 0, lang: '', data: null }))
   let pending: Promise<LensSearchOptions | null> | null = null
   async function load(force = false) {
-    if (!force && state.value.data && Date.now() - state.value.at < 60_000) return state.value.data
+    if (!force && state.value.data && state.value.lang === locale.value && Date.now() - state.value.at < 60_000) return state.value.data
     pending ??= lens
       .searchOptions()
       .then((data) => {
-        state.value = { at: Date.now(), data }
+        state.value = { at: Date.now(), lang: locale.value, data }
         return data
       })
       .catch(() => state.value.data)

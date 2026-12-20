@@ -278,8 +278,8 @@
    "fieldname": "tile",
    "fieldtype": "Select",
    "label": "Gallery tile",
-   "options": "\npending\nprocessing\nready\nfailed",
-   "description": "tile.webp: the gallery thumbnail in the picture's own proportions (media worker task \"tile\")"
+   "options": "\npending\nprocessing\nready\nfailed\nrecolour\nrecolouring",
+   "description": "tile.webp: the gallery thumbnail in the picture's own proportions (media worker task \"tile\"); recolour, recolouring: preview, thumbnail and tile made again with their colour profile (D-181)"
   },
   {
    "fieldname": "tile_attempts",

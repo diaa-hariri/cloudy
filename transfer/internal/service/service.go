@@ -69,17 +69,25 @@ type Stats struct {
 	Refused          atomic.Int64
 	rereadCounter    atomic.Int64
 
-	mu            sync.Mutex
-	LastReconcile map[string]any
-	LastOrphan    map[string]any
-	LastGC        map[string]any
-	LastSweep     map[string]any
+	mu             sync.Mutex
+	LastReconcile  map[string]any
+	LastOrphan     map[string]any
+	LastGC         map[string]any
+	LastRelocate   map[string]any
+	LastQuarantine map[string]any
+	LastSweep      map[string]any
 }
 
 func New(cfg Config, log *slog.Logger) (*Service, error) {
 	g, err := guard.New(cfg.StorageRoot, cfg.FSUUID, cfg.FloorBytes)
+	if err == nil {
+		g.ExpectStorageID(cfg.StorageID)
+	}
 	if err != nil {
 		return nil, err
+	}
+	if err := g.EnsureArea("library"); err != nil {
+		log.Warn("storage_area_not_created", "area", "library", "error", err.Error())
 	}
 	s := &Service{
 		cfg: cfg, log: log, guard: g,
@@ -426,7 +434,7 @@ func (s *Service) Diagnostics() map[string]any {
 		},
 		"downloads": map[string]any{"active": s.stats.ActiveDownloads.Load(), "bytes_served": s.stats.BytesServed.Load()},
 		"memory":    mem,
-		"last":      map[string]any{"reconcile": s.stats.LastReconcile, "orphan_scan": s.stats.LastOrphan, "gc": s.stats.LastGC, "sweep": s.stats.LastSweep},
+		"last":      map[string]any{"reconcile": s.stats.LastReconcile, "orphan_scan": s.stats.LastOrphan, "gc": s.stats.LastGC, "sweep": s.stats.LastSweep, "relocate": s.stats.LastRelocate, "quarantine": s.stats.LastQuarantine},
 	}
 }
 
@@ -458,7 +466,7 @@ func (s *Service) InternalHandler() http.Handler {
 		writeJSON(w, http.StatusOK, s.objects.Scrub(expected))
 	})
 	mux.HandleFunc("POST /internal/reconcile", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"pending": s.Reconcile(r.Context()), "orphans": s.OrphanScan(r.Context()), "gc": s.CollectGarbage(r.Context()), "sweep": s.Sweep(r.Context())})
+		writeJSON(w, http.StatusOK, map[string]any{"pending": s.Reconcile(r.Context()), "orphans": s.OrphanScan(r.Context()), "gc": s.CollectGarbage(r.Context()), "sweep": s.Sweep(r.Context()), "relocate": s.Relocate(r.Context()), "quarantine": s.ExpireQuarantine(r.Context())})
 	})
 	if s.cfg.Environment == "development" {
 		mux.HandleFunc("POST /internal/faults", func(w http.ResponseWriter, r *http.Request) {

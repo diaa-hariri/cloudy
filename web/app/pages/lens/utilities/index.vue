@@ -6,7 +6,7 @@ import { toneStyle } from '~/utils/files'
 // the most space, give locations to items without one, and follow the background analysis of the library.
 definePageMeta({ layout: 'app' })
 const { t } = useI18n()
-useHead({ title: () => `${t('lens.utilities.title')} · Lens` })
+useHead({ title: () => `${t('lens.utilities.title')} · ${t('apps.lens.name')}` })
 const lens = useLens()
 const f = useFormat()
 const data = ref<LensUtilities | null>(null)

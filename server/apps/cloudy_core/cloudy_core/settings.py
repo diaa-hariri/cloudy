@@ -51,7 +51,8 @@ def admin_view() -> dict:
 	}
 
 
-# API field -> DocType field for settings an administrator may change.
+# API field -> DocType field for settings an administrator may change. The administrators' 2FA policy is not
+# here: it has its own route with reauthentication (identity/admin_policy.py).
 EDITABLE = {
 	"server_name": "server_name",
 	"registration_policy": "registration_policy",
@@ -65,7 +66,6 @@ EDITABLE = {
 	"min_password_length": "min_password_length",
 	"min_password_score": "min_password_score",
 	"audit_retention_days": "audit_retention_days",
-	"admin_two_factor_required": "admin_two_factor_required",
 	"share_links_enabled": "share_links_enabled",
 	"share_link_max_days": "share_link_max_days",
 }

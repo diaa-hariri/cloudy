@@ -1,6 +1,10 @@
 import type { DriveGrant, DriveNode, DriveVersion } from '~/utils/types'
 import type { ArchiveLink } from '~/utils/download'
 
+// A name proposed for a scanned document from its content (D-174).
+export type ScanNameSuggestion = { id: string; name: string; suggestion: string; type: string | null; fields: string[]; parent_id: string; updated_at: string }
+export type ScanNaming = { mode: 'off' | 'suggest' | 'auto'; known_people: string[] }
+
 // Drive API calls and the shared "something changed, reload" signal.
 export function useDrive() {
   const api = useApi()
@@ -12,8 +16,10 @@ export function useDrive() {
     changed,
     root: () => api.get<DriveNode>('/drive/root'),
     node: (id: string) => api.get<DriveNode>(`/drive/nodes/${id}`),
-    children: (id: string, sort = 'name', order = 'asc') =>
-      api.get<{ folder: DriveNode; items: DriveNode[]; total: number }>(`/drive/nodes/${id}/children?sort=${sort}&order=${order}&limit=500`),
+    children: (id: string, sort = 'name', order = 'asc', offset = 0) =>
+      api.get<{ folder: DriveNode; items: DriveNode[]; total: number; next_offset: number | null }>(
+        `/drive/nodes/${id}/children?sort=${sort}&order=${order}&limit=500&offset=${offset}`,
+      ),
     collection: (kind: 'shared' | 'recent' | 'favorites' | 'trash') => api.get<{ items: DriveNode[] }>(`/drive/${kind}`),
     search: (q: string) => api.get<{ items: DriveNode[] }>(`/drive/search?q=${encodeURIComponent(q)}`),
     usage: () =>
@@ -39,6 +45,12 @@ export function useDrive() {
     contentUrl: (id: string) => `/api/cloudy/v1/drive/nodes/${id}/content`,
     // A ZIP of files and folders (folders with everything below them).
     archive: (ids: string[]) => api.post<ArchiveLink>('/drive/archive', { ids }),
+    scanNames: (folder?: string) => api.get<{ suggestions: ScanNameSuggestion[] }>(`/drive/scan-names${folder ? `?folder=${folder}` : ''}`),
+    applyScanName: (id: string, name?: string) => api.post<{ node: DriveNode; previous: string }>(`/drive/scan-names/${id}/apply`, name ? { name } : {}),
+    undoScanName: (id: string) => api.post<{ node: DriveNode }>(`/drive/scan-names/${id}/undo`, {}),
+    dismissScanName: (id: string) => api.post(`/drive/scan-names/${id}/dismiss`, {}),
+    scanNaming: () => api.get<ScanNaming>('/drive/scan-naming'),
+    saveScanNaming: (body: Partial<ScanNaming>) => api.put<ScanNaming>('/drive/scan-naming', body),
   }
 }
 

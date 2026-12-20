@@ -13,7 +13,8 @@
   "sha256",
   "content_type",
   "created_by_user",
-  "created_at"
+  "created_at",
+  "file_modified_at"
  ],
  "fields": [
   {
@@ -71,6 +72,12 @@
    "fieldname": "created_at",
    "fieldtype": "Datetime",
    "label": "Created at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "file_modified_at",
+   "fieldtype": "Datetime",
+   "label": "File modified at",
    "read_only": 1
   }
  ],

@@ -37,6 +37,9 @@ def connect():
 	frappe.init(SITE, sites_path=os.environ.get("CLOUDY_SITES_PATH", "."))
 	frappe.connect()
 	frappe.set_user("Administrator")
+	from cloudy_core.devguard import require_disposable
+
+	require_disposable("run the integration suite")  # it creates and deletes accounts
 
 
 def fresh():
@@ -64,7 +67,7 @@ def make_user(label="user", apps=("lens", "drive"), admin=False, password=PASSWO
 		address,
 		f"Test {label.title()}",
 		password=password,
-		apps={a: a in apps for a in ("lens", "drive")},
+		apps={a: a in apps for a in accounts.app_roles()},
 		admin=admin,
 		created_via="admin",
 		email_verified=True,
@@ -164,6 +167,10 @@ def write_secrets_for_log_scan():
 
 
 def cleanup():
+	from cloudy_core.devguard import require_disposable
+
+	require_disposable("delete synthetic test data")
+	write_secrets_for_log_scan()  # every suite ends here: cloudy.sh then greps the logs for them
 	fresh()
 	# Devices (and their sessions) this suite created for built-in users such as Administrator.
 	for device in frappe.get_all(
@@ -175,6 +182,13 @@ def cleanup():
 			frappe.db.sql("delete from `tabSessions` where sid = %s", device.session_hash)
 		frappe.db.delete("Cloudy Device", device.name)
 	users = frappe.get_all("User", filters={"name": ["like", f"%@{DOMAIN}"]}, pluck="name")
+	# Basket, Agenda, Tempo and the shared Core tables (D-190): their own account-purge hooks.
+	for path in frappe.get_hooks("cloudy_account_purge"):
+		if path.split(".")[0] in ("cloudy_basket", "cloudy_agenda", "cloudy_tempo") or path.startswith(
+			("cloudy_core.collab.", "cloudy_core.reminders.")
+		):
+			for user in users:
+				frappe.get_attr(path)(user)
 	if users and frappe.db.table_exists("Drive Node"):
 		nodes = frappe.get_all("Drive Node", filters={"owner_user": ["in", users]}, pluck="name")
 		if nodes:
@@ -192,6 +206,23 @@ def cleanup():
 		for table in ("cloudy_lens_dup_pair", "cloudy_lens_ocr", "cloudy_lens_clip"):
 			if frappe.db.sql(f"show tables like '{table}'"):
 				frappe.db.sql(f"delete from {table} where owner_user like %s", like)
+	if frappe.db.sql("show tables like 'cloudy_lens_device_library'"):  # album sync of test accounts (D-175)
+		from cloudy_lens import devicesync
+
+		for owner in frappe.db.sql_list(
+			"select distinct owner_user from cloudy_lens_device_library where owner_user like %s",
+			f"%@{DOMAIN}",
+		):
+			devicesync.forget_user(owner)
+	if frappe.db.sql("show tables like 'cloudy_lens_organize'"):  # library organisation of test accounts
+		from cloudy_lens import organize
+
+		for owner in frappe.db.sql_list(
+			"select user from cloudy_lens_organize where user like %s union "
+			"select user from cloudy_lens_organize_album where user like %s",
+			(f"%@{DOMAIN}", f"%@{DOMAIN}"),
+		):
+			organize.forget_user(owner)
 	if frappe.db.table_exists("Lens Face"):  # also rows of test users an interrupted run already removed
 		for doctype in ("Lens Face", "Lens Person"):
 			frappe.db.sql(f"delete from `tab{doctype}` where owner_user like %s", f"%@{DOMAIN}")

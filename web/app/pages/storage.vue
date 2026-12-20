@@ -53,16 +53,16 @@ watch(useLens().revision, () => { polls = 0; load() })
 // Lens and Drive, each with its trash (the trash keeps counting until it is emptied or expires).
 const apps = computed(() => {
   const b = usage.value?.by_app
-  if (!b) return []
+  if (!b || b.unavailable) return []
   const out = []
-  if (hasLens.value || b.lens) out.push({ key: 'lens', name: 'Lens', sub: t('storage.lensSub'), bytes: b.lens, trash: b.trash?.lens || 0, icon: '/brand/lens-small.svg', to: '/lens', trashTo: '/lens/trash' })
-  if (hasDrive.value || b.drive) out.push({ key: 'drive', name: 'Drive', sub: t('storage.driveSub'), bytes: b.drive, trash: b.trash?.drive || 0, icon: '/brand/drive-small.svg', to: '/drive', trashTo: '/drive/trash' })
+  if (hasLens.value || b.lens) out.push({ key: 'lens', name: t('apps.lens.name'), sub: t('storage.lensSub'), bytes: b.lens, trash: b.trash?.lens || 0, icon: '/brand/lens-small.svg', to: '/lens', trashTo: '/lens/trash' })
+  if (hasDrive.value || b.drive) out.push({ key: 'drive', name: t('apps.drive.name'), sub: t('storage.driveSub'), bytes: b.drive, trash: b.trash?.drive || 0, icon: '/brand/drive-small.svg', to: '/drive', trashTo: '/drive/trash' })
   return out
 })
 
 const segments = computed(() => {
   const b = usage.value?.by_app
-  if (!b) return []
+  if (!b || b.unavailable) return []
   const k = b.kinds
   const out = []
   if (hasLens.value || b.lens) {
@@ -86,9 +86,23 @@ function cleanupWhen(at: string | null) {
   return t('storage.cleanupSub', { when: due.toLocaleString(locale.value, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) })
 }
 const segmentTotal = computed(() => segments.value.reduce((a, s) => a + s.bytes, 0))
-const disk = computed(() => {
-  const d = usage.value?.disk
-  return d?.free_bytes != null && d.total_bytes ? t('storage.disk', { free: f.bytes(d.free_bytes), total: f.bytes(d.total_bytes) }) : ''
+// The account's view (summary v2): used, what it can still add and why that is the limit. Server-wide
+// figures (disk capacity, other files) are for administrators, on Administration › Storage.
+const account = computed(() => usage.value?.summary?.account ?? null)
+const isAdmin = computed(() => !!session.value?.admin)
+// The bar's full width is what the account could reach: used plus available (its quota when the quota is the
+// limit). Without summary v2 (older server) it is the quota, or the account's own total.
+const scale = computed(() => {
+  const a = account.value
+  if (a) return Math.max(1, a.used_bytes + a.reserved_bytes + a.available_bytes)
+  return Math.max(1, usage.value?.quota_bytes || segmentTotal.value)
+})
+const limitLine = computed(() => {
+  const a = account.value
+  if (!a) return usage.value?.quota_bytes ? t('storage.ofQuota', { quota: f.bytes(usage.value.quota_bytes) }) : t('storage.noQuota')
+  if (!a.storage_writable) return t('storage.notWritable')
+  if (a.limited_by === 'quota') return t('storage.limitQuota', { quota: f.bytes(a.quota_bytes || 0) })
+  return a.quota_bytes ? t('storage.limitServerQuota', { quota: f.bytes(a.quota_bytes) }) : t('storage.limitServer')
 })
 
 // --- largest files -------------------------------------------------------------------------------------
@@ -119,7 +133,29 @@ async function act(fn: () => Promise<unknown>, done: string) {
     drive.changed()
   }
 }
-const trash = (list: DriveNode[]) => act(async () => { for (const n of list) await drive.trash(n.id) }, t('drive.done.trashed', { count: list.length }))
+async function trash(list: DriveNode[]) {
+  const done: DriveNode[] = []
+  try {
+    for (const n of list) {
+      await drive.trash(n.id)
+      done.push(n)
+    }
+  } catch (e) {
+    toast.add({ title: errorText(e), color: 'error' })
+  } finally {
+    selected.value = new Set()
+    drive.changed()
+  }
+  if (!done.length) return
+  toast.add({
+    title: t('drive.done.trashed', { count: done.length }),
+    color: 'success',
+    icon: 'i-lucide-circle-check',
+    actions: [{ label: t('common.undo'), icon: 'i-lucide-undo-2', color: 'neutral', variant: 'outline', onClick: () => {
+      void act(async () => { for (const n of done) await drive.restore(n.id) }, t('drive.done.restored', { count: done.length }))
+    } }],
+  })
+}
 async function download(n: DriveNode) {
   try {
     await downloadNode(drive, n.id)
@@ -169,17 +205,29 @@ const selection = computed(() => (largest.value || []).filter((n) => selected.va
         <UAlert v-if="failed" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="$t('common.loadFailed')" :actions="[{ label: $t('common.retry'), onClick: load }]" />
         <template v-else>
           <section class="flex flex-col gap-[18px] rounded-3xl border border-(--ui-border) bg-(--ui-bg) p-6" :aria-label="$t('storage.breakdown')">
-            <div class="flex flex-wrap items-baseline gap-3">
-              <USkeleton v-if="!usage" class="h-12 w-40" />
-              <template v-else>
-                <span class="font-title text-[40px] font-semibold tracking-[-0.02em] text-(--ui-text-highlighted)">{{ f.bytes(usage.used_bytes) }}</span>
-                <span class="text-[15px] text-(--ui-text-muted)">{{ $t('storage.used') }} · {{ usage.quota_bytes ? $t('storage.ofQuota', { quota: f.bytes(usage.quota_bytes) }) : $t('storage.noQuota') }}</span>
-                <span v-if="disk" class="ms-auto text-sm text-(--ui-text-dimmed)">{{ disk }}</span>
-              </template>
+            <USkeleton v-if="!usage" class="h-16 w-72" />
+            <div v-else class="flex flex-wrap items-end gap-x-10 gap-y-4">
+              <div class="flex flex-col gap-1">
+                <span class="text-[13px] font-medium text-(--ui-text-muted)">{{ $t('storage.usedLabel') }}</span>
+                <span class="font-title text-[40px] font-semibold leading-none tracking-[-0.02em] tabular-nums text-(--ui-text-highlighted)">{{ f.bytes(usage.used_bytes) }}</span>
+              </div>
+              <div v-if="account" class="flex flex-col gap-1">
+                <span class="text-[13px] font-medium text-(--ui-text-muted)">{{ $t('storage.availableLabel') }}</span>
+                <span class="font-title text-[26px] font-semibold leading-none tabular-nums" :class="account.available_bytes === 0 ? 'text-(--ui-error)' : 'text-(--ui-text-highlighted)'">{{ f.bytes(account.available_bytes) }}</span>
+              </div>
+              <div v-if="usage.quota_bytes" class="flex flex-col gap-1">
+                <span class="text-[13px] font-medium text-(--ui-text-muted)">{{ $t('storage.quotaLabel') }}</span>
+                <span class="font-title text-[26px] font-semibold leading-none tabular-nums text-(--ui-text-highlighted)">{{ f.bytes(usage.quota_bytes) }}</span>
+              </div>
+              <UButton v-if="isAdmin" to="/admin/storage" class="ms-auto" color="neutral" variant="outline" icon="i-lucide-hard-drive">{{ $t('storage.serverDetails') }}</UButton>
             </div>
-            <div class="flex h-[18px] overflow-hidden rounded-[9px] bg-(--ui-bg-elevated)" role="img" :aria-label="segments.map((s) => `${s.label} ${f.bytes(s.bytes)}`).join(', ')">
-              <span v-for="s in segments.filter((x) => x.bytes > 0)" :key="s.key" :title="s.label" :style="{ width: `${(s.bytes / Math.max(1, segmentTotal)) * 100}%`, background: s.color }" />
+            <div class="flex h-[18px] overflow-hidden rounded-[9px] bg-(--ui-bg-elevated)" role="img" :aria-label="segments.map((s) => `${s.label} ${f.bytes(s.bytes)}`).join(', ') + (account ? `, ${$t('storage.availableLabel')} ${f.bytes(account.available_bytes)}` : '')">
+              <span v-for="s in segments.filter((x) => x.bytes > 0)" :key="s.key" :title="s.label" :style="{ width: `${Math.max(0.4, (s.bytes / scale) * 100)}%`, background: s.color }" />
             </div>
+            <p v-if="usage" class="text-[13.5px] text-(--ui-text-muted)">{{ limitLine }}</p>
+            <p v-if="account?.saved_bytes" class="text-[13.5px] text-(--ui-text-muted)">
+              {{ $t('storage.dedup', { logical: f.bytes(account.logical_bytes || 0), saved: f.bytes(account.saved_bytes) }) }}
+            </p>
           </section>
 
           <div v-if="apps.length" class="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">

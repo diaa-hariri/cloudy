@@ -16,6 +16,8 @@
   "total_bytes",
   "free_bytes",
   "floor_bytes",
+  "used_bytes",
+  "fs_reserved_bytes",
   "checked_at"
  ],
  "fields": [
@@ -85,6 +87,20 @@
    "fieldname": "floor_bytes",
    "fieldtype": "Int",
    "label": "Reserve floor (bytes)",
+   "length": 20,
+   "read_only": 1
+  },
+  {
+   "fieldname": "used_bytes",
+   "fieldtype": "Int",
+   "label": "Used Bytes",
+   "length": 20,
+   "read_only": 1
+  },
+  {
+   "fieldname": "fs_reserved_bytes",
+   "fieldtype": "Int",
+   "label": "Filesystem Reserved Bytes",
    "length": 20,
    "read_only": 1
   },

@@ -7,7 +7,8 @@ import type { NotificationCategory } from '~/utils/types'
 const { t } = useI18n()
 const api = useApi()
 const toast = useToast()
-const prefs = ref<{ categories: Record<NotificationCategory, boolean>; always_on: string[] } | null>(null)
+// `available`: categories that can receive something today (older servers do not send it: all of them).
+const prefs = ref<{ categories: Record<NotificationCategory, boolean>; always_on: string[]; available?: NotificationCategory[] } | null>(null)
 const failed = ref(false)
 const CATS: { id: NotificationCategory; icon: string }[] = [
   { id: 'transfers', icon: 'i-lucide-cloud-check' },
@@ -18,6 +19,7 @@ const CATS: { id: NotificationCategory; icon: string }[] = [
   { id: 'security', icon: 'i-lucide-shield' },
   { id: 'system', icon: 'i-lucide-settings' },
 ]
+const shown = computed(() => CATS.filter((c) => !prefs.value?.available || prefs.value.available.includes(c.id)))
 onMounted(async () => {
   try {
     prefs.value = await api.get('/notifications/preferences')
@@ -44,7 +46,7 @@ async function set(id: NotificationCategory, on: boolean) {
       <UAlert v-if="failed" color="error" variant="subtle" :title="$t('common.loadFailed')" />
       <div v-else-if="!prefs" class="space-y-3"><USkeleton v-for="i in 4" :key="i" class="h-12" /></div>
       <ul v-else class="divide-y divide-(--ui-border)">
-        <li v-for="c in CATS" :key="c.id" class="flex items-center gap-4 py-3">
+        <li v-for="c in shown" :key="c.id" class="flex items-center gap-4 py-3">
           <UIcon :name="c.icon" class="size-5 shrink-0 text-(--cloudy-icon)" />
           <USwitch
             class="flex-1"

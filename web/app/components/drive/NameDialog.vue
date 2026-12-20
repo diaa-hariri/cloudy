@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { DriveNode } from '~/utils/types'
-import { toneStyle, type Tone } from '~/utils/files'
+import { DEFAULT_FOLDER_TONE, FOLDER_TONES, toneStyle, type Tone } from '~/utils/files'
 
 // New folder (design 53: name and colour) or rename. When renaming a file, the extension stays outside the
 // selection so typing replaces only the base name.
@@ -10,8 +10,8 @@ const { t } = useI18n()
 const drive = useDrive()
 const errorText = useErrorText()
 const name = ref(props.item?.name ?? '')
-const color = ref<Tone>('ok')
-const COLORS: Tone[] = ['ok', 'info', 'vio', 'mem', 'err', 'gray']
+const color = ref<Tone>(DEFAULT_FOLDER_TONE)
+const COLORS = FOLDER_TONES
 const error = ref('')
 const busy = ref(false)
 const input = useTemplateRef<{ inputRef: HTMLInputElement }>('input')

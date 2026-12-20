@@ -60,7 +60,7 @@ let started = false
 export function startRealtime() {
   if (started || import.meta.server) return
   started = true
-  const { session } = useSession()
+  const { session, load: loadSession } = useSession()
   const n = useNotifications()
   let timer: ReturnType<typeof setInterval> | undefined
   const poll = () => {
@@ -80,6 +80,11 @@ export function startRealtime() {
         n.refreshCount()
       })
       socket.on('disconnect', () => (n.live.value = false))
+      // An administrator turned an app on or off (D-189): the session's apps follow without a reload.
+      socket.on('cloudy_apps_changed', () => {
+        loadSession().catch(() => {})
+      })
+      for (const event of ['basket_changed', 'agenda_changed', 'tempo_changed']) socket.on(event, (data: unknown) => emitAppEvent(event, data))
       socket.on('cloudy_notification', async (data: { unread?: number }) => {
         if (typeof data?.unread === 'number' && data.unread !== n.unread.value) {
           n.unread.value = data.unread
