@@ -20,3 +20,9 @@ description = "Object key (UUID) of a Go unit test, not a credential (reviewed 2
 condition = "AND"
 paths = ['''^transfer/internal/media/contract_test\.go$''']
 regexes = ['''^01a24459-4b15-7073-827b-ade322246415$''']
+
+[[allowlists]]
+description = "Object key (UUID) of a server storage unit test, not a credential (reviewed 2026-12-20)"
+condition = "AND"
+paths = ['''^server/apps/cloudy_core/cloudy_core/tests/test_storage\.py$''']
+regexes = ['''^019b1f2e-3c4d-7a5b-8c6d-0123456789ab$''']
