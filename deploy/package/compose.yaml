@@ -3,14 +3,17 @@
 #
 # Services
 #   db, valkey-cache, valkey-queue     data tier (internal network only)
-#   web, realtime, worker, scheduler   Cloudy Core, Lens and Drive on Frappe (cloudy-server image)
+#   web, realtime, worker, scheduler   the Cloudy apps on Frappe (cloudy-server image)
 #   transfer                           resumable uploads and streamed downloads (tus)
 #   media, office                      thumbnails, video and document previews (untrusted files: isolated)
+#   scanner, scanner-ocr               integrated network scanners (idle until enabled in Administration › Scanners)
 #   edge                               web app + HTTP routing (published on CLOUDY_HTTP_BIND)
 #   db-backup                          hourly logical database dumps
 #   caddy   (profile https)            automatic HTTPS (Let's Encrypt) on ports 80 and 443
 #   clip, ocr (profile ml)             optional smart search and text recognition
 #   setup   (profile setup)            one-off site creation and migrations
+# compose.push.yaml (added by ./cloudy when push notifications are set up) gives the worker a route to Apple's push
+# service; without it the application has no route to the internet.
 #
 # Networks are fixed /28 subnets of CLOUDY_SUBNET (a /24 prefix, default 10.247.71): the application trusts
 # forwarded client addresses only from the edge's fixed address, and the edge only from your reverse proxy.
@@ -40,6 +43,8 @@ x-server: &server
   volumes:
     - { type: bind, source: "${CLOUDY_DATA_DIR:?}/sites", target: /home/frappe/frappe-bench/sites, bind: { create_host_path: false } }
     - { type: bind, source: "${CLOUDY_DATA_DIR:?}/data", target: /opt/cloudy-data, read_only: true, bind: { create_host_path: false } }
+    # Optional push notifications: the APNs key (./cloudy apns set); empty, and push off, until then.
+    - { type: bind, source: "${CLOUDY_DATA_DIR:?}/apns", target: /run/cloudy-apns, read_only: true, bind: { create_host_path: false } }
   depends_on:
     db: { condition: service_healthy }
     valkey-cache: { condition: service_healthy }
@@ -199,7 +204,7 @@ services:
     secrets: [media]
     volumes: *storage-ro
     networks: [workers]
-    mem_limit: ${CLOUDY_MEDIA_MEMORY:-1536m}
+    mem_limit: ${CLOUDY_MEDIA_MEMORY:-2048m}
     cpus: ${CLOUDY_MEDIA_CPUS:-2}
     cpu_shares: 512
     stop_grace_period: 20s
@@ -220,6 +225,56 @@ services:
     mem_limit: ${CLOUDY_OFFICE_MEMORY:-1g}
     cpus: ${CLOUDY_OFFICE_CPUS:-1}
     cpu_shares: 512
+    stop_grace_period: 20s
+
+  # Integrated network scanners (eSCL): standard services, started with every start and update, idle (a heartbeat
+  # to Core every 30 s, no scanning, no network search) until an administrator turns the integration on in
+  # Administration › Scanners, where scanners are then added. The worker reaches Core and transfer on the workers
+  # network and scanners on the local network through `scanner` (outbound only: nothing is published); it never
+  # sees the storage. It runs as uid 1000 to read the shared worker secret. The OCR service has no network at all
+  # and shares only the spool (a named volume ./cloudy creates and gives to uid 1000) with the worker.
+  scanner:
+    <<: *hardening
+    image: ${CLOUDY_IMAGE_SCANNER:?}
+    init: true
+    depends_on: { web: { condition: service_healthy } }
+    user: "1000:1000"
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    environment:
+      TZ: ${CLOUDY_TIMEZONE:-UTC}
+      CLOUDY_CORE_URL: http://web:8000
+      CLOUDY_CORE_HOST: cloudy.localhost
+      CLOUDY_TRANSFER_URL: http://transfer:8080
+      CLOUDY_SECRETS_FILE: /run/secrets/media
+    secrets: [media]
+    # nocopy: the volume keeps the owner ./cloudy gives it (1000), not the image's /spool.
+    volumes: [{ type: volume, source: scanner-spool, target: /spool, volume: { nocopy: true } }]
+    networks: [workers, scanner]
+    mem_limit: ${CLOUDY_SCANNER_MEMORY:-256m}
+    memswap_limit: ${CLOUDY_SCANNER_MEMORY:-256m}
+    cpus: 1
+    cpu_shares: 256
+    stop_grace_period: 20s
+
+  scanner-ocr:
+    <<: *hardening
+    image: ${CLOUDY_IMAGE_SCANNER:?}
+    init: true
+    user: "1000:1000"
+    read_only: true
+    tmpfs: ["/tmp:size=512m,mode=1777"]
+    entrypoint: ["python3", "/opt/cloudy/ocr_runner.py"]
+    environment:
+      TZ: ${CLOUDY_TIMEZONE:-UTC}
+      CLOUDY_SCANNER_OCR_JOBS: "2"
+    volumes: [{ type: volume, source: scanner-spool, target: /spool, volume: { nocopy: true } }]
+    network_mode: none
+    mem_limit: ${CLOUDY_SCANNER_OCR_MEMORY:-1536m}
+    memswap_limit: ${CLOUDY_SCANNER_OCR_MEMORY:-1536m}
+    cpus: ${CLOUDY_SCANNER_OCR_CPUS:-2}
+    cpu_shares: 256
+    pids_limit: 256
     stop_grace_period: 20s
 
   # Optional: smart search (SigLIP 2) and text in photos (PP-OCRv5); Apache-2.0 models from ./cloudy ml enable.
@@ -351,3 +406,10 @@ networks:
   frontend:
     internal: true
     ipam: { config: [{ subnet: "${CLOUDY_SUBNET:-10.247.71}.64/28" }] }
+  # Integrated scanners only: outbound to the local network through Docker's NAT; nothing is published.
+  scanner:
+    ipam: { config: [{ subnet: "${CLOUDY_SUBNET:-10.247.71}.80/28", gateway: "${CLOUDY_SUBNET:-10.247.71}.81" }] }
+
+# Created and given to uid 1000 by ./cloudy install and update (external: `down -v` never removes pending scans).
+volumes:
+  scanner-spool: { name: cloudy_scanner-spool, external: true }

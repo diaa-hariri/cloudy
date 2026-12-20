@@ -11,6 +11,8 @@
 #   update PACKAGE.tar.gz      update to a downloaded release package (backup first, then migrations)
 #   update --check             is a newer release published? (read-only; nothing is installed)
 #   ml enable | disable        optional smart search and text recognition (downloads verified models)
+#   apns set KEY_FILE KEY_ID TEAM_ID [production|development] | apns off | apns status
+#                              optional push notifications to the iPhone app (needs the app publisher's key)
 #   places                     offline place names for Lens (GeoNames, CC BY 4.0)
 #   doctor                     security and health checks
 #   version                    installed versions
@@ -26,7 +28,8 @@ cd "$HERE"
 REPO=diaa-hariri/cloudy
 SITE=cloudy.localhost
 STORAGE_AREAS=(staging objects derived tmp quarantine)
-APP_SERVICES=(web realtime worker scheduler transfer media office clip ocr edge caddy db-backup)
+APP_SERVICES=(web realtime worker scheduler transfer media office scanner scanner-ocr clip ocr edge caddy db-backup)
+SPOOL_VOLUME=cloudy_scanner-spool   # shared by the scanner services (external in compose.yaml)
 
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33mWARNING:\033[0m %s\n' "$*" >&2; }
@@ -59,10 +62,12 @@ load_env() {
 }
 edge_url() { local hp="$HTTP_BIND"; [[ "$hp" == *:* ]] || hp="127.0.0.1:$hp"; case "$hp" in 0.0.0.0:*|:*) hp="127.0.0.1:${hp##*:}" ;; *:*:*) hp="127.0.0.1:${hp##*:}" ;; esac; echo "http://$hp"; }
 compose() { # docker compose with this package's files and the profiles enabled in .env (COMPOSE_PROFILES)
-	local p args=() IFS=,
+	local p args=() files=(-f "$HERE/compose.yaml") IFS=,
 	for p in $(env_get COMPOSE_PROFILES); do [ -n "$p" ] && args+=(--profile "$p"); done
 	unset IFS
-	docker compose --project-directory "$HERE" -f "$HERE/compose.yaml" --env-file "$HERE/images.env" --env-file "$HERE/.env" "${args[@]}" "$@"
+	# Push notifications set up (./cloudy apns set): the worker gets its outbound route to Apple's push service.
+	if [ "$(env_get CLOUDY_PUSH)" = 1 ] && [ -f "$HERE/compose.push.yaml" ]; then files+=(-f "$HERE/compose.push.yaml"); fi
+	docker compose --project-directory "$HERE" "${files[@]}" --env-file "$HERE/images.env" --env-file "$HERE/.env" "${args[@]}" "$@"
 }
 
 # --- checks ---------------------------------------------------------------------------------------------
@@ -151,6 +156,9 @@ init_dirs() {
 	install -d -m 0700 -o 999 -g 999 "$DATA_DIR/database"
 	install -d -m 0700 -o 999 -g 1000 "$DATA_DIR/valkey"
 	install -d -m 0750 -o 1000 -g 1000 "$DATA_DIR/sites"
+	# Push notification key (./cloudy apns set): read-only in the server containers; empty until set up.
+	[ ! -L "$DATA_DIR/apns" ] || die "$DATA_DIR/apns is a symbolic link"
+	install -d -m 0700 -o 1000 -g 1000 "$DATA_DIR/apns"
 	install -d -m 0700 -o 1000 -g 1000 "$STORAGE_DIR"
 	# The backup root stays root's: only its db/ subfolder is mounted into a container.
 	install -d -m 0700 -o 0 -g 0 "$BACKUP_DIR"
@@ -289,6 +297,16 @@ wait_ready() { # SECONDS
 	done
 	say "Cloudy is ready ($(( $(date +%s) - start )) s)"
 }
+init_volumes() { # the scanner spool: a named volume owned by the services' uid (needs the scanner image)
+	local img; img="$(env_get CLOUDY_IMAGE_SCANNER "$HERE/images.env")"
+	[ -n "$img" ] || die "images.env names no scanner image: use a complete release package"
+	docker volume inspect "$SPOOL_VOLUME" >/dev/null 2>&1 \
+		|| docker volume create --label ch.hariri.cloudy.project=cloudy "$SPOOL_VOLUME" >/dev/null
+	# The volume's root only (never a path inside it): owner 1000, mode 0700.
+	docker run --rm --network none --user 0 --cap-drop ALL --cap-add CHOWN --cap-add FOWNER --security-opt no-new-privileges:true \
+		-v "$SPOOL_VOLUME:/v" --entrypoint sh "$img" -c '[ "$(stat -c %u:%g:%a /v)" = 1000:1000:700 ] || { chown 1000:1000 /v && chmod 0700 /v; }' \
+		|| die "cannot prepare the scanner spool volume $SPOOL_VOLUME"
+}
 pull_images() {
 	[ "${CLOUDY_SKIP_PULL:-0}" = 1 ] && { say "using local images (CLOUDY_SKIP_PULL=1)"; return; }
 	say "downloading images (Cloudy $(version))"
@@ -304,6 +322,7 @@ cmd_install() {
 	check_subnet "$SUBNET"
 	init_dirs
 	pull_images
+	init_volumes
 	init_secrets
 	run_setup
 	say "starting Cloudy"
@@ -373,6 +392,8 @@ cmd_doctor() {
 	chk "developer mode off" "compose exec -T web grep -q '\"developer_mode\": 0' sites/common_site_config.json"
 	chk "production environment" "compose exec -T web grep -q '\"cloudy_environment\": \"production\"' sites/$SITE/site_config.json"
 	chk "storage on ext4 with more than 21 GiB free" "[ \"\$(findmnt -n -o FSTYPE --target $STORAGE_DIR)\" = ext4 ] && [ \"\$(df -B1G --output=avail $STORAGE_DIR | tail -1 | tr -d ' ')\" -gt 21 ]"
+	chk "scanner OCR service has no network" "[ \"\$(docker inspect -f '{{.HostConfig.NetworkMode}}' \$(compose ps -q scanner-ocr))\" = none ]"
+	chk "push key directory private" "[ \"\$(stat -c %u:%a $DATA_DIR/apns)\" = 1000:700 ]"
 	chk "a database dump from the last 2 hours" "find $BACKUP_DIR/db/hourly -name 'cloudy-*.sql.gz' -mmin -125 | grep -q ."
 	if [ "$fail" != 0 ]; then die "doctor found problems"; fi
 	say "all checks passed"
@@ -513,7 +534,7 @@ cmd_update() {
 	say "update $old -> $new"
 	[ "$backup" = 1 ] && cmd_backup || warn "no backup before the update (--no-backup)"
 	install -d -m 0700 "$HERE/releases/$old"
-	cp -a "$HERE"/{compose.yaml,images.env,cloudy,VERSION,lib,.env.example} "$HERE/releases/$old/" 2>/dev/null || true
+	cp -a "$HERE"/{compose.yaml,compose.push.yaml,images.env,cloudy,VERSION,lib,.env.example} "$HERE/releases/$old/" 2>/dev/null || true
 	cp -a "$t/cloudy-server/." "$HERE/"
 	rm -rf "$t"
 	# The new package's own script finishes the update (it knows its migrations).
@@ -521,11 +542,14 @@ cmd_update() {
 }
 cmd_post_update() {
 	load_env
+	# 1.1.0: the media service's default memory limit rose to 2048m; an unchanged earlier default follows it.
+	if [ "$(env_get CLOUDY_MEDIA_MEMORY)" = 1536m ]; then env_set CLOUDY_MEDIA_MEMORY 2048m; say "media memory limit 1536m -> 2048m (the new default)"; fi
 	init_dirs
 	pull_images
+	init_volumes
 	init_secrets
 	say "stopping the application (the database keeps running)"
-	compose stop web realtime worker scheduler transfer media office clip ocr edge db-backup 2>/dev/null || true
+	compose stop web realtime worker scheduler transfer media office scanner scanner-ocr clip ocr edge db-backup 2>/dev/null || true
 	run_setup
 	compose up -d --no-build --remove-orphans
 	wait_ready 600
@@ -598,6 +622,48 @@ fetch_verified() { # URL DEST SHA256
 	mv "$2.tmp" "$2"
 }
 
+# Push notifications to the iPhone app, sent directly from this server to Apple (APNs); no relay. Apple delivers
+# them only when signed with a key of the app's publisher (Team ID) for the app's bundle id: an installation without
+# that key keeps the in-app notifications. The key is copied to $DATA_DIR/apns (uid 1000, 0400), read-only in the
+# server containers, never printed, never in a backup; `apns off` removes it.
+cmd_apns() {
+	need_root apns
+	load_env
+	local usage="usage: apns set KEY_FILE KEY_ID TEAM_ID [production|development] | apns off | apns status"
+	local dir="$DATA_DIR/apns"
+	case "${1:-}" in
+		set)
+			local file="${2:-}" kid="${3:-}" team="${4:-}" env="${5:-production}" topic="${CLOUDY_APNS_TOPIC:-hariri.ch.cloudy}" conf
+			[[ "$kid" =~ ^[A-Z0-9]{10}$ ]] && [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || die "$usage (key and team ids: 10 capital letters or digits)"
+			[[ "$env" =~ ^(development|production)$ ]] || die "$usage"
+			[[ "$topic" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] || die "CLOUDY_APNS_TOPIC is not a bundle id"
+			[ -f "$file" ] && [ ! -L "$file" ] || die "$file is not a regular file"
+			[ "$(grep -c -e '-----BEGIN PRIVATE KEY-----' -e '-----END PRIVATE KEY-----' "$file")" = 2 ] || die "$file is not an APNs key (.p8)"
+			[ ! -L "$dir" ] || die "$dir is a symbolic link"
+			install -d -m 0700 -o 1000 -g 1000 "$dir"
+			rm -f "$dir/key.new"
+			install -m 0400 -o 1000 -g 1000 "$file" "$dir/key.new"
+			rm -f "$dir"/AuthKey_*.p8; mv "$dir/key.new" "$dir/AuthKey_$kid.p8"
+			conf="{\"key_file\": \"/run/cloudy-apns/AuthKey_$kid.p8\", \"key_id\": \"$kid\", \"team_id\": \"$team\", \"topic\": \"$topic\", \"environment\": \"$env\"}"
+			compose exec -T web bench --site "$SITE" set-config cloudy_apns "$conf" --parse >/dev/null
+			env_set CLOUDY_PUSH 1
+			compose up -d --no-build worker
+			[ "$(compose exec -T web bench --site "$SITE" execute cloudy_core.push.enabled | tail -n1)" = true ] \
+				|| die "push is still off: check the key file and ids (./cloudy logs worker)"
+			say "push notifications on ($env, topic $topic). Remove your copy of the key: $file" ;;
+		off)
+			compose exec -T web bench --site "$SITE" execute frappe.installer.update_site_config --kwargs "{'key': 'cloudy_apns', 'value': 'None'}" >/dev/null
+			rm -f "$dir"/AuthKey_*.p8 "$dir/key.new"
+			env_set CLOUDY_PUSH 0
+			compose up -d --no-build worker
+			docker network rm cloudy_push >/dev/null 2>&1 || true
+			say "push notifications off; the key was removed (in-app notifications are unchanged)" ;;
+		status)
+			echo "push notifications: $([ "$(compose exec -T web bench --site "$SITE" execute cloudy_core.push.enabled | tail -n1)" = true ] && echo on || echo off)" ;;
+		*) die "$usage" ;;
+	esac
+}
+
 cmd_places() {
 	need_root places
 	load_env
@@ -630,10 +696,11 @@ case "${1:-}" in
 	update) shift; cmd_update "$@" ;;
 	_post-update) shift; cmd_post_update "$@" ;;
 	ml) shift; cmd_ml "$@" ;;
+	apns) shift; cmd_apns "$@" ;;
 	places) cmd_places ;;
 	doctor) cmd_doctor ;;
 	version|--version) cmd_version ;;
 	bench) need_root bench; shift; load_env; compose exec web bench "$@" ;;
-	help|-h|--help|"") sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' ;;
+	help|-h|--help|"") sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' ;;
 	*) die "unknown command '$1' (./cloudy help)" ;;
 esac

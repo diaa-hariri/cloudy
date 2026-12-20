@@ -23,3 +23,7 @@ transfer/bin/
 .DS_Store
 .idea/
 .vscode/
+
+# Push notification keys (Apple APNs): never committed, never in a package
+*.p8
+AuthKey_*

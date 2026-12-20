@@ -45,9 +45,10 @@ jobs:
       - name: Compose file is valid
         run: |
           cd deploy/package
-          printf 'CLOUDY_IMAGE_%s=example/%s:0\n' SERVER s EDGE e TRANSFER t MEDIA m OFFICE o ML l > /tmp/images.env
+          printf 'CLOUDY_IMAGE_%s=example/%s:0\n' SERVER s EDGE e TRANSFER t MEDIA m OFFICE o ML l SCANNER c > /tmp/images.env
           printf 'CLOUDY_PUBLIC_URL=https://x.example\nCLOUDY_DATA_DIR=/srv/x\nCLOUDY_STORAGE_DIR=/srv/x/s\nCLOUDY_BACKUP_DIR=/srv/x/b\nCLOUDY_STORAGE_FS_UUID=00000000-0000-0000-0000-000000000000\n' > /tmp/test.env
           docker compose -f compose.yaml --env-file /tmp/images.env --env-file /tmp/test.env --profile https --profile ml --profile setup config -q
+          docker compose -f compose.yaml -f compose.push.yaml --env-file /tmp/images.env --env-file /tmp/test.env --profile https --profile ml config -q
 
   install:
     name: Fresh installation scenario (amd64)
