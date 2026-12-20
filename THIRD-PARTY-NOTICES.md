@@ -15,17 +15,21 @@ This file summarises the components and the obligations Cloudy follows. It is no
 | `cloudy-server` | `frappe/base` v16.63.1 (Debian) | Frappe Framework v16.63.1, its Python packages (list: `python-packages-vX.Y.Z.txt` in each release), Node.js | Frappe: MIT. Python packages: mostly MIT, BSD, Apache-2.0, PSF; full list in the SBOM. Debian packages: their own licences (GPL, LGPL, MIT...) |
 | `cloudy-edge` | `nginx` 1.30.8 (Alpine) | nginx; the Cloudy web app bundle (Nuxt, Vue, Nuxt UI, Tailwind CSS, MapLibre GL, pdf.js, socket.io client, ThumbHash) | nginx: BSD-2-Clause. Web bundle: MIT, ISC, BSD-3-Clause, Apache-2.0 (pdf.js), Zlib, MPL-2.0 (Lightning CSS, build-time) |
 | `cloudy-transfer` | empty (`scratch`) | Go standard library, tusd v2.10.4, go.n16f.net/thumbhash, golang.org/x/exp, golang.org/x/image | Go and golang.org/x: BSD-3-Clause. tusd: MIT. go.n16f.net/thumbhash: ISC |
-| `cloudy-media` | Alpine 3.22 | libvips 8.16 (+ libheif), FFmpeg 6.1, ExifTool 13.30 | libvips: LGPL-2.1-or-later. libheif: LGPL-3.0. FFmpeg (Alpine build): GPL-2.0-or-later with LGPL parts. ExifTool: Artistic or GPL |
+| `cloudy-media` | Alpine 3.22 | libvips 8.16 (+ libheif), FFmpeg 6.1, ExifTool 13.30; Intel media driver, Mesa Vulkan driver and Vulkan loader (used only when a GPU is passed to the container, which the package does not do) | libvips: LGPL-2.1-or-later. libheif: LGPL-3.0. FFmpeg (Alpine build): GPL-2.0-or-later with LGPL parts. ExifTool: Artistic or GPL. Intel media driver: MIT and BSD-3-Clause. Mesa: MIT. Vulkan loader: Apache-2.0 |
 | `cloudy-office` | Alpine 3.22 | LibreOffice 25.2 (Writer, Calc, Impress), Liberation, DejaVu and Noto fonts | LibreOffice: MPL-2.0. Fonts: SIL OFL-1.1 (Liberation, Noto), Bitstream Vera / public domain (DejaVu) |
+| `cloudy-scanner` | `jbarlow83/ocrmypdf-alpine` (OCRmyPDF's official Alpine image, pinned by digest) | OCRmyPDF, Tesseract OCR with its language data (Arabic added from Alpine), Ghostscript, img2pdf, pikepdf with qpdf, Pillow, Python, other Alpine packages (exact list in the image's SBOM); Cloudy's scanner worker uses only Python's standard library | OCRmyPDF: MPL-2.0. Tesseract and its language data: Apache-2.0. Ghostscript: AGPL-3.0-or-later. img2pdf: LGPL-3.0-or-later. pikepdf: MPL-2.0. qpdf: Apache-2.0. Pillow: MIT-CMU (HPND). Python: PSF-2.0. Alpine packages: their own licences |
 | `cloudy-ml` | Python (Debian) | ONNX Runtime, NumPy, OpenCV headless, tokenizers, Pillow, RapidOCR, pyclipper, Shapely, python-bidi | MIT, BSD-3-Clause, Apache-2.0, HPND; python-bidi: LGPL-3.0 (unmodified library) |
 
 These programs run as separate processes and are used unmodified. Cloudy does not link its own code to the
-GPL components (FFmpeg, ExifTool, MariaDB): they are invoked as separate programs or services.
+GPL components (FFmpeg, ExifTool, MariaDB, Ghostscript): they are invoked as separate programs or services.
+OCRmyPDF and the MPL-2.0 and LGPL libraries of the scanner image are used unmodified, as published in the base
+image; Cloudy's scanner code runs OCRmyPDF as a separate program.
 
 **Source code of the GPL and LGPL components in Cloudy's images.** The images are built from the distribution
 packages named above (exact versions in each image's SBOM). Their corresponding source code is published by
 the distributions: Alpine Linux (`https://gitlab.alpinelinux.org/alpine/aports`, at the package versions listed)
-and Debian (`https://sources.debian.org`), and by the upstream projects. On request to diaa@hariri.ch, the
+and Debian (`https://sources.debian.org`), and by the upstream projects (for the scanner image's base:
+`https://github.com/ocrmypdf/OCRmyPDF`). On request to diaa@hariri.ch, the
 maintainer will also provide the corresponding source of those components for any published image, for at
 least three years after that image's release.
 

@@ -17,7 +17,8 @@ your library size, video share and number of users matter more than anything els
 
 | Profile | Use | CPU | Memory | Notes |
 |---|---|---|---|---|
-| **Basic** | Lens and Drive for a household, photo and document previews | 2 cores | 4 GB (minimum), 8 GB comfortable | All services together use about 600 MB at rest; uploads, thumbnails and previews add up to about 2 GB while working. |
+| **Basic** | Lens, Drive, Basket, Agenda and Tempo for a household, photo and document previews | 2 cores | 4 GB (minimum), 8 GB comfortable | All services together use about 650 MB at rest (the idle scanner services about 25 MB of it); uploads, thumbnails and previews add up to about 2.5 GB while working (media is limited to 2 GB). |
+| **Network scanners** | Integrated scanners (Administration › Scanners) | +1 core while scanning | up to +1.5 GB while scanning | Text recognition of scanned pages runs only during a scan (limit `CLOUDY_SCANNER_OCR_MEMORY`, 2 CPUs); idle otherwise. |
 | **Media-intensive** | Large libraries (100,000+ items), many videos, several users | 4+ cores | 8–16 GB | Raise `CLOUDY_MEDIA_CPUS`/`_MEMORY`, `CLOUDY_WORKER_REPLICAS` and the MariaDB buffer pool (`CLOUDY_DB_BUFFER_POOL`, `CLOUDY_DB_MEMORY`). Video previews are CPU-bound. |
 | **Intelligent features** | Smart search and text recognition (`./cloudy ml enable`) | 4+ cores | +3 GB (12 GB total recommended) | The two workers are limited to 2 GB and 1.5 GB by default. Indexing an existing library takes hours on CPU; new photos are indexed as they arrive. About 1 GB of models. |
 
@@ -32,7 +33,7 @@ Face recognition is not available in this release (no redistributable model; see
   (thumbnail and preview generation too). The reserve is fixed in this release (`CLOUDY_STORAGE_FLOOR_BYTES` can
   only raise the upload threshold). So the smallest useful storage disk is about **32 GB**; size it for your
   library plus about 20 % for previews, plus the reserve.
-- **Application data** (`CLOUDY_DATA_DIR`): container images (about 6 GB, in Docker's directory), the database
+- **Application data** (`CLOUDY_DATA_DIR`): container images (about 7 GB, in Docker's directory), the database
   (a few hundred MB for tens of thousands of items) and, if enabled, models (1 GB) and map tiles.
 - **Backups** (`CLOUDY_BACKUP_DIR`): hourly database dumps (compressed, kept 48 hours) and daily ones (14 days),
   plus any snapshots you make. Put it on a different disk, and copy it to another machine.
@@ -44,5 +45,7 @@ Face recognition is not available in this release (no redistributable model; see
   reverse proxy). The mobile apps will require HTTPS.
 - Cloudy's containers use a private `/24` (default `10.247.71.0/24`, `CLOUDY_SUBNET`); choose another if that
   range is used on your network.
-- Outgoing internet access is needed only to download images, optional models and place names. Cloudy sends no
-  telemetry.
+- Outgoing internet access is needed only to download images, optional models and place names, and, if you set
+  up push notifications, by the background worker to reach Apple's push service. Cloudy sends no telemetry.
+- Integrated scanners: the `scanner` service reaches scanners on your local network through Docker's outbound
+  NAT (the scanners must be reachable from the Docker host); nothing is published.

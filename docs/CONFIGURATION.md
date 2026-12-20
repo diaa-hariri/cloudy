@@ -2,8 +2,9 @@
 
 Server settings are in `.env` in the installation directory (template: `.env.example`, documented line by
 line). After editing `.env`, apply the change with `sudo ./cloudy install` (it never deletes data).
-Application settings (registration policy, quotas, sharing, session lengths, password rules, audit retention)
-are changed by an administrator in the web app under **Administration → Settings**.
+Application settings (registration policy, quotas, sharing, session lengths, password rules, audit retention,
+which apps are available, integrated scanners) are changed by an administrator in the web app under
+**Administration**.
 
 ## Main settings
 
@@ -11,7 +12,7 @@ are changed by an administrator in the web app under **Administration → Settin
 |---|---|---|
 | `CLOUDY_PUBLIC_URL` | asked | Address of the server, used in links and by the apps. No path. |
 | `CLOUDY_HTTPS` | `caddy` | `caddy`, `proxy` or `none`: see [HTTPS.md](HTTPS.md). |
-| `CLOUDY_DATA_DIR` | `/srv/cloudy` | Database (`database/`), application data (`sites/`), Valkey, models, Caddy. |
+| `CLOUDY_DATA_DIR` | `/srv/cloudy` | Database (`database/`), application data (`sites/`), Valkey, models, Caddy, the optional push key (`apns/`). |
 | `CLOUDY_STORAGE_DIR` | `$CLOUDY_DATA_DIR/storage` | Photos and files (ext4). |
 | `CLOUDY_BACKUP_DIR` | `$CLOUDY_DATA_DIR/backups` | Database dumps and snapshots. |
 | `CLOUDY_TIMEZONE` | asked | Time zone of the server and the application. |
@@ -35,8 +36,48 @@ run `sudo ./cloudy install`. The storage marker is updated for the new filesyste
 | Smart search and text in photos | `sudo ./cloudy ml enable` | Downloads about 1 GB of Apache-2.0 models from their publishers (checksums verified), starts two workers, indexes in the background. `ml disable` stops them. |
 | Offline place names | `sudo ./cloudy places` | GeoNames data (CC BY 4.0), about 30 MB. |
 | Detailed world map | manual | Lens shows a basic world map out of the box. Detailed OpenStreetMap tiles (several GB) can be placed in `$CLOUDY_DATA_DIR/maps`; documentation will follow. |
+| Integrated network scanners | Administration › Scanners | See below. The services are always installed and idle until enabled. |
+| Push notifications (iPhone) | `sudo ./cloudy apns set ...` | See below. Off by default. |
 | Face recognition | not available | No model with redistribution rights is shipped in this release. |
 | E-mail | not available | Invitation, activation and recovery links are shown to administrators. |
+
+## Integrated network scanners
+
+Network scanners and multifunction printers that speak **eSCL** (AirScan) can send their document feeder straight
+into a person's Drive as a searchable PDF. Two services do the work: `scanner` (talks to the scanners and to
+Cloudy) and `scanner-ocr` (text recognition with OCRmyPDF and Tesseract, with **no network at all**). They are
+started with Cloudy and stay idle (a heartbeat every 30 seconds, no network search, about 25 MB of memory) until an
+administrator turns the integration on in **Administration › Scanners**, where scanners are found on a network
+you name, added, paused and removed. Each scanner gets a credential that can only upload into its destination.
+
+- A scan starts only when paper is put into a feeder that was seen empty; copying, printing, faxing and the glass
+  are never touched.
+- The `scanner` service reaches your local network through Docker's outbound NAT (network `scanner`); nothing is
+  published and no host network or Docker socket is used. If your scanners are on a network the Docker host cannot
+  reach, the integration cannot see them.
+- Pages wait in the `cloudy_scanner-spool` volume until the PDF is verified in Drive. While scanning, text
+  recognition uses up to `CLOUDY_SCANNER_OCR_MEMORY` (1536m) and `CLOUDY_SCANNER_OCR_CPUS` (2).
+- Nothing is sent to an external service: recognition runs in `scanner-ocr` on your server.
+
+## Push notifications (iPhone)
+
+Cloudy can send lock-screen notifications to the iPhone app directly to Apple's push service (APNs), without any
+relay. Apple delivers them only when they are signed with a key of the app's publisher for the app's bundle
+identifier, so **only installations that hold the publisher's key can use them**; every other installation keeps
+the notifications inside the app, which work as before. Notifications name the kind of event only (no names, file
+names or pictures leave the server).
+
+```bash
+sudo ./cloudy apns set AuthKey_ABCDE12345.p8 ABCDE12345 TEAMID1234 production   # key file, key id, team id
+sudo ./cloudy apns status
+sudo ./cloudy apns off        # removes the setting and the key
+```
+
+The key is copied to `$CLOUDY_DATA_DIR/apns` (readable only by the server containers' user, mounted read-only,
+never printed, not part of backups: run `apns set` again after a restore on a new machine). The topic is the App
+Store app's bundle identifier `hariri.ch.cloudy`; set `CLOUDY_APNS_TOPIC` in the environment of `./cloudy apns
+set` for another build of the app. While push is on, `compose.push.yaml` gives the background worker an outbound
+route to Apple; otherwise the application has no route to the internet. No key is shipped with Cloudy.
 
 ## Accounts and registration
 

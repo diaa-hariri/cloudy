@@ -3,6 +3,33 @@
 All notable changes to Cloudy Server. Versions follow [Semantic Versioning](https://semver.org); during the
 0.x preview a minor version may contain breaking changes, always stated here and in the release notes.
 
+## [1.1.0] - 2026-12-20
+
+First release after the 0.1 preview. Update from 0.1.0 or 0.1.1 with `./cloudy update`; see
+[docs/releases/v1.1.0.md](docs/releases/v1.1.0.md).
+
+### Added
+- Basket (shared shopping lists), Agenda (household appointments) and Tempo (reminders and due dates), with
+  application switches for administrators.
+- Smart Scan: appointments, reminders and readable file names proposed from scanned documents, read on the
+  iPhone or on the server (no external service).
+- Integrated eSCL network scanners (Administration › Scanners): new `scanner` and `scanner-ocr` services and
+  `cloudy-scanner` image (OCRmyPDF, Tesseract), idle until enabled; spool volume `cloudy_scanner-spool`.
+- Shared recipient picker for Drive, Lens album and Partner Sharing.
+- Lens: album sync and backup options for the iPhone app, server-side library organisation, Memories, Undo.
+- Drive: original modification and creation times; one My Drive per person (database constraint).
+- Storage page with real available space per person; server details for administrators.
+- Optional push notifications to the iPhone app (`./cloudy apns set | off | status`, `compose.push.yaml`), off by
+  default; no key shipped.
+
+### Changed
+- The server image contains six apps; setup installs missing apps before the migrations.
+- Media memory limit 2048m by default (an unchanged 1536m in `.env` is raised by the update).
+- Publication guard: `.p8` and `AuthKey_*` files are refused.
+
+### Known limitations
+- Face recognition is not part of the package (no redistributable model).
+
 ## [0.1.1] - 2026-12-09
 
 Security maintenance release. Everyone running 0.1.0 should update. No application or database change.
@@ -51,4 +78,6 @@ First public release (preview).
 - Storage must be on ext4; a fixed reserve of max(20 GiB, 5 %) is kept free.
 - amd64 only; native mobile apps not released yet.
 
+[1.1.0]: https://github.com/diaa-hariri/cloudy/releases/tag/v1.1.0
+[0.1.1]: https://github.com/diaa-hariri/cloudy/releases/tag/v0.1.1
 [0.1.0]: https://github.com/diaa-hariri/cloudy/releases/tag/v0.1.0
