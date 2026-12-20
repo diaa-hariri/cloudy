@@ -39,7 +39,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 SPOOL = os.environ.get("CLOUDY_SCANNER_SPOOL", "/spool")
 CORE = os.environ.get("CLOUDY_CORE_URL", "http://bench:8000")
 CORE_HOST = os.environ.get("CLOUDY_CORE_HOST", "cloudy.localhost")
@@ -186,7 +186,21 @@ def private_host(address: str) -> bool:
         ip = ipaddress.ip_address(info[4][0])
         if not (ip.is_private or ip.is_link_local) or ip.is_loopback or ip.is_multicast:
             return False
+        if any(ip in net for net in METADATA_NETS):  # cloud instance metadata (IPv4 link-local, AWS's IPv6 endpoint)
+            return False
     return bool(infos)
+
+
+METADATA_NETS = (ipaddress.ip_network("169.254.0.0/16"), ipaddress.ip_network("fd00:ec2::254/128"))
+
+
+class SameHostRedirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to the same host (a scanner moving http to https); anything else is refused."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).hostname != urllib.parse.urlsplit(req.full_url).hostname:
+            raise RuntimeError("the scanner pointed elsewhere")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 class PinMismatch(Exception):
@@ -231,10 +245,10 @@ def escl(address: str, method: str, path: str, data: bytes | None = None, timeou
     if data is not None:
         req.add_header("Content-Type", "text/xml")
     if url.startswith("https"):
-        return urllib.request.build_opener(_pinned_handler(pin, record)).open(
+        return urllib.request.build_opener(_pinned_handler(pin, record), SameHostRedirects).open(
             req, timeout=timeout
         )
-    return urllib.request.urlopen(req, timeout=timeout)
+    return urllib.request.build_opener(SameHostRedirects).open(req, timeout=timeout)
 
 
 def parse_xml(raw: bytes) -> ET.Element:
