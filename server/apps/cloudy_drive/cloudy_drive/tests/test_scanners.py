@@ -51,7 +51,8 @@ class TestScanners(test_storage.StorageCase):
 	def test_addresses_and_networks_must_be_private_and_small(self):
 		self.assertEqual(scanners.clean_address("192.168.1.20"), "http://192.168.1.20")
 		self.assertEqual(scanners.clean_address("https://scanner.lan:8443/"), "https://scanner.lan:8443")
-		for bad in ("8.8.8.8", "127.0.0.1", "http://[::1]", "ftp://10.0.0.1", "localhost", "10.0.0.1:99999"):
+		for bad in ("8.8.8.8", "127.0.0.1", "http://[::1]", "ftp://10.0.0.1", "localhost", "10.0.0.1:99999",
+			"169.254.169.254", "http://169.254.1.20", "http://[fd00:ec2::254]"):
 			with self.assertRaises(ApiError, msg=bad):
 				scanners.clean_address(bad)
 		self.assertEqual(scanners.clean_network("192.168.1.7/24"), "192.168.1.0/24")
