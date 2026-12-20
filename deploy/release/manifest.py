@@ -45,7 +45,8 @@ manifest = {
 	"package": {"file": pkg, "sha256": sha256(os.path.join(dist, pkg))},
 	"components": {
 		"frappe": {"version": server_release["frappe"], "commit": server_release["frappe_commit"]},
-		"cloudy_apps": ["cloudy_core", "cloudy_lens", "cloudy_drive"],
+		"cloudy_apps": ["cloudy_core", "cloudy_lens", "cloudy_drive", "cloudy_basket", "cloudy_agenda", "cloudy_tempo"],
+			"scanner": "OCRmyPDF Alpine base image (OCRmyPDF, Tesseract, Ghostscript), integrated network scanners",
 		"mariadb": "11.8.9", "valkey": "9.1.4", "nginx": "1.30.8", "caddy": "2.11.9 (optional HTTPS)",
 		"python_packages": f"python-packages-v{version}.txt",
 	},
@@ -53,10 +54,11 @@ manifest = {
 		"api": "v1 (/api/cloudy/v1, discovery at /.well-known/cloudy)",
 		"upgrade_from": open(os.path.join(root, "deploy/package/UPGRADE-FROM")).read().strip(),
 		"downgrade": "not supported (database migrations are not reversible; restore a backup)",
-		"mobile_apps": "native apps in development; they target API v1 and read the server version from discovery",
+		"mobile_apps": "the iPhone app targets API v1 and reads the server version and features from discovery",
 	},
 	"not_included": [
-		"face-recognition model weights (InsightFace buffalo_l: non-commercial research licence)",
+		"face recognition (not part of the package; InsightFace buffalo_l weights carry a non-commercial research licence)",
+		"push notification keys (Apple APNs; an installation sets its own with ./cloudy apns set)",
 		"smart-search and OCR model weights (downloaded from their publishers by ./cloudy ml enable, Apache-2.0)",
 		"map tiles and place-name data (optional downloads)",
 	],

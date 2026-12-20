@@ -16,7 +16,7 @@ FORBIDDEN_PATHS = [
 	r"^ios/", r"^android/", r"^docs/(native|study|revision-1|review|implementation)/", r"^exports/", r"^site/",
 	r"^deploy/dev/", r"^deploy/proposals/", r"^tools/import/", r"^tests/(native|perf|https|browser|site)/",
 	r"(^|/)CLAUDE\.md$", r"(^|/)AGENTS\.md$", r"(^|/)\.claude/", r"(^|/)\.env$", r"(^|/)secrets/", r"(^|/)state/",
-	r"\.(pem|key|p12|pfx|mobileprovision|cer|crt|jks|keystore|sql|sql\.gz|dump|sqlite3?|db)$",
+	r"\.(pem|key|p8|p12|pfx|mobileprovision|cer|crt|jks|keystore|sql|sql\.gz|dump|sqlite3?|db)$", r"(^|/)AuthKey_[^/]*$",
 	r"(^|/)id_(rsa|ed25519|ecdsa)", r"accounts\.txt$", r"(^|/)node_modules/", r"(^|/)__pycache__/",
 	r"(^|/)\.DS_Store$", r"\.(log|bak|orig|swp)$",
 ]
@@ -40,8 +40,9 @@ PRIVATE_PATTERNS = {
 	"hosting credentials": r"(?i)hostinger",
 	"demo credentials": r"(?i)appreview@|integration2?@demo|accounts\.txt",
 }
-# The only personal references that may appear: the public website, demo address, official contact, repository.
-ALLOWED_HARIRI = re.compile(r"(demo\.)?cloudy\.hariri\.ch|diaa@hariri\.ch|github\.com/diaa-hariri|ghcr\.io/diaa-hariri|diaa-hariri/cloudy|ch\.hariri\.cloudy")
+# The only personal references that may appear: the public website, demo address, official contact, repository,
+# and the iPhone app's public bundle identifier (the default push notification topic).
+ALLOWED_HARIRI = re.compile(r"(demo\.)?cloudy\.hariri\.ch|diaa@hariri\.ch|github\.com/diaa-hariri|ghcr\.io/diaa-hariri|diaa-hariri/cloudy|ch\.hariri\.cloudy|\bhariri\.ch\.cloudy\b")
 MAX_BYTES = 5 * 1024 * 1024
 # Reviewed exceptions (synthetic test values): "path<TAB>rule<TAB>sha256 of the stripped line". A changed line
 # no longer matches its entry and is reported again.

@@ -38,3 +38,5 @@ web/i18n/locales/fr.json	home network	75f0e8415388ea106d1e7eccdfeaeb3c760b1ab63b
 web/i18n/locales/fr.json	home network	799b38c0c705f21890147534df4b24c97661889cddeb86b59bdaa44baefd56fa
 # Reviewed 2026-12-20 (1.1.0): the wrong-password check of a unit test (literal "wrong-password").
 server/apps/cloudy_core/cloudy_core/tests/test_admin_policy.py	password assignment	f5296b2b0feeeddca391ca458623af4f693025e98660bb2991fe10ec40295fad
+# Reviewed 2026-12-20 (1.1.0): `./cloudy apns set` checks that the given file is a PEM key (marker lines, no key).
+deploy/package/cloudy	private key block	37a98c8a3792429d297044e8ef6347485db096ffce81b72124783c7e5bbc80f3
