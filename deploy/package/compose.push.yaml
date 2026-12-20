@@ -1,0 +1,10 @@
+# Cloudy Server: push notifications (optional). ./cloudy adds this file to compose.yaml while push is set up
+# (./cloudy apns set; CLOUDY_PUSH=1 in .env). It gives the background worker, which sends the notifications, an
+# outbound route to Apple's push service; every other Cloudy service keeps no route to the internet.
+services:
+  worker:
+    networks: [backend, workers, push]
+
+networks:
+  push:
+    ipam: { config: [{ subnet: "${CLOUDY_SUBNET:-10.247.71}.96/28", gateway: "${CLOUDY_SUBNET:-10.247.71}.97" }] }

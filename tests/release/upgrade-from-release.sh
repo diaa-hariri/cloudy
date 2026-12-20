@@ -69,7 +69,7 @@ export CLOUDY_SKIP_PULL=1   # from here on, every ./cloudy call uses the candida
 python3 -I "$T/persistence.py" check "$OUT/accounts" "$OUT/persist.json"
 python3 -I "$T/verify_install.py" "$OUT/accounts"
 # Every running Cloudy container uses the candidate images.
-for svc in web edge transfer media office; do
+for svc in web edge transfer media office scanner scanner-ocr; do
 	id="$(dc ps -q "$svc")"; img="$(docker inspect -f '{{.Config.Image}}' "$id")"
 	[[ "$img" == *":$VERSION" ]] || { echo "$svc still runs $img"; exit 1; }
 done

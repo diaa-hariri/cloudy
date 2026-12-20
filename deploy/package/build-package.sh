@@ -3,14 +3,14 @@
 #
 #   deploy/package/build-package.sh VERSION IMAGES_ENV OUTPUT_DIR
 #
-# IMAGES_ENV lists CLOUDY_IMAGE_SERVER, _EDGE, _TRANSFER, _MEDIA, _OFFICE and _ML. Releases pin each image by
+# IMAGES_ENV lists CLOUDY_IMAGE_SERVER, _EDGE, _TRANSFER, _MEDIA, _OFFICE, _ML and _SCANNER. Releases pin each image by
 # digest (ghcr.io/diaa-hariri/cloudy-server:0.1.0@sha256:...); CI uses local tags. The archive is
 # reproducible: sorted entries, fixed owner and modification time (the release commit's date).
 set -euo pipefail
 VERSION="${1:?version}"; IMAGES="${2:?images.env}"; OUT="${3:?output dir}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "invalid version $VERSION" >&2; exit 1; }
-for k in SERVER EDGE TRANSFER MEDIA OFFICE ML; do
+for k in SERVER EDGE TRANSFER MEDIA OFFICE ML SCANNER; do
 	grep -q "^CLOUDY_IMAGE_$k=." "$IMAGES" || { echo "$IMAGES: CLOUDY_IMAGE_$k missing" >&2; exit 1; }
 done
 
@@ -18,7 +18,7 @@ stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
 p="$stage/cloudy-server"
 install -d "$p/lib"
 P="$ROOT/deploy/package"
-install -m 0644 "$P/compose.yaml" "$P/.env.example" "$P/README.md" "$p/"
+install -m 0644 "$P/compose.yaml" "$P/compose.push.yaml" "$P/.env.example" "$P/README.md" "$p/"
 install -m 0755 "$P/cloudy" "$P/install.sh" "$P/update.sh" "$P/backup.sh" "$P/restore.sh" "$p/"
 install -m 0644 "$P/lib/models.lock" "$p/lib/"
 install -m 0644 "$ROOT/deploy/backup/db_backup.sh" "$ROOT/tools/geo/build_places.py" "$ROOT/tools/faces/clip_split.py" "$p/lib/"
