@@ -1209,6 +1209,76 @@
         "offConfirmTitle": "Désactiver l’intégration des scanners ?",
         "offConfirmBody": "Tous les scanners cessent de numériser et les recherches s’arrêtent. Les scanners gardent leurs réglages, et les numérisations pas encore classées attendent sa réactivation.",
         "offConfirm": "Désactiver"
+      },
+      "duplex": {
+        "label": "Numérisation recto-verso manuelle",
+        "help": "Avec la feuille recto-verso au-dessus, Cloudy numérise les rectos, attend que vous retourniez et réinsériez les feuilles, puis classe un seul PDF avec toutes les pages dans l’ordre. La séparation est désactivée pour ce document uniquement.",
+        "sheet": "Feuille recto-verso (PDF A4)",
+        "calibrationSheet": "Pages de calibrage (PDF, à imprimer en recto-verso)",
+        "step1": "Placez la feuille recto-verso au-dessus du document et insérez le tout dans le chargeur.",
+        "step2": "Lorsque le scanner a terminé, reprenez les feuilles, retournez la pile et réinsérez-la, sans la feuille recto-verso.",
+        "step3": "Cloudy assemble les rectos et les versos en un seul PDF dans le dossier du scanner.",
+        "orderLabel": "Ordre du second passage",
+        "orderHelp": "Mesuré en numérisant les pages de calibrage.",
+        "order": {
+          "reversed": "Dernière feuille en premier",
+          "same": "Première feuille en premier"
+        },
+        "rotationLabel": "Sens du second passage",
+        "rotation": {
+          "0": "À l’endroit",
+          "180": "À l’envers"
+        },
+        "waitLabel": "Attente du verso",
+        "seconds": "{n} secondes",
+        "short": "Recto-verso",
+        "ready": "Prêt (feuille recto-verso)",
+        "nativeYes": "Ce scanner annonce le recto-verso automatique (pas encore utilisé par Cloudy).",
+        "nativeNo": "Ce scanner numérise une seule face à la fois.",
+        "state": {
+          "waiting": "En attente du verso : {pages} recto(s), encore {seconds} s",
+          "waitingShort": "En attente du verso",
+          "scanning_back": "Numérisation du verso",
+          "validating": "Vérification du verso",
+          "merging": "Assemblage du document",
+          "completed": "Numérisation recto-verso terminée ({pages} pages)",
+          "calibrated": "Calibrage mesuré",
+          "recovery": "Recto-verso à vérifier",
+          "filed": "Classé en documents séparés",
+          "discarded": "Supprimé"
+        },
+        "reason": {
+          "expired": "Le verso n’est pas arrivé à temps.",
+          "page_count": "Les deux passages n’ont pas le même nombre de pages.",
+          "control_sheet": "Une feuille de contrôle a été trouvée à un endroit inattendu.",
+          "unreadable": "Une page n’a pas pu être lue avec certitude.",
+          "same_side": "Les mêmes faces semblent avoir été numérisées deux fois.",
+          "settings_changed": "Les réglages du scanner ont changé pendant la numérisation.",
+          "back_incomplete": "Le second passage s’est arrêté avant la fin (bourrage ou interruption).",
+          "sheet_position": "La feuille recto-verso n’était pas la première page.",
+          "sheet_only": "Seule la feuille recto-verso a été numérisée.",
+          "held": "Le document assemblé n’a pas pu être classé.",
+          "calibration_invalid": "Les pages de calibrage n’étaient pas dans l’ordre attendu."
+        },
+        "keptBody": "Toutes les pages sont conservées : {front} du premier passage et {back} du second. Rien n’a été classé.",
+        "waitingBody": "Les rectos sont conservés jusqu’à la numérisation du verso. S’il ne viendra pas, décidez ici.",
+        "fileBoth": "Classer chaque passage séparément",
+        "fileFront": "Classer les rectos seuls",
+        "merge": "Assembler quand même",
+        "discard": "Supprimer",
+        "discardTitle": "Supprimer cette numérisation recto-verso ?",
+        "discardBody": "Les {pages} pages numérisées seront supprimées de la file du scanner. Rien n’est encore dans Drive. Cette action est irréversible.",
+        "done": {
+          "file": "Classé en documents séparés",
+          "merge": "Document assemblé",
+          "discard": "Numérisation supprimée"
+        },
+        "notDone": "Plus possible : la numérisation a changé. La liste a été actualisée.",
+        "calibrationResult": "Calibrage : le verso arrive {order}, {rotation}.",
+        "calibrationMatches": "Les réglages correspondent déjà.",
+        "calibrationFailed": "Échec du calibrage : insérez les six pages de calibrage dans l’ordre et recommencez.",
+        "apply": "Appliquer",
+        "applied": "Calibrage appliqué"
       }
     },
     "agenda": {

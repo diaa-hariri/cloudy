@@ -17,6 +17,12 @@ state machine, journal and retries, with the configuration read from Cloudy Core
   detector; positively identified separator pages divide it into documents, each a scan of its own (OCR, upload,
   verification and Drive's naming as any scan). Any doubt files the whole feed as one PDF, as without the setting.
   The feed's pages stay in the spool until every document is verified.
+- Manual duplex (D-202, per scanner, off by default): a feed that starts with the duplex control sheet opens a
+  duplex session (journal table `duplex`). The next feed of that scanner, started within the waiting period after
+  the first pass completed, is its second pass: with the same number of pages, no control sheet and not the same
+  sides again, the two passes are interleaved (the scanner's calibrated order and turn) into one document, which
+  then follows the ordinary path (OCR, upload, verification, Drive's naming). Anything else keeps every page and
+  waits for an administrator (recovery). Separation is off inside a session; nothing changes the scanner's setting.
 """
 
 from __future__ import annotations
@@ -43,7 +49,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 SPOOL = os.environ.get("CLOUDY_SCANNER_SPOOL", "/spool")
 CORE = os.environ.get("CLOUDY_CORE_URL", "http://bench:8000")
 CORE_HOST = os.environ.get("CLOUDY_CORE_HOST", "cloudy.localhost")
@@ -54,6 +60,11 @@ SETTLE_SECONDS = float(os.environ.get("CLOUDY_SCANNER_SETTLE_SECONDS", "6"))
 KEEP_VERIFIED_DAYS = 7
 KEEP_INCOMPLETE_DAYS = 14
 SEPARATION_TIMEOUT = 20 * 60  # the detector's answer is awaited this long, then the feed is filed whole
+DUPLEX_WAIT = 120  # seconds after the first pass completed for the second pass to start (the scanner may say)
+# A second-pass page is the same side scanned again when it matches one first-pass page this closely and clearly
+# better than any other (pages of one template resemble each other alike and are not judged), or, with a single
+# first-pass page, at least SAME_SIDE_ALONE (measured: tests/scanner/image/test_duplex.py).
+SAME_SIDE, SAME_SIDE_MARGIN, SAME_SIDE_ALONE = 0.92, 0.05, 0.92
 CHUNK = 8 << 20
 ESCL_NS = {
     "pwg": "http://www.pwg.org/schemas/2010/12/sm",
@@ -164,6 +175,19 @@ def db() -> sqlite3.Connection:
                           ("parts", "integer"), ("separation", "text")):  # fmt: skip
             if col not in have:
                 c.execute(f"alter table scans add column {col} {decl}")
+        # Manual duplex (D-202): whether the scanner did manual duplex when the feed was scanned, when the feed
+        # completed (epoch), the duplex session a feed belongs to, the assembled document's pages to turn (JSON)
+        # and the scanner's settings fingerprint it must still match when it is filed.
+        for col, decl in (("duplex", "integer default 0"), ("scanned_at", "real"), ("session", "text"),
+                          ("rotate", "text"), ("cfg", "text")):  # fmt: skip
+            if col not in have:
+                c.execute(f"alter table scans add column {col} {decl}")
+        c.execute(
+            """create table if not exists duplex (
+                id text primary key, scanner text not null, state text not null, front_pages integer not null,
+                deadline real not null, back text, doc text, cfg text, order_ text not null, rotation integer not null,
+                reason text, result text, created_at text not null, updated_at text not null)"""
+        )
         _local.db = c
     return c
 
@@ -362,6 +386,7 @@ def check_identity(c: dict, st: dict) -> bool:
         st["identity"] = "mismatch: another device answers at this address"
         return False
     st["identity"] = "verified"
+    st["adf_duplex"] = caps["duplex"]  # native duplex as the device advertises it (D-202: reported, not used)
     return True
 
 
@@ -385,8 +410,8 @@ def scan_feeder(c: dict, st: dict, reason: str) -> dict:
     name = started.strftime("Scan %Y-%m-%d %H-%M-%S.pdf")
     os.makedirs(sdir(sid), mode=0o700)
     db().execute(
-        "insert into scans (id, scanner, created_at, name, status, updated_at, separate) values (?,?,?,?,?,?,?)",
-        (sid, c["id"], now(), name, "scanning", now(), 1 if c.get("separation") else 0),
+        "insert into scans (id, scanner, created_at, name, status, updated_at, separate, duplex) values (?,?,?,?,?,?,?,?)",
+        (sid, c["id"], now(), name, "scanning", now(), 1 if c.get("separation") else 0, 1 if c.get("duplex") else 0),
     )
     st["scanning"] = sid
     log(f"scanner {c['id'][:8]}: scan {sid} starting ({reason})")
@@ -453,7 +478,7 @@ def scan_feeder(c: dict, st: dict, reason: str) -> dict:
                 )
             state = js.get("state") or "unknown"
             if state == "Completed" and pages > 0:
-                setv(sid, status="scanned")
+                setv(sid, status="scanned", scanned_at=time.time())
                 log(f"scanner {c['id'][:8]}: scan {sid} complete, {pages} page(s)")
                 try:
                     escl(address, "DELETE", job, timeout=10, pin=pin).close()
@@ -580,13 +605,10 @@ def ocr_request(r: sqlite3.Row, c: dict) -> None:
                 shutil.copyfile(os.path.join(sdir(r["id"]), p), os.path.join(work, p))
         tmp = os.path.join(work, ".request.json")
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(
-                {
-                    "resolution": int(c.get("resolution", 300)),
-                    "languages": c.get("ocr_languages", "eng"),
-                },
-                f,
-            )
+            req = {"resolution": int(c.get("resolution", 300)), "languages": c.get("ocr_languages", "eng")}
+            if r["rotate"]:
+                req["rotate"] = json.loads(r["rotate"])  # pages of an assembled duplex document to turn (D-202)
+            json.dump(req, f)
         os.replace(tmp, os.path.join(work, "request.json"))
     setv(r["id"], next_try=time.time() + 5)  # look again shortly
 
@@ -641,7 +663,9 @@ def _outcome(sid: str, outcome: str, **kw) -> str:
 def file_whole(r: sqlite3.Row, outcome: str, reason: str) -> None:
     """The feed as one document, exactly as without separation (same pages, same name)."""
     shutil.rmtree(os.path.join(SPOOL, "separate", r["id"]), ignore_errors=True)
-    setv(r["id"], status="scanned", separate=0, next_try=0, separation=_outcome(r["id"], outcome, pages=r["pages"]))
+    shown = r["separate"] or outcome == "manual"  # a duplex-only scanner shows no separation outcome
+    setv(r["id"], status="scanned", separate=0, duplex=0, next_try=0,
+         separation=_outcome(r["id"], outcome, pages=r["pages"]) if shown else r["separation"])  # fmt: skip
     log(f"scan {r['id']}: filed as one document ({outcome}: {reason})")
 
 
@@ -649,6 +673,9 @@ def separate_request(r: sqlite3.Row, c: dict) -> None:
     """A finished feed to the detector: its pages' fingerprints first (manifest.json), then a copy for the OCR
     service (spool/separate/<id>/)."""
     sid = r["id"]
+    if r["duplex"] and _earlier_undecided(r):
+        setv(sid, next_try=time.time() + 2)  # a duplex scanner's feeds are decided one after the other
+        return
     pages = _pages(sid)
     manifest = os.path.join(sdir(sid), "manifest.json")
     if not os.path.exists(manifest):
@@ -664,9 +691,16 @@ def separate_request(r: sqlite3.Row, c: dict) -> None:
         os.makedirs(work, mode=0o700)
         for p in pages:
             shutil.copyfile(os.path.join(sdir(sid), p), os.path.join(work, p))
+        req = {"v": 2, "resolution": int(c.get("resolution", 300))}
+        if r["duplex"]:
+            req.update(v=3, duplex=True, thumbs=True)
+            s = _waiting_for(r)
+            if s is not None:  # a possible second pass: compared with the first pass's pages
+                shutil.copyfile(os.path.join(sdir(s["id"]), "fronts.json"), os.path.join(work, "fronts.json"))
+                req["compare"] = "fronts.json"
         tmp = os.path.join(work, ".request.json")
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"v": 2, "resolution": int(c.get("resolution", 300))}, f)
+            json.dump(req, f)
         os.replace(tmp, os.path.join(work, "request.json"))
     setv(sid, status="separating", next_try=time.time() + 2)
 
@@ -701,7 +735,19 @@ def separate_result(r: sqlite3.Row) -> None:
         return
     found = res.get("pages") if res.get("ok") else None
     if not isinstance(found, list) or [x.get("page") for x in found] != pages:
+        if r["duplex"] and (_waiting_for(r) is not None):
+            # A possible second pass that could not be read: never filed alone, kept with its session.
+            shutil.rmtree(work, ignore_errors=True)
+            return duplex_back(r, None, manifest, pages)
         return file_whole(r, "failed", str(res.get("error") or "the detector's answer does not cover the feed")[:120])
+    if r["duplex"]:
+        shutil.rmtree(work, ignore_errors=True)
+        if _waiting_for(r) is not None:
+            return duplex_back(r, found, manifest, pages)
+        if any(x.get("class") == "duplex" for x in found):
+            return duplex_front(r, found, manifest, pages)
+        if not r["separate"]:
+            return file_whole(r, "none", "no duplex sheet")
     outcome, parts = plan_parts([x.get("class") for x in found])
     separators = sum(1 for x in found if x.get("class") == "separator")
     if outcome in ("none", "unclear", "failed"):
@@ -758,6 +804,402 @@ def finish_split() -> None:
             setv(r["id"], status="split-verified", verified_at=max(k["verified_at"] or now() for k in kids))
 
 
+# --- manual duplex (D-202) -------------------------------------------------------------------------------------
+# A session is a row of `duplex`, keyed by its first pass's feed id. States: waiting (for the second pass), merging
+# (the assembled document is being filed), completed, recovery (every page kept; an administrator decides), filed
+# (each pass filed as its own document), discarded (by an administrator). Feeds: the first pass is `duplex-front`
+# and the second `duplex-back` until the session ends (`duplex-done`, then the usual retention).
+
+DUPLEX_REASONS = (
+    "expired", "page_count", "control_sheet", "unreadable", "same_side", "settings_changed", "back_incomplete",
+    "sheet_position", "sheet_only", "held", "calibration_invalid",
+)  # fmt: skip
+
+
+def _epoch(iso: str) -> float:
+    return dt.datetime.fromisoformat(iso).timestamp()
+
+
+def _earlier_undecided(r: sqlite3.Row) -> bool:
+    """An earlier feed of the same scanner still waits for its detector answer (decisions keep feed order)."""
+    return bool(
+        db().execute(
+            "select 1 from scans where scanner=? and parent is null and (separate=1 or duplex=1)"
+            " and status in ('scanned','separating') and (created_at < ? or (created_at = ? and id < ?)) limit 1",
+            (r["scanner"], r["created_at"], r["created_at"], r["id"]),
+        ).fetchone()
+    )
+
+
+def _waiting_for(r: sqlite3.Row):
+    """The scanner's waiting session for which this feed is the second pass (it started in time), or None."""
+    s = db().execute(
+        "select * from duplex where scanner=? and state='waiting' and id < ? order by id desc limit 1",
+        (r["scanner"], r["id"]),
+    ).fetchone()
+    if s is None or _epoch(r["created_at"]) > s["deadline"] + SETTLE_SECONDS:
+        return None
+    return s
+
+
+def _session(sid: str, **kw) -> None:
+    kw["updated_at"] = now()
+    db().execute(f"update duplex set {', '.join(f'{k}=?' for k in kw)} where id=?", (*kw.values(), sid))
+
+
+def _manifest(sid: str) -> list[dict]:
+    with open(os.path.join(sdir(sid), "manifest.json"), encoding="utf-8") as f:
+        return json.load(f)["pages"]
+
+
+def duplex_front(r: sqlite3.Row, found: list[dict], manifest: list[dict], pages: list[str]) -> None:
+    """A feed with the duplex sheet: a waiting session when the sheet is its first page and every other page is a
+    document page; otherwise a session in recovery (nothing guessed, nothing filed)."""
+    classes = [x.get("class") for x in found]
+    sid = r["id"]
+    with LOCK:
+        c = CONFIG["scanners"].get(r["scanner"]) or {}
+    fronts = [x for x in found[1:]]
+    valid = classes[0] == "duplex" and len(classes) > 1 and all(k == "document" for k in classes[1:])
+    reason = None
+    if not valid:
+        reason = "unreadable" if "uncertain" in classes else (
+            "sheet_only" if len(classes) == 1
+            else "control_sheet" if "separator" in classes or classes.count("duplex") > 1
+            else "sheet_position")  # fmt: skip
+    if valid:
+        tmp = os.path.join(sdir(sid), ".fronts.json")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"thumbs": [x.get("thumb") or "" for x in fronts if not x.get("blank")]}, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, os.path.join(sdir(sid), "fronts.json"))
+    wait = int(c.get("duplex_wait") or DUPLEX_WAIT)
+    result = {"front_classes": classes, "calib": [[x.get("calib"), x.get("calib_turn")] for x in fronts]}
+    con = db()
+    con.execute("begin immediate")
+    try:
+        con.execute(
+            "insert or ignore into duplex (id, scanner, state, front_pages, deadline, cfg, order_, rotation, reason,"
+            " result, created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (sid, r["scanner"], "waiting" if valid else "recovery", len(pages) - 1 if valid else len(pages),
+             (r["scanned_at"] or time.time()) + wait, c.get("config_rev"), c.get("duplex_order") or "reversed",
+             int(c.get("duplex_rotation") or 0), reason, json.dumps(result), now(), now()),
+        )  # fmt: skip
+        con.execute(
+            "update scans set status='duplex-front', session=?, next_try=0, error=null, updated_at=? where id=?",
+            (sid, now(), sid),
+        )
+        con.execute("commit")
+    except BaseException:
+        con.execute("rollback")
+        raise
+    if valid:
+        log(f"scan {sid}: duplex sheet, {len(pages) - 1} front page(s); waiting {wait} s for the second pass")
+    else:
+        log(f"scan {sid}: duplex sheet out of place ({reason}); kept for the administrator")
+
+
+def _calibration(front: list, back: list[dict]) -> dict | None:
+    """The order and turn of a second pass measured on the calibration set, or None if these are not its pages."""
+    if not front or not all(n for n, _ in front) or not all(x.get("calib") for x in back):
+        return None
+    n = len(front)
+    nums, turns = [x["calib"] for x in back], [x.get("calib_turn") or 0.0 for x in back]
+    if n < 2 or [f[0] for f in front] != list(range(1, 2 * n, 2)):
+        return {"ok": False}
+    if nums == list(range(2 * n, 0, -2)):
+        order = "reversed"
+    elif nums == list(range(2, 2 * n + 1, 2)):
+        order = "same"
+    else:
+        return {"ok": False}
+    rel = [((b - (f[1] or 0.0)) + 180.0) % 360.0 - 180.0 for b, f in zip(turns, front, strict=False)]
+    if all(abs(d) < 30 for d in rel):
+        rotation = 0
+    elif all(abs(d) > 150 for d in rel):
+        rotation = 180
+    else:
+        return {"ok": False}
+    return {"ok": True, "order": order, "rotation": rotation}
+
+
+def duplex_back(r: sqlite3.Row, found: list[dict] | None, manifest: list[dict], pages: list[str]) -> None:
+    """The second pass of a waiting session: assembled when every check holds, otherwise the session waits for an
+    administrator with both passes kept."""
+    s = _waiting_for(r)
+    sid, fid = r["id"], s["id"]
+    with LOCK:
+        c = CONFIG["scanners"].get(r["scanner"]) or {}
+    result = json.loads(s["result"] or "{}")
+    reason, cal = None, None
+    if found is None:
+        reason = "unreadable"
+    elif any(x.get("class") in ("separator", "duplex") for x in found):
+        reason = "control_sheet"
+    elif any(x.get("class") != "document" for x in found):
+        reason = "unreadable"
+    elif len(pages) != s["front_pages"]:
+        reason = "page_count"
+    elif (c.get("config_rev") or None) != (s["cfg"] or None):
+        reason = "settings_changed"
+    else:
+        cal = _calibration(result.get("calib") or [], found)
+        if cal is None:
+            marked = [x for x in found if not x.get("blank")]
+            same = [x for x in marked if _same_side(x)]
+            if marked and len(same) * 2 >= len(marked):
+                reason = "same_side"
+        elif not cal["ok"]:
+            reason = "calibration_invalid"
+    result.update(back_pages=len(pages), same=[x.get("same") for x in found or []])
+    con = db()
+    con.execute("begin immediate")
+    try:
+        con.execute(
+            "update scans set status='duplex-back', session=?, next_try=0, updated_at=? where id=?", (fid, now(), sid)
+        )
+        if reason:
+            con.execute(
+                "update duplex set state='recovery', back=?, reason=?, result=?, updated_at=? where id=? and state='waiting'",
+                (sid, reason, json.dumps(result), now(), fid),
+            )
+        elif cal:  # the calibration set: measured, nothing filed
+            result["calibration"] = cal
+            con.execute(
+                "update duplex set state='completed', back=?, result=?, updated_at=? where id=? and state='waiting'",
+                (sid, json.dumps(result), now(), fid),
+            )
+            con.execute("update scans set status='duplex-done', verified_at=? where id in (?, ?)", (now(), fid, sid))
+        else:
+            con.execute(
+                "update duplex set state='merging', back=?, result=?, updated_at=? where id=? and state='waiting'",
+                (sid, json.dumps(result), now(), fid),
+            )
+        con.execute("commit")
+    except BaseException:
+        con.execute("rollback")
+        raise
+    if reason:
+        log(f"scan {fid}: second pass {sid} not assembled ({reason}); both kept for the administrator")
+    elif cal:
+        log(f"scan {fid}: calibration measured: order {cal['order']}, turn {cal['rotation']}")
+    else:
+        assemble(fid)
+
+
+def _same_side(x: dict) -> bool:
+    best, other = x.get("same") or 0.0, x.get("same2")
+    if other is None:
+        return best >= SAME_SIDE_ALONE
+    return best >= SAME_SIDE and best - other >= SAME_SIDE_MARGIN
+
+
+def interleave(front: list[str], back: list[str], order: str, rotation: int) -> tuple[list[str], list[int]]:
+    """Pages in reading order (front 1, back 1, front 2, ...) and the 1-based positions of back pages to turn."""
+    if len(front) != len(back) or not front:
+        raise ValueError("the passes differ in length")
+    backs = list(reversed(back)) if order == "reversed" else list(back)
+    out: list[str] = []
+    turn: list[int] = []
+    for f, b in zip(front, backs, strict=True):
+        out.append(f)
+        out.append(b)
+        if rotation == 180:
+            turn.append(len(out))
+    return out, turn
+
+
+def assemble(fid: str, force: bool = False) -> str:
+    """One document from both passes (the duplex sheet left out), filed like any scan: `<first pass>-dx`."""
+    s = db().execute("select * from duplex where id=?", (fid,)).fetchone()
+    if s["state"] != "merging" and not force:
+        raise RuntimeError("the session is not being assembled")
+    f = db().execute("select * from scans where id=?", (fid,)).fetchone()
+    fm, bm = _manifest(fid), _manifest(s["back"])
+    fp, bp = _pages(fid), _pages(s["back"])
+    if [m["name"] for m in fm] != fp or [m["name"] for m in bm] != bp:
+        raise RuntimeError("a pass's pages changed in the spool")
+    front = [(fid, m) for m in fm[1:]]  # page 1 is the duplex sheet
+    back = [(s["back"], m) for m in bm]
+    order, turn = interleave(list(range(len(front))), list(range(len(back))), s["order_"], s["rotation"])
+    seq = []
+    for k, i in enumerate(order):
+        seq.append(front[i] if k % 2 == 0 else back[i])
+    did = f"{fid}-dx"
+    ddir = sdir(did)
+    os.makedirs(ddir, mode=0o700, exist_ok=True)
+    for j, (src, m) in enumerate(seq, 1):
+        dst = os.path.join(ddir, f"p{j:04d}.jpg")
+        if not (os.path.exists(dst) and sha256_of(dst) == m["sha256"]):
+            tmp = dst + ".tmp"
+            shutil.copyfile(os.path.join(sdir(src), m["name"]), tmp)
+            os.replace(tmp, dst)
+        if sha256_of(dst) != m["sha256"]:
+            raise RuntimeError("an assembled page differs from its pass's page")
+    con = db()
+    con.execute("begin immediate")
+    try:
+        con.execute(
+            "insert or ignore into scans (id, scanner, created_at, name, status, pages, parent, part, parts, rotate,"
+            " cfg, session, updated_at) values (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (did, f["scanner"], f["created_at"], f["name"], "scanned", len(seq), fid, 1, 1, json.dumps(turn),
+             s["cfg"], fid, now()),
+        )  # fmt: skip
+        con.execute("update duplex set state='merging', doc=?, updated_at=? where id=?", (did, now(), fid))
+        con.execute("commit")
+    except BaseException:
+        con.execute("rollback")
+        raise
+    log(f"scan {fid}: duplex document assembled, {len(seq)} page(s) ({s['order_']}, turn {s['rotation']})")
+    WAKE.set()
+    return did
+
+
+def duplex_tick() -> None:
+    """Sessions past their waiting period, assembled documents filed or held."""
+    for s in db().execute("select * from duplex where state='waiting'").fetchall():
+        if time.time() <= s["deadline"] + SETTLE_SECONDS:
+            continue
+        cands = db().execute(
+            "select id, status, created_at from scans where scanner=? and parent is null and id > ? order by id",
+            (s["scanner"], s["id"]),
+        ).fetchall()
+        cands = [x for x in cands if _epoch(x["created_at"]) <= s["deadline"] + SETTLE_SECONDS]
+        if any(x["status"] in ("scanning", "scanned", "separating") for x in cands):
+            continue  # the second pass is being scanned or read: its decision ends the wait
+        incomplete = next((x for x in cands if x["status"] == "incomplete"), None)
+        reason = "back_incomplete" if incomplete else "expired"
+        _session(s["id"], state="recovery", reason=reason, back=incomplete["id"] if incomplete else None)
+        log(f"scan {s['id']}: no complete second pass ({reason}); first pass kept for the administrator")
+    for s in db().execute("select * from duplex where state in ('merging','filed')").fetchall():
+        if s["state"] == "merging" and not s["doc"]:
+            try:
+                assemble(s["id"])  # interrupted between the decision and the assembly
+            except Exception as e:  # noqa: BLE001 - kept for the administrator
+                _session(s["id"], state="recovery", reason="held", result=s["result"])
+                log(f"scan {s['id']}: duplex assembly failed ({type(e).__name__}); kept")
+            continue
+        kids = db().execute("select status, verified_at from scans where parent=?", (s["id"],)).fetchall()
+        if s["state"] == "merging" and any(k["status"] == "hold" for k in kids):
+            _session(s["id"], state="recovery", reason="held")
+            continue
+        if kids and all(k["status"] in ("verified", "purged") for k in kids):
+            at = max(k["verified_at"] or now() for k in kids)
+            if s["state"] == "merging":
+                _session(s["id"], state="completed")
+            db().execute(
+                "update scans set status='duplex-done', verified_at=?, updated_at=? where id in (?, ?)"
+                " and status in ('duplex-front','duplex-back')",
+                (at, now(), s["id"], s["back"] or ""),
+            )
+            if s["state"] == "merging":
+                log(f"scan {s['id']}: duplex document verified in Drive")
+
+
+def duplex_action(scanner: str, fid: str, action: str) -> dict:
+    """An administrator's decision on a waiting or recovery session: file each pass as its own document, assemble
+    anyway (same number of pages and no control sheet in the second pass), or discard both passes."""
+    s = db().execute("select * from duplex where id=? and scanner=?", (fid, scanner)).fetchone()
+    if s is None or s["state"] not in ("waiting", "recovery"):
+        raise ValueError("no such session waiting for a decision")
+    back = db().execute("select * from scans where id=?", (s["back"],)).fetchone() if s["back"] else None
+    held = db().execute("select * from scans where id=?", (s["doc"],)).fetchone() if s["doc"] else None
+    if action == "merge":
+        if back is None or back["status"] != "duplex-back" or back["pages"] != s["front_pages"]:
+            raise ValueError("the second pass does not have the first pass's pages")
+        if s["reason"] not in ("same_side", "settings_changed", "held", "calibration_invalid"):
+            raise ValueError("this session cannot be assembled")
+        if held is not None:
+            raise ValueError("already assembled")
+        _session(fid, state="merging", reason=None)
+        return {"session": fid, "doc": assemble(fid, force=True)}
+    con = db()
+    if action == "file":
+        fr = db().execute("select * from scans where id=?", (fid,)).fetchone()
+        res = json.loads(s["result"] or "{}")
+        classes = res.get("front_classes") or []
+        pages = _pages(fid)
+        keep = [p for i, p in enumerate(pages) if i >= len(classes) or classes[i] != "duplex"]  # sheets left out
+        cid = f"{fid}-f1"
+        os.makedirs(sdir(cid), mode=0o700, exist_ok=True)
+        for j, p in enumerate(keep, 1):
+            dst = os.path.join(sdir(cid), f"p{j:04d}.jpg")
+            if not os.path.exists(dst):
+                shutil.copyfile(os.path.join(sdir(fid), p), dst + ".tmp")
+                os.replace(dst + ".tmp", dst)
+        con.execute("begin immediate")
+        try:
+            if keep:
+                con.execute(
+                    "insert or ignore into scans (id, scanner, created_at, name, status, pages, parent, part, parts,"
+                    " session, updated_at) values (?,?,?,?,?,?,?,?,?,?,?)",
+                    (cid, scanner, fr["created_at"], fr["name"], "scanned", len(keep), fid, 1, 1, fid, now()),
+                )  # fmt: skip
+            if back is not None and back["status"] == "duplex-back":
+                con.execute(
+                    "update scans set status='scanned', separate=0, duplex=0, next_try=0, updated_at=? where id=?",
+                    (now(), back["id"]),
+                )
+            if held is not None and held["status"] == "hold":
+                con.execute("update scans set status='discarded', updated_at=? where id=?", (now(), held["id"]))
+            con.execute("update duplex set state='filed', updated_at=? where id=?", (now(), fid))
+            con.execute("commit")
+        except BaseException:
+            con.execute("rollback")
+            raise
+        WAKE.set()
+        log(f"scan {fid}: duplex session filed as separate documents (administrator)")
+        return {"session": fid, "front_pages": len(keep), "back": bool(back and back["status"] == "duplex-back")}
+    if action == "discard":
+        ids = [fid] + ([back["id"]] if back is not None and back["status"] == "duplex-back" else [])
+        ids += [held["id"]] if held is not None and held["status"] == "hold" else []
+        con.execute("begin immediate")
+        try:
+            for i in ids:
+                con.execute("update scans set status='discarded', updated_at=? where id=?", (now(), i))
+            con.execute("update duplex set state='discarded', updated_at=? where id=?", (now(), fid))
+            con.execute("commit")
+        except BaseException:
+            con.execute("rollback")
+            raise
+        for i in ids:
+            shutil.rmtree(sdir(i), ignore_errors=True)
+        log(f"scan {fid}: duplex session discarded by the administrator ({len(ids)} feed(s))")
+        return {"session": fid, "discarded": len(ids)}
+    raise ValueError("unknown action")
+
+
+def duplex_sessions(scanner_id: str) -> list[dict]:
+    """The latest sessions for the administration: states and counts only, never content."""
+    st = STATE.get(scanner_id, {})
+    out = []
+    for s in db().execute(
+        "select * from duplex where scanner=? order by id desc limit 5", (scanner_id,)
+    ).fetchall():
+        res = json.loads(s["result"] or "{}")
+        state = s["state"]
+        if state == "waiting":
+            if st.get("scanning"):
+                state = "scanning_back"
+            elif db().execute(
+                "select 1 from scans where scanner=? and parent is null and id > ? and status in ('scanned','separating')",
+                (scanner_id, s["id"]),
+            ).fetchone():
+                state = "validating"
+        cal = res.get("calibration") or {}
+        out.append({
+            "id": s["id"], "state": state, "reason": s["reason"], "front_pages": s["front_pages"],
+            "back_pages": res.get("back_pages"), "at": s["updated_at"],
+            "remaining": max(0, round(s["deadline"] - time.time())) if s["state"] == "waiting" else None,
+            "order": s["order_"], "rotation": s["rotation"],
+            "cal_ok": cal.get("ok"), "cal_order": cal.get("order"), "cal_rotation": cal.get("rotation"),
+            "mergeable": s["state"] == "recovery" and s["reason"] in ("same_side", "settings_changed", "held",
+                                                                       "calibration_invalid") and not s["doc"],
+        })  # fmt: skip
+    return out
+
+
 def sha256_of(path: str) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -804,6 +1246,11 @@ def tus_send(
 
 def upload(r: sqlite3.Row, c: dict) -> None:
     sid, path, token = r["id"], os.path.join(sdir(r["id"]), "scan.pdf"), c["token"]
+    if r["status"] == "ready" and r["cfg"] and r["cfg"] != c.get("config_rev"):
+        # A duplex document is filed with the settings of its first pass, or not at all (D-202).
+        setv(sid, status="hold", error="the scanner's settings changed during the duplex session")
+        log(f"scan {sid}: HOLD, the scanner's settings changed during the duplex session (kept in the spool)")
+        return
     if r["status"] == "uploading" and r["upload_id"]:
         try:
             u = core("GET", f"scanner/uploads/{r['upload_id']}", scanner_token=token)
@@ -901,6 +1348,7 @@ def housekeeping() -> None:
         ("incomplete", KEEP_INCOMPLETE_DAYS),
         ("split-verified", KEEP_VERIFIED_DAYS),  # a separated feed, all its documents verified (D-200)
         ("separators", KEEP_INCOMPLETE_DAYS),  # only separator sheets: kept as long as an incomplete feed
+        ("duplex-done", KEEP_VERIFIED_DAYS),  # both passes of a filed duplex session (D-202)
     ):
         cutoff = (dt.datetime.now(dt.UTC) - dt.timedelta(days=days)).isoformat(
             timespec="seconds"
@@ -914,7 +1362,8 @@ def housekeeping() -> None:
             .fetchall()
         ):
             shutil.rmtree(sdir(r["id"]), ignore_errors=True)
-            setv(r["id"], status={"verified": "purged", "split-verified": "split-purged"}.get(status, "discarded"))
+            setv(r["id"], status={"verified": "purged", "split-verified": "split-purged",
+                                  "duplex-done": "duplex-purged"}.get(status, "discarded"))  # fmt: skip
     # Detector copies left behind by an interrupted run (their feed has moved on).
     root = os.path.join(SPOOL, "separate")
     for d in os.listdir(root) if os.path.isdir(root) else ():
@@ -946,7 +1395,7 @@ def pipeline_loop() -> None:
             if not c:
                 continue  # its scanner was removed: kept in the spool, never uploaded elsewhere
             try:
-                if r["status"] == "scanned" and r["separate"] and not r["parent"]:
+                if r["status"] == "scanned" and (r["separate"] or r["duplex"]) and not r["parent"]:
                     separate_request(r, c)
                 elif r["status"] == "separating":
                     separate_result(r)
@@ -975,6 +1424,10 @@ def pipeline_loop() -> None:
             finish_split()
         except Exception as e:  # noqa: BLE001 - a scanner or network fault must never stop the worker
             log(f"separated feeds: {type(e).__name__}")
+        try:
+            duplex_tick()
+        except Exception as e:  # noqa: BLE001 - a scanner or network fault must never stop the worker
+            log(f"duplex sessions: {type(e).__name__}: {str(e)[:120]}")
         WAKE.wait(5)
         WAKE.clear()
 
@@ -1028,6 +1481,13 @@ def run_task(t: dict) -> None:
                 file_whole(r, "manual", "the administrator's request")
                 WAKE.set()
                 result, ok = {"batch": r["id"], "pages": r["pages"]}, True
+        elif t["kind"] in ("duplex_file", "duplex_merge", "duplex_discard"):
+            try:
+                result = duplex_action(t["scanner"], str(t["args"].get("session", "")), t["kind"][7:])
+                ok = True
+            except ValueError as e:
+                result, ok = {"error": str(e)}, False
+            WAKE.set()
         elif t["kind"] == "test":
             STATE.setdefault(t["scanner"], {})["trigger"] = t[
                 "id"
@@ -1065,6 +1525,12 @@ def report(scanner_id: str) -> dict:
         "last_error": st.get("last_error"),
         "separators": counts.get("separators", 0),
         "batches": batches(scanner_id),
+        "adf_duplex": st.get("adf_duplex"),
+        "duplex": duplex_sessions(scanner_id),
+        "duplex_waiting": db().execute(
+            "select count(*) from duplex where scanner=? and state='waiting'", (scanner_id,)).fetchone()[0],
+        "duplex_recovery": db().execute(
+            "select count(*) from duplex where scanner=? and state='recovery'", (scanner_id,)).fetchone()[0],
     }
 
 

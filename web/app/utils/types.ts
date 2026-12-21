@@ -833,6 +833,28 @@ export interface ScannerStatus {
   separators?: number
   /** The latest feeds read for separator sheets (D-200): outcome and counts only. */
   batches?: ScannerBatch[]
+  /** Whether the device advertises native duplex in its feeder (D-202: reported, not used). */
+  adf_duplex?: boolean | null
+  /** The latest manual duplex sessions (D-202): states and counts only. */
+  duplex?: ScannerDuplexSession[]
+  duplex_waiting?: number
+  duplex_recovery?: number
+}
+/** A manual duplex session (D-202). */
+export interface ScannerDuplexSession {
+  id: string
+  state: 'waiting' | 'scanning_back' | 'validating' | 'merging' | 'completed' | 'recovery' | 'filed' | 'discarded'
+  reason: string | null
+  front_pages: number
+  back_pages: number | null
+  at: string
+  remaining: number | null
+  order: 'reversed' | 'same'
+  rotation: 0 | 180
+  cal_ok: boolean | null
+  cal_order: 'reversed' | 'same' | null
+  cal_rotation: 0 | 180 | null
+  mergeable: boolean
 }
 /** One feed read for separator sheets (D-200). */
 export interface ScannerBatch {
@@ -857,6 +879,11 @@ export interface Scanner {
   naming: 'account' | 'off'
   /** Separator sheets divide a feed into documents (D-200); off by default. */
   separation: boolean
+  /** Manual duplex with the QR control sheet (D-202); off by default. */
+  duplex: boolean
+  duplex_order: 'reversed' | 'same'
+  duplex_rotation: 0 | 180
+  duplex_wait: number
   state: 'active' | 'paused' | 'disabled'
   paused_until: string | null
   worker_online: boolean
@@ -885,7 +912,7 @@ export interface ScannerDevice {
 }
 export interface ScannerTask {
   id: string
-  kind: 'discover' | 'probe' | 'test' | 'file_whole'
+  kind: 'discover' | 'probe' | 'test' | 'file_whole' | 'duplex_file' | 'duplex_merge' | 'duplex_discard'
   state: 'pending' | 'running' | 'done' | 'failed'
   result: Record<string, unknown> | null
 }

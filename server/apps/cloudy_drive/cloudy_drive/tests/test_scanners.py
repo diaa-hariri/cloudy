@@ -254,10 +254,15 @@ class TestScanners(test_storage.StorageCase):
 		on = scanners.update("Administrator", created["id"], {"separation": True})
 		self.assertTrue(on["separation"])
 		self.assertTrue(next(s for s in scanners.sync({})["scanners"])["separation"])
-		self.assertEqual((on["naming"], on["folder"], on["account"]), (created["naming"], created["folder"], created["account"]))
+		self.assertEqual(
+			(on["naming"], on["folder"], on["account"]),
+			(created["naming"], created["folder"], created["account"]),
+		)
 		self.assertFalse(scanners.update("Administrator", created["id"], {"separation": False})["separation"])
 		queued = getattr(frappe.local, "cloudy_audit_queue", None) or []
-		self.assertTrue(any(e["event"] == "scanner.updated" and "separation" in (e["details"] or "") for e in queued))
+		self.assertTrue(
+			any(e["event"] == "scanner.updated" and "separation" in (e["details"] or "") for e in queued)
+		)
 
 	def test_a_feed_of_separators_only_is_filed_whole_on_request(self):
 		created = self.scanner()
@@ -271,3 +276,52 @@ class TestScanners(test_storage.StorageCase):
 			[("file_whole", created["id"], {"batch": "20261221-100000-abc123"})],
 		)
 		self.assertEqual(scanners.task(task["id"])["state"], "running")
+
+	def test_manual_duplex_is_off_by_default_validated_and_reaches_the_worker(self):
+		"""Manual duplex (D-202): off for new scanners, calibration and wait validated, a settings fingerprint the
+		worker compares between the two passes, audited."""
+		created = self.scanner()
+		self.assertEqual(
+			(created["duplex"], created["duplex_order"], created["duplex_rotation"], created["duplex_wait"]),
+			(False, "reversed", 0, 120),
+		)
+		sent = next(s for s in scanners.sync({})["scanners"])
+		self.assertFalse(sent["duplex"])
+		rev = sent["config_rev"]
+		self.assertRegex(rev, r"^[0-9a-f]{16}$")
+		self.assertNotIn(created["account"], rev)
+		for bad in ({"duplex": "yes"}, {"duplex_order": "random"}, {"duplex_rotation": 90}, {"duplex_wait": 10},
+		            {"duplex_wait": 601}, {"duplex_wait": True}):  # fmt: skip
+			with self.assertRaises(ApiError):
+				scanners.update("Administrator", created["id"], bad)
+		on = scanners.update("Administrator", created["id"], {"duplex": True, "duplex_wait": 60})
+		self.assertEqual(
+			(on["duplex"], on["duplex_wait"], on["separation"]), (True, 60, created["separation"])
+		)
+		sent = next(s for s in scanners.sync({})["scanners"])
+		self.assertEqual(
+			(sent["duplex"], sent["duplex_order"], sent["duplex_rotation"], sent["duplex_wait"]),
+			(True, "reversed", 0, 60),
+		)
+		self.assertEqual(sent["config_rev"], rev, "the waiting time is not part of what a scan is filed with")
+		scanners.update("Administrator", created["id"], {"duplex_rotation": 180})
+		self.assertNotEqual(next(s for s in scanners.sync({})["scanners"])["config_rev"], rev)
+		scanners.update("Administrator", created["id"], {"folder": "Elsewhere"})
+		self.assertNotEqual(next(s for s in scanners.sync({})["scanners"])["config_rev"], rev)
+		queued = getattr(frappe.local, "cloudy_audit_queue", None) or []
+		self.assertTrue(
+			any(e["event"] == "scanner.updated" and "duplex" in (e["details"] or "") for e in queued)
+		)
+
+	def test_duplex_session_decisions_are_validated_tasks(self):
+		created = self.scanner()
+		scanners.sync({})
+		for bad in ("", "../x", "20261221-100000-ABCDEF"):
+			with self.assertRaises(ApiError):
+				scanners.start_task("duplex_file", {"session": bad}, created["id"])
+		for kind in ("duplex_file", "duplex_merge", "duplex_discard"):
+			scanners.start_task(kind, {"session": "20261221-100000-abc123"}, created["id"])
+		self.assertEqual(
+			sorted(t["kind"] for t in scanners.sync({})["tasks"]),
+			["duplex_discard", "duplex_file", "duplex_merge"],
+		)

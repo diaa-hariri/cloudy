@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from '@nuxt/ui'
 import type { ScannerSettingsModel } from '~/components/admin/ScannerSettings.vue'
-import type { Scanner, ScannerBatch, ScannerDevice, ScannerService } from '~/utils/types'
+import type { Scanner, ScannerBatch, ScannerDevice, ScannerDuplexSession, ScannerService } from '~/utils/types'
 
 // Administration › Scanners (D-178): network scanners whose document feeder files into an account's Drive.
 definePageMeta({ layout: 'app', middleware: 'admin' })
@@ -80,7 +80,8 @@ const saving = ref(false)
 const formError = ref('')
 
 function defaults(): ScannerSettingsModel {
-  return { label: '', account: '', folder: t('admin.scanners.defaultFolder'), resolution: 300, color_mode: 'Grayscale8', languages: ['fra', 'eng'], naming: true, separation: false }
+  return { label: '', account: '', folder: t('admin.scanners.defaultFolder'), resolution: 300, color_mode: 'Grayscale8', languages: ['fra', 'eng'], naming: true, separation: false,
+    duplex: false, duplex_order: 'reversed', duplex_rotation: 0, duplex_wait: 120 }
 }
 function startSetup() {
   step.value = 'find'
@@ -135,6 +136,10 @@ function body(s: ScannerSettingsModel) {
     ocr_languages: s.languages.join('+'),
     naming: s.naming ? 'account' : 'off',
     separation: s.separation,
+    duplex: s.duplex,
+    duplex_order: s.duplex_order,
+    duplex_rotation: s.duplex_rotation,
+    duplex_wait: s.duplex_wait,
   }
 }
 async function create() {
@@ -177,6 +182,10 @@ function startEdit(s: Scanner) {
     languages: s.ocr_languages.split('+'),
     naming: s.naming !== 'off',
     separation: s.separation,
+    duplex: s.duplex,
+    duplex_order: s.duplex_order,
+    duplex_rotation: s.duplex_rotation,
+    duplex_wait: s.duplex_wait,
   }
   newAddress.value = s.address
   verified.value = null
@@ -276,6 +285,53 @@ async function fileWhole(s: Scanner, b: ScannerBatch) {
     filing.value = null
   }
 }
+// Manual duplex (D-202): the latest session, its decisions when it waits for an administrator, and the
+// calibration result, which the administrator may apply to the scanner's settings.
+function duplexSession(s: Scanner): ScannerDuplexSession | null {
+  const d = s.status?.duplex?.[0]
+  if (!d) return null
+  // A finished session stays visible for ten minutes; one that needs a decision until it is decided.
+  if (['completed', 'filed', 'discarded'].includes(d.state) && Date.now() - new Date(d.at).getTime() > 600_000) return null
+  return d
+}
+function duplexText(d: ScannerDuplexSession): string {
+  if (d.state === 'waiting') return t('admin.scanners.duplex.state.waiting', { pages: d.front_pages, seconds: d.remaining ?? 0 })
+  if (d.state === 'recovery') return t(`admin.scanners.duplex.reason.${d.reason || 'held'}`)
+  if (d.state === 'completed' && d.cal_ok != null) return t('admin.scanners.duplex.state.calibrated')
+  if (d.state === 'completed') return t('admin.scanners.duplex.state.completed', { pages: 2 * d.front_pages })
+  return t(`admin.scanners.duplex.state.${d.state}`)
+}
+function calibrationDiffers(s: Scanner, d: ScannerDuplexSession): boolean {
+  return !!d.cal_ok && (d.cal_order !== s.duplex_order || d.cal_rotation !== s.duplex_rotation)
+}
+const deciding = ref<string | null>(null)
+const discarding = ref<{ s: Scanner; d: ScannerDuplexSession } | null>(null)
+async function decide(s: Scanner, d: ScannerDuplexSession, action: 'file' | 'merge' | 'discard') {
+  deciding.value = `${d.id}:${action}`
+  try {
+    const r = await tasks.run(`/admin/scanners/${s.id}/duplex/${d.id}/${action}`, {})
+    if (r.state === 'done') toast.add({ title: t(`admin.scanners.duplex.done.${action}`), color: 'success' })
+    else toast.add({ title: t('admin.scanners.duplex.notDone'), color: 'error' })
+    discarding.value = null
+    reload()
+  } catch (e) {
+    toast.add({ title: errorText(e, errors.value), color: 'error' })
+  } finally {
+    deciding.value = null
+  }
+}
+async function applyCalibration(s: Scanner, d: ScannerDuplexSession) {
+  busyId.value = s.id
+  try {
+    await api.patch(`/admin/scanners/${s.id}`, { duplex_order: d.cal_order, duplex_rotation: d.cal_rotation })
+    toast.add({ title: t('admin.scanners.duplex.applied'), color: 'success' })
+    reload()
+  } catch (e) {
+    toast.add({ title: errorText(e, errors.value), color: 'error' })
+  } finally {
+    busyId.value = null
+  }
+}
 const removing = ref<Scanner | null>(null)
 async function remove() {
   if (!removing.value) return
@@ -323,6 +379,10 @@ function condition(s: Scanner): { tone: Tone; text: string } {
   if (st.identity?.startsWith('mismatch') || st.identity?.startsWith('refused')) return { tone: 'error', text: t('admin.scanners.state.identity') }
   if (st.scanner === 'unreachable') return { tone: 'error', text: t('admin.scanners.state.unreachable') }
   if (st.hold) return { tone: 'error', text: t('admin.scanners.state.hold') }
+  if (st.duplex_recovery) return { tone: 'warning', text: t('admin.scanners.duplex.state.recovery') }
+  const session = st.duplex?.[0]
+  if (session?.state === 'scanning_back') return { tone: 'info', text: t('admin.scanners.duplex.state.scanning_back') }
+  if (session?.state === 'waiting') return { tone: 'info', text: t('admin.scanners.duplex.state.waitingShort') }
   if (st.scanning) return { tone: 'info', text: t('admin.scanners.state.scanning') }
   if (s.state === 'paused') return { tone: 'warning', text: s.paused_until ? t('admin.scanners.state.pausedUntil', { when: f.relative(s.paused_until) }) : t('admin.scanners.state.paused') }
   if (st.scanner && st.scanner !== 'Idle') return { tone: 'warning', text: t('admin.scanners.state.busy') }
@@ -429,6 +489,16 @@ function feeder(s: Scanner) {
                 <dt class="text-(--ui-text-muted)">{{ $t('admin.scanners.kept') }}</dt>
                 <dd class="text-(--ui-error)">{{ $t('admin.scanners.keptBody', { hold: s.status.hold || 0, incomplete: s.status.incomplete || 0 }) }}</dd>
               </template>
+              <template v-if="s.duplex || duplexSession(s)">
+                <dt class="text-(--ui-text-muted)">{{ $t('admin.scanners.duplex.short') }}</dt>
+                <dd data-testid="scanner-duplex-state">
+                  <template v-if="duplexSession(s)">{{ duplexText(duplexSession(s)!) }}</template>
+                  <template v-else>{{ $t('admin.scanners.duplex.ready') }}</template>
+                  <span v-if="s.status.adf_duplex != null" class="block text-xs text-(--ui-text-dimmed)">
+                    {{ $t(s.status.adf_duplex ? 'admin.scanners.duplex.nativeYes' : 'admin.scanners.duplex.nativeNo') }}
+                  </span>
+                </dd>
+              </template>
               <template v-if="lastBatch(s)">
                 <dt class="text-(--ui-text-muted)">{{ $t('admin.scanners.separationLabel') }}</dt>
                 <dd data-testid="scanner-batch">
@@ -445,6 +515,43 @@ function feeder(s: Scanner) {
               {{ $t('admin.scanners.batch.fileWhole') }}
             </UButton>
           </div>
+          <template v-for="d in [duplexSession(s)]" :key="d?.id || 'none'">
+            <div
+              v-if="d && (d.state === 'recovery' || d.state === 'waiting')"
+              class="mt-2 rounded-lg px-3 py-2 text-sm"
+              :class="d.state === 'recovery' ? 'bg-(--ui-warning)/10 ring-1 ring-(--ui-warning)/40' : 'bg-(--ui-bg-elevated)'"
+              data-testid="duplex-decision"
+            >
+              <p class="flex items-start gap-2">
+                <UIcon :name="d.state === 'recovery' ? 'i-lucide-triangle-alert' : 'i-lucide-hourglass'" class="mt-0.5 size-4 shrink-0" />
+                <span class="min-w-0 flex-1">
+                  {{ d.state === 'recovery' ? $t('admin.scanners.duplex.keptBody', { front: d.front_pages, back: d.back_pages ?? 0 }) : $t('admin.scanners.duplex.waitingBody') }}
+                </span>
+              </p>
+              <div class="mt-2 flex flex-wrap gap-2">
+                <UButton size="xs" color="neutral" variant="outline" icon="i-lucide-files" :loading="deciding === `${d.id}:file`" :disabled="!ready || !!deciding" @click="decide(s, d, 'file')">
+                  {{ $t(d.back_pages ? 'admin.scanners.duplex.fileBoth' : 'admin.scanners.duplex.fileFront') }}
+                </UButton>
+                <UButton v-if="d.mergeable" size="xs" color="neutral" variant="outline" icon="i-lucide-combine" :loading="deciding === `${d.id}:merge`" :disabled="!ready || !!deciding" @click="decide(s, d, 'merge')">
+                  {{ $t('admin.scanners.duplex.merge') }}
+                </UButton>
+                <UButton size="xs" color="error" variant="ghost" icon="i-lucide-trash-2" :disabled="!ready || !!deciding" @click="discarding = { s, d }">
+                  {{ $t('admin.scanners.duplex.discard') }}
+                </UButton>
+              </div>
+            </div>
+            <div v-else-if="d && d.cal_ok != null" class="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-(--ui-bg-elevated) px-3 py-2 text-sm" data-testid="duplex-calibration-result">
+              <UIcon :name="d.cal_ok ? 'i-lucide-ruler' : 'i-lucide-circle-x'" class="size-4 shrink-0 text-(--ui-text-muted)" />
+              <span class="min-w-0 flex-1">
+                <template v-if="!d.cal_ok">{{ $t('admin.scanners.duplex.calibrationFailed') }}</template>
+                <template v-else>
+                  {{ $t('admin.scanners.duplex.calibrationResult', { order: $t(`admin.scanners.duplex.order.${d.cal_order}`), rotation: $t(`admin.scanners.duplex.rotation.${d.cal_rotation}`) }) }}
+                  <template v-if="!calibrationDiffers(s, d)"> {{ $t('admin.scanners.duplex.calibrationMatches') }}</template>
+                </template>
+              </span>
+              <UButton v-if="calibrationDiffers(s, d)" size="xs" :loading="busyId === s.id" @click="applyCalibration(s, d)">{{ $t('admin.scanners.duplex.apply') }}</UButton>
+            </div>
+          </template>
           <p v-if="s.status?.last_error" class="mt-2 line-clamp-2 text-xs text-(--ui-text-muted)">
             <UIcon name="i-lucide-info" class="me-1 inline size-3.5 align-[-2px]" />{{ $t('admin.scanners.lastError') }} <bdi dir="ltr">{{ s.status.last_error }}</bdi>
           </p>
@@ -568,6 +675,19 @@ function feeder(s: Scanner) {
       </template>
     </UModal>
 
+    <UModal
+      :open="!!discarding"
+      :title="$t('admin.scanners.duplex.discardTitle')"
+      :description="$t('admin.scanners.duplex.discardBody', { pages: (discarding?.d.front_pages || 0) + (discarding?.d.back_pages || 0) })"
+      @update:open="(v) => !v && (discarding = null)"
+    >
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <UButton color="neutral" variant="ghost" @click="discarding = null">{{ $t('common.cancel') }}</UButton>
+          <UButton color="error" :loading="!!deciding" @click="discarding && decide(discarding.s, discarding.d, 'discard')">{{ $t('admin.scanners.duplex.discard') }}</UButton>
+        </div>
+      </template>
+    </UModal>
     <UModal :open="!!removing" :title="$t('admin.scanners.removeTitle', { name: removing?.label })" :description="$t('admin.scanners.removeBody')" @update:open="(v) => !v && (removing = null)">
       <template #footer>
         <div class="flex w-full justify-end gap-2">

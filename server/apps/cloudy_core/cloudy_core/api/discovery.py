@@ -160,7 +160,10 @@ DISCOVERY_SCHEMA = result(
 		"capabilities": result(
 			{
 				"features": {**_STRINGS, "description": "Optional contracts, such as lens.match_v1"},
-				"account_email": {**_BOOL, "description": "Account e-mail (password reset links) is delivered"},
+				"account_email": {
+					**_BOOL,
+					"description": "Account e-mail (password reset links) is delivered",
+				},
 				"storage": result({"ready": _BOOL}),
 				"transfer": result(
 					{
@@ -225,7 +228,15 @@ ROUTES = (
 # apps_v1: Settings > Applications, `app_disabled` errors and `app_states` in the session (D-189).
 # scan.lang_v1: scan/analyses takes `lang`, the language the app shows, for proposed titles and names.
 # scanner.separation_v1: integrated scanners take `separation` (separator sheets, D-200; administration only).
-CORE_FEATURES = ("storage_summary_v2", "oauth.companion_share", "apps_v1", "scan.lang_v1", "scanner.separation_v1")
+# scanner.duplex_v1: integrated scanners take `duplex` (QR-controlled manual duplex, D-202; administration only).
+CORE_FEATURES = (
+	"storage_summary_v2",
+	"oauth.companion_share",
+	"apps_v1",
+	"scan.lang_v1",
+	"scanner.separation_v1",
+	"scanner.duplex_v1",
+)
 
 
 def _clients() -> dict:

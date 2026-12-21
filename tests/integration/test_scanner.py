@@ -90,7 +90,7 @@ class TestScanner(unittest.TestCase):
 			lambda: (sv := admin.get("/admin/scanners").json()["service"])["ocr"]["online"] and sv,
 			60,
 		)
-		self.assertEqual((service["enabled"], service["worker"]["version"]), (False, "1.2.0"))
+		self.assertEqual((service["enabled"], service["worker"]["version"]), (False, "1.3.0"))
 		on = admin.call("PUT", "/admin/scanner-integration", {"enabled": True})
 		self.assertEqual((on.status_code, on.json()["enabled"]), (200, True), on.text)
 		# (the idle worker syncs every 30 s: the discovery below waits for its next sync)
@@ -439,3 +439,208 @@ class TestSeparatorSheets(unittest.TestCase):
 
 		self.assertEqual(admin.call("DELETE", f"/admin/scanners/{sid}").status_code, 200)
 		print(f"\nnaming equivalence (alone, in a batch): {self.EQUIVALENCE}")
+
+
+# --- manual duplex with the QR control sheet (D-202) ---------------------------------------------------------------
+DUPLEX_SHEET = {"duplex": True}
+
+
+def side(k: int, n: int, **kw) -> dict:
+	"""Page k of an n-page double-sided document, with words OCR reads reliably."""
+	return {"lines": [f"PAGE {k} DE {n}", "Dossier recto verso", f"Contrat de bail - feuillet {(k + 1) // 2}",
+	                  "Regie du Lac SA, Geneve", f"Reference R{k}{k}{k}"], **kw}  # fmt: skip
+
+
+class TestDuplex(unittest.TestCase):
+	wait = TestScanner.wait
+	task = TestScanner.task
+
+	def test_two_passes_become_one_document_in_reading_order(self):
+		from pypdf import PdfReader
+
+		admin = Client()
+		admin.login(s.make_user("dxadmin", admin=True))
+		owner_email = s.make_user("dxowner")
+		owner = Client()
+		owner.login(owner_email)
+		other = Client()
+		other.login(s.make_user("dxother"))
+		self.assertEqual(owner.call("PUT", "/drive/scan-naming", {"mode": "suggest"}).status_code, 200)
+		self.wait("scanner worker", lambda: admin.get("/admin/scanners").json()["worker_online"], 60)
+		self.assertEqual(admin.call("PUT", "/admin/scanner-integration", {"enabled": True}).status_code, 200)
+		fake("/control/unload")
+		created = admin.post(
+			"/admin/scanners",
+			{"address": FAKE, "device_uuid": FAKE_UUID, "make_model": "Synthetic Test Scanner", "account": owner_email,
+			 "folder": "Scans/DX", "resolution": 300, "ocr_languages": "fra+eng", "label": "Duplex scanner"},
+		)  # fmt: skip
+		self.assertEqual(created.status_code, 201, created.text)
+		sid = created.json()["id"]
+		self.addCleanup(lambda: admin.call("DELETE", f"/admin/scanners/{sid}"))  # whatever happens below
+		self.assertEqual((created.json()["duplex"], created.json()["duplex_order"], created.json()["duplex_wait"]), (False, "reversed", 120))
+		frappe.db.rollback()
+		stored = frappe.db.sql(f"select token_secret from `{scanners.TABLE}` where name = %s", sid)[0][0]
+		s.SECRETS_SEEN.add(decrypt(stored))
+		frappe.db.rollback()
+		bad = admin.call("PATCH", f"/admin/scanners/{sid}", {"duplex_wait": 5})
+		self.assertEqual(bad.status_code, 400)
+		on = admin.call("PATCH", f"/admin/scanners/{sid}", {"duplex": True, "separation": True, "duplex_wait": 30})
+		self.assertEqual(on.status_code, 200, on.text)
+
+		def status():
+			return mine(admin, sid).get("status") or {}
+
+		def session():
+			return (status().get("duplex") or [{}])[0]
+
+		def synced():
+			for _ in range(2):
+				seen = admin.get("/admin/scanners").json()["service"]["worker"]["seen_at"]
+				self.wait("worker sync", lambda seen=seen: admin.get("/admin/scanners").json()["service"]["worker"]["seen_at"] != seen, 60)
+
+		def folder(path):
+			node = owner.get("/drive/root").json()["id"]
+			for part in path.split("/"):
+				items = {i["name"]: i for i in owner.get(f"/drive/nodes/{node}/children").json()["items"]}
+				if part not in items:
+					return []
+				node = items[part]["id"]
+			return sorted(owner.get(f"/drive/nodes/{node}/children").json()["items"], key=lambda i: i["name"])
+
+		def load(pages):
+			self.wait("armed", lambda: status().get("armed"), 90)
+			started = fake("/control/state", "GET")["started"]
+			requests.post(FAKE + "/control/feed", json={"pages": pages}, timeout=5).raise_for_status()
+			self.wait("scan started", lambda: fake("/control/state", "GET")["started"] > started, 60)
+			self.wait("feeder emptied", lambda: fake("/control/state", "GET")["loaded"] == 0, 120)
+
+		def arrived(path, files, before=(), timeout=420):
+			def check():
+				new = [i for i in folder(path) if i["id"] not in before]
+				return new if len(new) >= files and not status().get("pending") else None
+			return self.wait(f"{files} file(s) in {path}", check, timeout, 3)
+
+		def pages_text(node):
+			import io
+
+			link = owner.post(f"/drive/nodes/{node['id']}/download", {})
+			self.assertEqual(link.status_code, 200, link.text)
+			s.SECRETS_SEEN.add(link.json()["url"].rsplit("/", 1)[-1])
+			body = requests.get(s.EDGE + link.json()["url"], timeout=60)
+			reader = PdfReader(io.BytesIO(body.content))
+			return [(p.extract_text() or "").upper() for p in reader.pages], [int(p.get("/Rotate", 0)) % 360 for p in reader.pages]
+
+		def order(texts):
+			found = []
+			for t in texts:
+				m = re.search(r"PAGE\s*(\d+)\s*DE\s*(\d+)", t)
+				found.append(int(m.group(1)) if m else None)
+			return found
+
+		def move(path):
+			admin.call("PATCH", f"/admin/scanners/{sid}", {"folder": path})
+			synced()
+
+		synced()
+		timings = {}
+
+		# 1. Three sheets: the duplex sheet on top, fronts 1, 3, 5; the turned-over stack gives 6, 4, 2.
+		t0 = time.monotonic()
+		load([DUPLEX_SHEET, side(1, 6), side(3, 6), side(5, 6)])
+		self.wait("waiting for the backs", lambda: session().get("state") == "waiting", 120)
+		self.assertEqual(session()["front_pages"], 3)
+		self.assertEqual(folder("Scans/DX"), [], "nothing is filed before the second pass")
+		load([side(6, 6), side(4, 6), side(2, 6)])
+		files = arrived("Scans/DX", 1)
+		timings["3 sheets"] = round(time.monotonic() - t0)
+		self.assertEqual(len(files), 1)
+		self.assertRegex(files[0]["name"], r"^Scan \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}\.pdf$")
+		texts, _ = pages_text(files[0])
+		self.assertEqual(order(texts), [1, 2, 3, 4, 5, 6])
+		self.assertFalse([t for t in texts if "RECTO-VERSO" in t.replace(" ", "") or "DOUBLE-SIDED" in t], "no control sheet")
+		self.wait("completed", lambda: session().get("state") == "completed", 120)
+		self.assertEqual(other.get(f"/drive/nodes/{files[0]['id']}").status_code, 404)
+		# OCR and naming ran once, on the assembled document.
+		from cloudy_drive import scannames
+
+		def named():
+			frappe.db.rollback()
+			r = frappe.db.sql(f"select state from `{scannames.TABLE}` where node = %s", files[0]["id"], as_dict=True)
+			return r and r[0].state != "reading" and r[0]
+		self.wait("Drive read the assembled document", named, 240, 3)
+
+		# 2. Turned backs with a blank reverse side, calibrated "upside down": one sheet blank on its back.
+		move("Scans/DX2")
+		admin.call("PATCH", f"/admin/scanners/{sid}", {"duplex_rotation": 180})
+		synced()
+		load([DUPLEX_SHEET, side(1, 4), side(3, 4)])
+		self.wait("waiting", lambda: session().get("state") == "waiting", 120)
+		load([{"blank": True, "rotate": 180}, side(2, 4, rotate=180)])
+		files = arrived("Scans/DX2", 1)
+		texts, rot = pages_text(files[0])
+		self.assertEqual(len(texts), 4, "the blank back is kept")
+		self.assertEqual(order(texts)[:3], [1, 2, 3])
+		self.assertEqual(rot[1], 180, "the turned back is set upright by the PDF's rotation, losslessly")
+		admin.call("PATCH", f"/admin/scanners/{sid}", {"duplex_rotation": 0})
+		synced()
+
+		# 3. Different page counts: never merged; the administrator files each pass on its own.
+		move("Scans/DX3")
+		load([DUPLEX_SHEET, side(1, 4), side(3, 4)])
+		self.wait("waiting", lambda: session().get("state") == "waiting", 120)
+		load([side(4, 4)])
+		self.wait("recovery", lambda: session().get("state") == "recovery", 180)
+		self.assertEqual((session()["reason"], session()["front_pages"], session()["back_pages"]), ("page_count", 2, 1))
+		self.assertEqual(folder("Scans/DX3"), [])
+		filed = self.task(admin, admin.post(f"/admin/scanners/{sid}/duplex/{session()['id']}/file", {}))
+		self.assertEqual(filed["state"], "done", filed)
+		files = arrived("Scans/DX3", 2)
+		self.assertEqual(sorted(len(pages_text(f)[0]) for f in files), [1, 2], "the sheet left out, every page filed")
+		again = self.task(admin, admin.post(f"/admin/scanners/{sid}/duplex/{session()['id']}/file", {}))
+		self.assertEqual(again["state"], "failed", "decided once only")
+
+		# 4. No second pass: after the waiting period the fronts wait for a decision; discarded on request.
+		move("Scans/DX4")
+		load([DUPLEX_SHEET, side(1, 2)])
+		self.wait("expired", lambda: session().get("state") == "recovery" and session().get("reason") == "expired", 150, 3)
+		self.assertEqual(self.task(admin, admin.post(f"/admin/scanners/{sid}/duplex/{session()['id']}/discard", {}))["state"], "done")
+		self.wait("discarded", lambda: session().get("state") == "discarded", 60)
+		self.assertEqual(folder("Scans/DX4"), [])
+
+		# 5. A separator sheet inside a duplex session: never guessed; filed whole on request.
+		move("Scans/DX5")
+		load([DUPLEX_SHEET, side(1, 2), SHEET, side(3, 4)])
+		self.wait("recovery", lambda: session().get("state") == "recovery", 180)
+		self.assertEqual(session()["reason"], "control_sheet")
+		self.assertEqual(self.task(admin, admin.post(f"/admin/scanners/{sid}/duplex/{session()['id']}/file", {}))["state"], "done")
+		self.assertEqual(len(pages_text(arrived("Scans/DX5", 1)[0])[0]), 3)
+
+		# 6. The worker restarts between the passes: the session survives.
+		move("Scans/DX6")
+		load([DUPLEX_SHEET, side(1, 4), side(3, 4)])
+		self.wait("waiting", lambda: session().get("state") == "waiting", 120)
+		n = fake("/control/restart")["restart"]
+		self.wait("restarted", lambda: fake("/control/state", "GET")["restarted"] >= n, 120, 2)
+		self.wait("worker back", lambda: status().get("armed") is not None and mine(admin, sid).get("worker_online"), 120)
+		load([side(4, 4), side(2, 4)])
+		files = arrived("Scans/DX6", 1)
+		self.assertEqual(order(pages_text(files[0])[0]), [1, 2, 3, 4])
+
+		# 7. Calibration: the six numbered pages, the backs fed upside down; measured, nothing filed, then applied.
+		move("Scans/DX7")
+		load([DUPLEX_SHEET, {"calib": 1}, {"calib": 3}, {"calib": 5}])
+		self.wait("waiting", lambda: session().get("state") == "waiting", 120)
+		load([{"calib": 6, "rotate": 180}, {"calib": 4, "rotate": 180}, {"calib": 2, "rotate": 180}])
+		cal = self.wait("calibrated", lambda: session().get("cal_ok") is not None and session(), 180)
+		self.assertEqual((cal["cal_ok"], cal["cal_order"], cal["cal_rotation"]), (True, "reversed", 180))
+		self.assertEqual(folder("Scans/DX7"), [])
+
+		# 8. Separation is back to the scanner's setting once the sessions are over: two documents.
+		move("Scans/DX8")
+		split = (load([*INVOICE, SHEET, *LETTER]), arrived("Scans/DX8", 2))[1]
+		self.assertEqual(len(split), 2)
+		self.assertEqual(status()["batches"][0]["outcome"], "split")
+		final = status()
+		self.assertEqual((final["hold"], final["pending"], final["duplex_waiting"]), (0, 0, 0))
+		self.assertEqual(admin.call("DELETE", f"/admin/scanners/{sid}").status_code, 200)
+		print(f"\nduplex timings (paper loaded to verified, s): {timings}")

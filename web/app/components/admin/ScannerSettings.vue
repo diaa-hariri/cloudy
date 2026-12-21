@@ -11,6 +11,11 @@ export interface ScannerSettingsModel {
   languages: string[]
   naming: boolean
   separation: boolean
+  /** Manual duplex with the QR control sheet (D-202), and the second pass's calibrated order, turn and wait. */
+  duplex: boolean
+  duplex_order: 'reversed' | 'same'
+  duplex_rotation: 0 | 180
+  duplex_wait: number
 }
 
 const model = defineModel<ScannerSettingsModel>({ required: true })
@@ -19,6 +24,9 @@ const { t, locale } = useI18n()
 // The separator sheet (D-200): one static A4 PDF per language, the same codes in all of them.
 const sheetUrl = computed(() => `/separator/cloudy-separator-${['fr', 'ar'].includes(locale.value) ? locale.value : 'en'}.pdf`)
 const api = useApi()
+const orderItems = computed(() => (['reversed', 'same'] as const).map((v) => ({ label: t(`admin.scanners.duplex.order.${v}`), value: v })))
+const rotationItems = computed(() => ([0, 180] as const).map((v) => ({ label: t(`admin.scanners.duplex.rotation.${v}`), value: v })))
+const waitItems = computed(() => [60, 120, 180, 300, 600].map((v) => ({ label: t('admin.scanners.duplex.seconds', { n: v }), value: v })))
 
 const LANGUAGES = ['fra', 'eng', 'deu', 'ara', 'ita', 'spa'] as const
 const RESOLUTIONS = [150, 200, 300, 600]
@@ -141,6 +149,47 @@ function toggleLanguage(code: string, on: boolean | 'indeterminate') {
         {{ $t('admin.scanners.separatorSheet') }}
       </a>
       <p class="ms-11 mt-1 text-xs text-(--ui-text-muted)" data-testid="separator-print">{{ $t('admin.scanners.separatorPrint') }}</p>
+    </div>
+    <div>
+      <USwitch v-model="model.duplex" :label="$t('admin.scanners.duplex.label')" :description="$t('admin.scanners.duplex.help')" data-testid="scanner-duplex" />
+      <div class="ms-11 mt-1.5 flex flex-wrap gap-x-5 gap-y-1">
+        <a
+          href="/duplex/cloudy-duplex-sheet.pdf"
+          target="_blank"
+          rel="noopener"
+          class="inline-flex items-center gap-1.5 rounded-sm text-sm font-medium text-(--ui-primary) hover:underline focus-visible:outline-2 focus-visible:outline-(--ui-primary)"
+          data-testid="duplex-sheet"
+        >
+          <UIcon name="i-lucide-download" class="size-4 shrink-0" />
+          {{ $t('admin.scanners.duplex.sheet') }}
+        </a>
+        <a
+          href="/duplex/cloudy-duplex-calibration.pdf"
+          target="_blank"
+          rel="noopener"
+          class="inline-flex items-center gap-1.5 rounded-sm text-sm font-medium text-(--ui-primary) hover:underline focus-visible:outline-2 focus-visible:outline-(--ui-primary)"
+          data-testid="duplex-calibration"
+        >
+          <UIcon name="i-lucide-download" class="size-4 shrink-0" />
+          {{ $t('admin.scanners.duplex.calibrationSheet') }}
+        </a>
+      </div>
+      <ol class="ms-11 mt-2 list-decimal space-y-0.5 ps-4 text-xs text-(--ui-text-muted)" data-testid="duplex-steps">
+        <li>{{ $t('admin.scanners.duplex.step1') }}</li>
+        <li>{{ $t('admin.scanners.duplex.step2') }}</li>
+        <li>{{ $t('admin.scanners.duplex.step3') }}</li>
+      </ol>
+      <div v-if="model.duplex" class="ms-11 mt-3 grid gap-3 sm:grid-cols-3">
+        <UFormField :label="$t('admin.scanners.duplex.orderLabel')" :help="$t('admin.scanners.duplex.orderHelp')">
+          <USelect v-model="model.duplex_order" :items="orderItems" class="w-full" data-testid="duplex-order" />
+        </UFormField>
+        <UFormField :label="$t('admin.scanners.duplex.rotationLabel')">
+          <USelect v-model="model.duplex_rotation" :items="rotationItems" class="w-full" />
+        </UFormField>
+        <UFormField :label="$t('admin.scanners.duplex.waitLabel')">
+          <USelect v-model="model.duplex_wait" :items="waitItems" class="w-full" />
+        </UFormField>
+      </div>
     </div>
   </div>
 </template>

@@ -20,7 +20,18 @@ SETTINGS = {
 	"color_mode": {"type": "string", "enum": list(scanners.COLOR_MODES)},
 	"ocr_languages": string(3, 64),
 	"naming": {"type": "string", "enum": list(scanners.NAMING)},
-	"separation": {"type": "boolean"},  # separator sheets divide a feed into documents (D-200), off by default
+	"separation": {
+		"type": "boolean"
+	},  # separator sheets divide a feed into documents (D-200), off by default
+	# Manual duplex with the QR control sheet (D-202), off by default; the second pass's calibrated order and turn
+	"duplex": {"type": "boolean"},
+	"duplex_order": {"type": "string", "enum": list(scanners.DUPLEX_ORDERS)},
+	"duplex_rotation": {"type": "integer", "enum": list(scanners.DUPLEX_ROTATIONS)},
+	"duplex_wait": {
+		"type": "integer",
+		"minimum": scanners.DUPLEX_WAIT[0],
+		"maximum": scanners.DUPLEX_WAIT[1],
+	},
 }
 
 
@@ -68,6 +79,15 @@ def test_scan(r: ApiRequest):
 def file_whole(r: ApiRequest):
 	out = scanners.start_task("file_whole", {"batch": r.params["batch"]}, r.params["id"])
 	scanners._audit(r.user, "scanner.feed_filed_whole", r.params["id"], feed=r.params["batch"])
+	return ApiResponse(out, 202)
+
+
+def duplex_session(r: ApiRequest):
+	action = r.params["action"]
+	if action not in scanners.DUPLEX_ACTIONS:
+		raise scanners._invalid("action", "file, merge or discard")
+	out = scanners.start_task(f"duplex_{action}", {"session": r.params["session"]}, r.params["id"])
+	scanners._audit(r.user, f"scanner.duplex_{action}", r.params["id"], session=r.params["session"])
 	return ApiResponse(out, 202)
 
 
@@ -185,6 +205,15 @@ ROUTES = (
 		"admin/scanners/{id}/feeds/{batch}/file-whole",
 		file_whole,
 		"File a feed that held only separator sheets as one document (result by task; D-200)",
+		status=202,
+		errors=("not_found", "scanner_worker_offline", "scanner_integration_off"),
+	),
+	_admin(
+		"POST",
+		"admin/scanners/{id}/duplex/{session}/{action}",
+		duplex_session,
+		"Decide a waiting or held duplex session: file each pass as its own document, assemble anyway, or discard"
+		" both passes (result by task; D-202)",
 		status=202,
 		errors=("not_found", "scanner_worker_offline", "scanner_integration_off"),
 	),

@@ -8,6 +8,10 @@ lost). One document at a time, a waiting period when memory is short, bounded by
 Separator sheets (D-200): for each spool/separate/<id>/request.json (v 2) the detector (separator.py) classifies
 the feed's pages in a child process with a time limit; result.json lists one class per page, in order. A fault
 or a timeout answers ok: false, and the worker then files the feed whole.
+
+Manual duplex (D-202): a v 3 request also recognises the duplex sheet and returns page thumbnails (and, with
+`compare`, each page's likeness to the first pass); an OCR request's `rotate` lists pages turned by 180° in the PDF
+(the /Rotate entry: lossless) before OCR.
 """
 
 from __future__ import annotations
@@ -65,6 +69,16 @@ def process(work: str) -> None:
         return finish(
             work, {"ok": False, "error": "img2pdf: " + p.stderr.strip()[-200:]}
         )
+    turn = req.get("rotate") or []
+    if turn:
+        if not all(isinstance(n, int) and 1 <= n <= len(pages) for n in turn):
+            return finish(work, {"ok": False, "error": "bad rotate"})
+        import pikepdf
+
+        with pikepdf.open(os.path.join(work, "raw.pdf"), allow_overwriting_input=True) as pdf:
+            for n in turn:
+                pdf.pages[n - 1].rotate(180, relative=True)
+            pdf.save(os.path.join(work, "raw.pdf"))
     t0 = time.time()
     p = run(
         ["ocrmypdf", "--quiet", "--output-type", "pdf", "--optimize", "0", "--rotate-pages",
@@ -106,11 +120,17 @@ def separate(work: str) -> None:
         req = json.load(f)
     pages = sorted(p for p in os.listdir(work) if re.fullmatch(r"p\d{4}\.jpg", p))
     res = int(req.get("resolution") or 300)
-    if req.get("v") != 2 or not pages or not 50 <= res <= 1200:
+    if req.get("v") not in (2, 3) or not pages or not 50 <= res <= 1200:
         return finish(work, {"ok": False, "error": "bad request"})
+    flags = []
+    if req.get("v") == 3:
+        flags += ["--duplex"] if req.get("duplex") else []
+        flags += ["--thumbs"] if req.get("thumbs") else []
+        if req.get("compare") == "fronts.json" and os.path.exists(os.path.join(work, "fronts.json")):
+            flags += ["--compare", "fronts.json"]
     t0 = time.time()
     try:
-        p = run([sys.executable, "/opt/cloudy/separator.py", str(res), *pages], work, 60 + 15 * len(pages))
+        p = run([sys.executable, "/opt/cloudy/separator.py", *flags, str(res), *pages], work, 60 + 15 * len(pages))
         found = json.loads(p.stdout) if p.returncode == 0 else None
     except (subprocess.TimeoutExpired, ValueError):
         found = None
@@ -121,8 +141,8 @@ def separate(work: str) -> None:
             pass
     if not isinstance(found, list) or len(found) != len(pages):
         return finish(work, {"ok": False, "error": "detector failed"})
-    counts = {c: sum(1 for x in found if x.get("class") == c) for c in ("separator", "document", "uncertain")}
-    finish(work, {"ok": True, "v": 2, "pages": found, "seconds": round(time.time() - t0, 1), "counts": counts})
+    counts = {c: sum(1 for x in found if x.get("class") == c) for c in ("separator", "duplex", "document", "uncertain")}
+    finish(work, {"ok": True, "v": req.get("v"), "pages": found, "seconds": round(time.time() - t0, 1), "counts": counts})
 
 
 def finish(work: str, result: dict) -> None:

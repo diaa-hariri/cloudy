@@ -38,7 +38,14 @@ OCR_LANGUAGES = ("fra", "eng", "deu", "ara", "ita", "spa")
 NAMING = ("account", "off")
 STALE_SECONDS = 60  # a status older than this: the worker is not running
 SYNC_ACTIVE, SYNC_IDLE = 5, 30  # seconds between worker syncs, integration on / off
-TASK_KINDS = ("discover", "probe", "test", "file_whole")
+TASK_KINDS = ("discover", "probe", "test", "file_whole", "duplex_file", "duplex_merge", "duplex_discard")
+DUPLEX_ACTIONS = ("file", "merge", "discard")  # an administrator's decision on a duplex session (D-202)
+DUPLEX_ORDERS = (
+	"reversed",
+	"same",
+)  # the second pass: last sheet first (a turned-over stack) or first sheet first
+DUPLEX_ROTATIONS = (0, 180)
+DUPLEX_WAIT = (30, 600)  # seconds the worker waits for the second pass
 BATCH_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")  # a feed in the worker's spool (its scan id)
 MAX_SCANNERS = 8
 MAX_PAUSE_MINUTES = 7 * 24 * 60
@@ -75,6 +82,14 @@ def ensure_tables() -> None:
 	)
 	# Separator sheets (D-200): off for every scanner unless an administrator turns it on.
 	frappe.db.sql_ddl(f"alter table `{TABLE}` add column if not exists separation tinyint not null default 0")
+	# Manual duplex with the QR control sheet (D-202): off for every scanner unless an administrator turns it on.
+	for column, decl in (
+		("duplex", "tinyint not null default 0"),
+		("duplex_order", "varchar(8) not null default 'reversed'"),
+		("duplex_rotation", "smallint not null default 0"),
+		("duplex_wait", "smallint not null default 120"),
+	):
+		frappe.db.sql_ddl(f"alter table `{TABLE}` add column if not exists {column} {decl}")
 	frappe.db.sql_ddl(
 		f"""create table if not exists `{TASKS}` (
 			name char(36) character set ascii not null primary key,
@@ -218,6 +233,10 @@ def _view(r) -> dict:
 		"ocr_languages": r.ocr_languages,
 		"naming": r.naming,
 		"separation": bool(cint(r.separation)),
+		"duplex": bool(cint(r.duplex)),
+		"duplex_order": r.duplex_order or "reversed",
+		"duplex_rotation": cint(r.duplex_rotation),
+		"duplex_wait": cint(r.duplex_wait) or 120,
 		"state": "paused" if paused else ("active" if r.state == "paused" else r.state),
 		"paused_until": r.paused_until if paused else None,
 		"worker_online": online,
@@ -347,10 +366,11 @@ def create(actor: str, b: dict) -> dict:
 	scanner_id = str(uuid.uuid4())
 	frappe.db.sql(
 		f"""insert into `{TABLE}` (name, label, address, device_uuid, make_model, owner_user, folder, resolution,
-			color_mode, ocr_languages, naming, separation, state, token_hash, token_secret, created, modified,
-			tls_sha256)
+			color_mode, ocr_languages, naming, separation, duplex, duplex_order, duplex_rotation, duplex_wait, state,
+			token_hash, token_secret, created, modified, tls_sha256)
 		values (%(name)s, %(label)s, %(address)s, %(uuid)s, %(model)s, %(user)s, %(folder)s, %(res)s, %(color)s,
-			%(langs)s, %(naming)s, %(separation)s, 'active', %(hash)s, %(secret)s, %(now)s, %(now)s, %(pin)s)""",
+			%(langs)s, %(naming)s, %(separation)s, %(duplex)s, %(duplex_order)s, %(duplex_rotation)s, %(duplex_wait)s,
+			'active', %(hash)s, %(secret)s, %(now)s, %(now)s, %(pin)s)""",
 		{
 			"name": scanner_id,
 			"label": _label(b.get("label") or b.get("make_model") or "Scanner"),
@@ -365,6 +385,12 @@ def create(actor: str, b: dict) -> dict:
 			"langs": _languages(b.get("ocr_languages") or "fra+eng+deu+ara"),
 			"naming": _choice("naming", b.get("naming") or "account", NAMING),
 			"separation": _flag("separation", b.get("separation", False)),
+			"duplex": _flag("duplex", b.get("duplex", False)),
+			"duplex_order": _choice("duplex_order", b.get("duplex_order") or "reversed", DUPLEX_ORDERS),
+			"duplex_rotation": _choice(
+				"duplex_rotation", cint(b.get("duplex_rotation") or 0), DUPLEX_ROTATIONS
+			),
+			"duplex_wait": _wait(b.get("duplex_wait", 120)),
 			"hash": digest,
 			"secret": secret,
 			"now": now,
@@ -386,6 +412,12 @@ def _flag(field, value) -> int:
 	if not isinstance(value, bool):
 		raise _invalid(field, "must be true or false")
 	return int(value)
+
+
+def _wait(value) -> int:
+	if isinstance(value, bool) or not isinstance(value, int) or not DUPLEX_WAIT[0] <= value <= DUPLEX_WAIT[1]:
+		raise _invalid("duplex_wait", f"between {DUPLEX_WAIT[0]} and {DUPLEX_WAIT[1]} seconds")
+	return value
 
 
 def _choice(field, value, allowed):
@@ -419,6 +451,14 @@ def update(actor: str, scanner_id: str, b: dict) -> dict:
 		values["naming"] = _choice("naming", b["naming"], NAMING)
 	if "separation" in b:
 		values["separation"] = _flag("separation", b["separation"])
+	if "duplex" in b:
+		values["duplex"] = _flag("duplex", b["duplex"])
+	if "duplex_order" in b:
+		values["duplex_order"] = _choice("duplex_order", b["duplex_order"], DUPLEX_ORDERS)
+	if "duplex_rotation" in b:
+		values["duplex_rotation"] = _choice("duplex_rotation", cint(b["duplex_rotation"]), DUPLEX_ROTATIONS)
+	if "duplex_wait" in b:
+		values["duplex_wait"] = _wait(b["duplex_wait"])
 	if values:
 		values["modified"] = now_datetime()
 		sets = ", ".join(f"`{k}` = %({k})s" for k in values)
@@ -495,6 +535,12 @@ def start_task(kind: str, args: dict, scanner_id: str | None = None) -> dict:
 		if not BATCH_ID.fullmatch(batch):
 			raise _invalid("batch", "a feed of this scanner")
 		args = {"batch": batch}
+	elif kind in ("duplex_file", "duplex_merge", "duplex_discard"):  # a duplex session's decision (D-202)
+		get_scanner(scanner_id)
+		session = str(args.get("session") or "")
+		if not BATCH_ID.fullmatch(session):
+			raise _invalid("session", "a duplex session of this scanner")
+		args = {"session": session}
 	else:
 		raise _invalid("kind", "unknown")
 	if not integration_enabled():
@@ -609,6 +655,11 @@ def sync(b: dict) -> dict:
 				"color_mode": r.color_mode,
 				"ocr_languages": r.ocr_languages,
 				"separation": bool(cint(r.separation)),
+				"duplex": bool(cint(r.duplex)),
+				"duplex_order": r.duplex_order or "reversed",
+				"duplex_rotation": cint(r.duplex_rotation),
+				"duplex_wait": cint(r.duplex_wait) or 120,
+				"config_rev": config_rev(r),
 				"state": r.state,
 				"token": decrypt(r.token_secret),
 			}
@@ -619,6 +670,14 @@ def sync(b: dict) -> dict:
 			for t in tasks
 		],
 	}
+
+
+def config_rev(r) -> str:
+	"""A fingerprint of what a scan is filed with (account, folder, quality, languages, naming, duplex calibration):
+	a duplex session must end with the settings it started with (D-202). Carries no readable value."""
+	parts = (r.owner_user, r.folder, cint(r.resolution), r.color_mode, r.ocr_languages, r.naming,
+		r.duplex_order or "reversed", cint(r.duplex_rotation))  # fmt: skip
+	return hashlib.sha256("\x1f".join(str(x) for x in parts).encode()).hexdigest()[:16]
 
 
 # --- uploads with a scanner's credential ------------------------------------------------------------------

@@ -1209,6 +1209,76 @@
         "offConfirmTitle": "Turn off the scanner integration?",
         "offConfirmBody": "Every scanner stops scanning and searches end. Scanners keep their settings, and scans not yet filed wait until it is turned on again.",
         "offConfirm": "Turn off"
+      },
+      "duplex": {
+        "label": "Manual double-sided scanning",
+        "help": "With the duplex sheet on top, Cloudy scans the fronts, waits for you to turn the pages over and reinsert them, then files one PDF with every page in order. Separation is off for that document only.",
+        "sheet": "Duplex sheet (A4 PDF)",
+        "calibrationSheet": "Calibration pages (PDF, print double-sided)",
+        "step1": "Put the duplex sheet on top of the document and load everything into the feeder.",
+        "step2": "When the scanner has finished, take the pages out, turn the stack over and load it again, without the duplex sheet.",
+        "step3": "Cloudy assembles the fronts and backs into one PDF in the scanner's folder.",
+        "orderLabel": "Second pass order",
+        "orderHelp": "Measured by scanning the calibration pages.",
+        "order": {
+          "reversed": "Last sheet first",
+          "same": "First sheet first"
+        },
+        "rotationLabel": "Second pass orientation",
+        "rotation": {
+          "0": "Upright",
+          "180": "Upside down"
+        },
+        "waitLabel": "Wait for the backs",
+        "seconds": "{n} seconds",
+        "short": "Double-sided",
+        "ready": "Ready (duplex sheet)",
+        "nativeYes": "This scanner advertises automatic duplex (not used by Cloudy yet).",
+        "nativeNo": "This scanner scans one side at a time.",
+        "state": {
+          "waiting": "Waiting for the backs: {pages} front page(s), {seconds} s left",
+          "waitingShort": "Waiting for the backs",
+          "scanning_back": "Scanning the backs",
+          "validating": "Checking the backs",
+          "merging": "Assembling the document",
+          "completed": "Double-sided scan complete ({pages} pages)",
+          "calibrated": "Calibration measured",
+          "recovery": "Double-sided scan needs attention",
+          "filed": "Filed as separate documents",
+          "discarded": "Discarded"
+        },
+        "reason": {
+          "expired": "The backs did not arrive in time.",
+          "page_count": "The two passes have different page counts.",
+          "control_sheet": "A control sheet was found where it does not belong.",
+          "unreadable": "A page could not be read with certainty.",
+          "same_side": "The same sides seem to have been scanned twice.",
+          "settings_changed": "The scanner's settings changed during the scan.",
+          "back_incomplete": "The second pass stopped before the end (paper jam or interruption).",
+          "sheet_position": "The duplex sheet was not the first page.",
+          "sheet_only": "Only the duplex sheet was scanned.",
+          "held": "The assembled document could not be filed.",
+          "calibration_invalid": "The calibration pages were not in the expected order."
+        },
+        "keptBody": "Every page is kept: {front} from the first pass and {back} from the second. Nothing was filed.",
+        "waitingBody": "The fronts are kept until the backs are scanned. If they will not come, decide here.",
+        "fileBoth": "File each pass separately",
+        "fileFront": "File the fronts only",
+        "merge": "Assemble anyway",
+        "discard": "Discard",
+        "discardTitle": "Discard this double-sided scan?",
+        "discardBody": "The {pages} scanned pages will be deleted from the scanner's queue. Nothing is in Drive yet. This cannot be undone.",
+        "done": {
+          "file": "Filed as separate documents",
+          "merge": "Document assembled",
+          "discard": "Scan discarded"
+        },
+        "notDone": "Not possible any more: the scan has changed. The list has been refreshed.",
+        "calibrationResult": "Calibration: backs arrive {order}, {rotation}.",
+        "calibrationMatches": "The settings already match.",
+        "calibrationFailed": "Calibration failed: load the six calibration pages in order and try again.",
+        "apply": "Apply",
+        "applied": "Calibration applied"
       }
     },
     "agenda": {
