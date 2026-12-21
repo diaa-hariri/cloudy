@@ -35,6 +35,13 @@ The update:
    database keeps running), installs new apps, runs the database migrations, starts everything and waits until
    Cloudy answers.
 
+## Updating from 1.1.0 to 1.2.0
+
+`sudo ./cloudy update cloudy-server-v1.2.0.tar.gz`. It downloads the new images (the `cloudy-scanner` image now
+also reads separator sheets) and runs a small migration (one Agenda settings table, one scanner column). Separator
+sheets and the Agenda administrators' view stay off until an administrator turns them on. Nothing else changes in
+`.env`. Updating from 0.1.0 or 0.1.1 straight to 1.2.0 works the same way and includes the steps below.
+
 ## Updating from 0.1.x to 1.1.0
 
 The same command, `sudo ./cloudy update cloudy-server-v1.1.0.tar.gz`, from 0.1.0 or 0.1.1. In addition to the
