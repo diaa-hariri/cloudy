@@ -105,6 +105,38 @@ class TestLockedFolder(TestLensJobs):
 		call("POST", "lens/locked/move", {"ids": [item], "locked": True})
 		self.assertTrue(frappe.db.get_value("Cloudy Share Link", link["id"], "revoked_at"))
 
+	def test_album_links_never_cover_locked_items(self):
+		"""CLD-05: an album link created before a photo is locked stops covering it everywhere."""
+		from cloudy_core import links as core_links
+
+		from cloudy_lens import links as lens_links
+
+		kept, _, kept_ref = self.asset()
+		secret, _, secret_ref = self.asset()
+		album = lens.create_album(self.user, "Shared", [kept, secret])
+		frappe.db.set_single_value("Cloudy Settings", "share_links_enabled", 1)
+		link = core_links.create(self.user, "lens_album", album)
+		row = frappe.get_doc("Cloudy Share Link", link["id"])
+		self.assertTrue(core_links.covers(row.name, secret_ref, self.user))
+		self.assertEqual(len(lens_links.archive_entries(row, {})[1]), 2)
+
+		call("PUT", "lens/locked/pin", {"pin": "2468", "password": PASSWORD})
+		call("POST", "lens/locked/move", {"ids": [secret], "locked": True})
+		self.assertFalse(frappe.db.get_value("Cloudy Share Link", link["id"], "revoked_at"))
+		self.assertFalse(core_links.covers(row.name, secret_ref, self.user))
+		self.assertTrue(core_links.covers(row.name, kept_ref, self.user))
+		self.assertEqual([r for r, _ in lens_links.archive_entries(row, {})[1]], [kept_ref])
+		with self.assertRaises(ApiError) as e:
+			lens_links.download_ref(row, secret)
+		self.assertEqual(e.exception.status, 404)
+		self.assertEqual(lens_links.download_ref(row, kept)[0].name, kept_ref)
+		self.assertEqual(lens_links.content(row, {})["total"], 1)
+		self.assertEqual([r for r, _ in lens.archive_entries(self.user, [], album)[1]], [kept_ref])
+
+		call("POST", "lens/locked/move", {"ids": [secret], "locked": False})
+		self.assertTrue(core_links.covers(row.name, secret_ref, self.user))
+		self.assertEqual(len(lens_links.archive_entries(row, {})[1]), 2)
+
 
 class TestPartners(TestLensJobs):
 	def setUp(self):

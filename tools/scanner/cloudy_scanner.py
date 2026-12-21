@@ -13,6 +13,10 @@ state machine, journal and retries, with the configuration read from Cloudy Core
   OCR service (no network), which shares only the spool.
 - Uploads use the scanner's own credential, which can only upload into its destination.
 - Logs carry states, counts and errors, never document text or credentials.
+- Separator sheets (D-200, per scanner, off by default): a finished feed is first read by the OCR service's
+  detector; positively identified separator pages divide it into documents, each a scan of its own (OCR, upload,
+  verification and Drive's naming as any scan). Any doubt files the whole feed as one PDF, as without the setting.
+  The feed's pages stay in the spool until every document is verified.
 """
 
 from __future__ import annotations
@@ -39,7 +43,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo
 
-VERSION = "1.1.1"
+VERSION = "1.2.0"
 SPOOL = os.environ.get("CLOUDY_SCANNER_SPOOL", "/spool")
 CORE = os.environ.get("CLOUDY_CORE_URL", "http://bench:8000")
 CORE_HOST = os.environ.get("CLOUDY_CORE_HOST", "cloudy.localhost")
@@ -49,6 +53,7 @@ POLL_SECONDS = 3
 SETTLE_SECONDS = float(os.environ.get("CLOUDY_SCANNER_SETTLE_SECONDS", "6"))
 KEEP_VERIFIED_DAYS = 7
 KEEP_INCOMPLETE_DAYS = 14
+SEPARATION_TIMEOUT = 20 * 60  # the detector's answer is awaited this long, then the feed is filed whole
 CHUNK = 8 << 20
 ESCL_NS = {
     "pwg": "http://www.pwg.org/schemas/2010/12/sm",
@@ -152,6 +157,13 @@ def db() -> sqlite3.Connection:
                 error text, ocr text, size integer, sha256 text, upload_id text, ticket text, tus_token text,
                 node_id text, folder_id text, verified_at text, updated_at text)"""
         )
+        # Separator sheets (D-200): whether the feed is to be separated (the setting when it was scanned), the
+        # document's feed and place in it, and the feed's outcome (JSON).
+        have = {r[1] for r in c.execute("pragma table_info(scans)")}
+        for col, decl in (("separate", "integer default 0"), ("parent", "text"), ("part", "integer"),
+                          ("parts", "integer"), ("separation", "text")):  # fmt: skip
+            if col not in have:
+                c.execute(f"alter table scans add column {col} {decl}")
         _local.db = c
     return c
 
@@ -373,8 +385,8 @@ def scan_feeder(c: dict, st: dict, reason: str) -> dict:
     name = started.strftime("Scan %Y-%m-%d %H-%M-%S.pdf")
     os.makedirs(sdir(sid), mode=0o700)
     db().execute(
-        "insert into scans (id, scanner, created_at, name, status, updated_at) values (?,?,?,?,?,?)",
-        (sid, c["id"], now(), name, "scanning", now()),
+        "insert into scans (id, scanner, created_at, name, status, updated_at, separate) values (?,?,?,?,?,?,?)",
+        (sid, c["id"], now(), name, "scanning", now(), 1 if c.get("separation") else 0),
     )
     st["scanning"] = sid
     log(f"scanner {c['id'][:8]}: scan {sid} starting ({reason})")
@@ -547,6 +559,12 @@ def ocr_request(r: sqlite3.Row, c: dict) -> None:
         produced = os.path.join(work, "out.pdf")
         if not res.get("ok") or not os.path.exists(produced):
             raise RuntimeError("OCR service: " + str(res.get("error", "failed"))[:200])
+        if r["parent"] and res.get("pages") != r["pages"]:
+            # A document of a separated feed must hold exactly its pages; never upload it otherwise.
+            shutil.rmtree(work, ignore_errors=True)
+            setv(r["id"], status="hold", error=f"page count: {res.get('pages')} in the PDF, {r['pages']} expected")
+            log(f"scan {r['id']}: HOLD, the PDF does not have its {r['pages']} page(s) (kept in the spool)")
+            return
         os.replace(produced, final)
         shutil.rmtree(work, ignore_errors=True)
         setv(r["id"], status="ready", ocr=res.get("ocr", "none"), size=os.path.getsize(final), sha256=sha256_of(final),
@@ -571,6 +589,173 @@ def ocr_request(r: sqlite3.Row, c: dict) -> None:
             )
         os.replace(tmp, os.path.join(work, "request.json"))
     setv(r["id"], next_try=time.time() + 5)  # look again shortly
+
+
+# --- separator sheets (D-200) ---------------------------------------------------------------------------------
+
+
+def plan_parts(classes: list[str]) -> tuple[str, list[list[int]]]:
+    """The feed's documents from the detector's page classes (0-based page indexes).
+
+    "none": no separator, the feed is one document as before; "unclear": a page was neither certainly a separator
+    nor certainly not, so the feed stays whole; "separators_only": nothing but separator sheets; "split": the
+    documents, in page order. Every page is accounted for: separators plus the documents' pages are the feed."""
+    if not classes or any(c not in ("separator", "document", "uncertain") for c in classes):
+        return "failed", []
+    if "uncertain" in classes:
+        return "unclear", []
+    if "separator" not in classes:
+        return "none", []
+    parts: list[list[int]] = []
+    current: list[int] = []
+    for i, c in enumerate(classes):
+        if c == "separator":
+            if current:
+                parts.append(current)
+            current = []
+        else:
+            current.append(i)
+    if current:
+        parts.append(current)
+    if not parts:
+        return "separators_only", []
+    flat = [i for part in parts for i in part]
+    separators = [i for i, c in enumerate(classes) if c == "separator"]
+    if (
+        flat != [i for i, c in enumerate(classes) if c == "document"]
+        or len(flat) + len(separators) != len(classes)
+        or any(part[-1] - part[0] + 1 != len(part) for part in parts)
+    ):
+        raise AssertionError("page accounting")  # cannot happen: guards the invariant
+    return "split", parts
+
+
+def _pages(sid: str) -> list[str]:
+    return sorted(p for p in os.listdir(sdir(sid)) if p.startswith("p") and p.endswith(".jpg"))
+
+
+def _outcome(sid: str, outcome: str, **kw) -> str:
+    return json.dumps({"outcome": outcome, "at": now(), **kw})
+
+
+def file_whole(r: sqlite3.Row, outcome: str, reason: str) -> None:
+    """The feed as one document, exactly as without separation (same pages, same name)."""
+    shutil.rmtree(os.path.join(SPOOL, "separate", r["id"]), ignore_errors=True)
+    setv(r["id"], status="scanned", separate=0, next_try=0, separation=_outcome(r["id"], outcome, pages=r["pages"]))
+    log(f"scan {r['id']}: filed as one document ({outcome}: {reason})")
+
+
+def separate_request(r: sqlite3.Row, c: dict) -> None:
+    """A finished feed to the detector: its pages' fingerprints first (manifest.json), then a copy for the OCR
+    service (spool/separate/<id>/)."""
+    sid = r["id"]
+    pages = _pages(sid)
+    manifest = os.path.join(sdir(sid), "manifest.json")
+    if not os.path.exists(manifest):
+        tmp = manifest + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"pages": [{"name": p, "sha256": sha256_of(os.path.join(sdir(sid), p))} for p in pages]}, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, manifest)
+    work = os.path.join(SPOOL, "separate", sid)
+    if not os.path.exists(os.path.join(work, "request.json")):
+        shutil.rmtree(work, ignore_errors=True)
+        os.makedirs(work, mode=0o700)
+        for p in pages:
+            shutil.copyfile(os.path.join(sdir(sid), p), os.path.join(work, p))
+        tmp = os.path.join(work, ".request.json")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"v": 2, "resolution": int(c.get("resolution", 300))}, f)
+        os.replace(tmp, os.path.join(work, "request.json"))
+    setv(sid, status="separating", next_try=time.time() + 2)
+
+
+def separate_result(r: sqlite3.Row) -> None:
+    sid = r["id"]
+    work = os.path.join(SPOOL, "separate", sid)
+    result = os.path.join(work, "result.json")
+    if not os.path.exists(result):
+        try:
+            age = time.time() - os.path.getmtime(os.path.join(work, "request.json"))
+        except OSError:
+            setv(sid, status="scanned", next_try=0)  # the request is gone (spool restored): ask again
+            return
+        if age > SEPARATION_TIMEOUT:
+            return file_whole(r, "failed", "no answer from the detector")
+        setv(sid, next_try=time.time() + 3)
+        return
+    try:
+        with open(result, encoding="utf-8") as f:
+            res = json.load(f)
+    except ValueError:
+        res = {"ok": False, "error": "unreadable answer"}
+    with open(os.path.join(sdir(sid), "manifest.json"), encoding="utf-8") as f:
+        manifest = json.load(f)["pages"]
+    pages = _pages(sid)
+    if [m["name"] for m in manifest] != pages or any(
+        sha256_of(os.path.join(sdir(sid), m["name"])) != m["sha256"] for m in manifest
+    ):
+        setv(sid, status="hold", error="the feed's pages changed in the spool")
+        log(f"scan {sid}: HOLD, its pages no longer match their fingerprints (kept in the spool)")
+        return
+    found = res.get("pages") if res.get("ok") else None
+    if not isinstance(found, list) or [x.get("page") for x in found] != pages:
+        return file_whole(r, "failed", str(res.get("error") or "the detector's answer does not cover the feed")[:120])
+    outcome, parts = plan_parts([x.get("class") for x in found])
+    separators = sum(1 for x in found if x.get("class") == "separator")
+    if outcome in ("none", "unclear", "failed"):
+        reasons = sorted({x.get("reason", "") for x in found if x.get("class") == "uncertain"})
+        return file_whole(r, outcome, "; ".join(reasons)[:120] or outcome)
+    if outcome == "separators_only":
+        shutil.rmtree(work, ignore_errors=True)
+        setv(sid, status="separators", separation=_outcome(sid, outcome, pages=len(pages), separators=separators))
+        log(f"scan {sid}: only separator sheets ({len(pages)} page(s)); kept, nothing filed")
+        return
+    # The documents: their pages linked from the feed (same bytes, checked), then all rows in one transaction.
+    base = r["name"][:-4] if r["name"].endswith(".pdf") else r["name"]
+    rows = []
+    for k, part in enumerate(parts, 1):
+        cid = f"{sid}-d{k:02d}"
+        cdir = sdir(cid)
+        os.makedirs(cdir, mode=0o700, exist_ok=True)
+        for j, i in enumerate(part, 1):
+            src, dst = os.path.join(sdir(sid), pages[i]), os.path.join(cdir, f"p{j:04d}.jpg")
+            if not (os.path.exists(dst) and sha256_of(dst) == manifest[i]["sha256"]):
+                tmp = dst + ".tmp"
+                shutil.copyfile(src, tmp)
+                os.replace(tmp, dst)
+            if sha256_of(dst) != manifest[i]["sha256"]:
+                raise RuntimeError("a document page differs from the feed's page")
+        name = r["name"] if len(parts) == 1 else f"{base} - {k} of {len(parts)}.pdf"
+        rows.append((cid, r["scanner"], r["created_at"], name, "scanned", len(part), sid, k, len(parts), now()))
+    con = db()
+    con.execute("begin immediate")
+    try:
+        con.executemany(
+            "insert or ignore into scans (id, scanner, created_at, name, status, pages, parent, part, parts, updated_at)"
+            " values (?,?,?,?,?,?,?,?,?,?)",
+            rows,
+        )
+        con.execute(
+            "update scans set status='split', error=null, next_try=0, separation=?, updated_at=? where id=?",
+            (_outcome(sid, "split", pages=len(pages), separators=separators, parts=len(parts)), now(), sid),
+        )
+        con.execute("commit")
+    except BaseException:
+        con.execute("rollback")
+        raise
+    shutil.rmtree(work, ignore_errors=True)
+    log(f"scan {sid}: {len(pages)} page(s) separated into {len(parts)} document(s), {separators} separator page(s)")
+    WAKE.set()
+
+
+def finish_split() -> None:
+    """A separated feed is done once all its documents are verified: its pages then follow the verified rule."""
+    for r in db().execute("select id from scans where status='split'").fetchall():
+        kids = db().execute("select status, verified_at from scans where parent=?", (r["id"],)).fetchall()
+        if kids and all(k["status"] in ("verified", "purged") for k in kids):
+            setv(r["id"], status="split-verified", verified_at=max(k["verified_at"] or now() for k in kids))
 
 
 def sha256_of(path: str) -> str:
@@ -714,6 +899,8 @@ def housekeeping() -> None:
     for status, days in (
         ("verified", KEEP_VERIFIED_DAYS),
         ("incomplete", KEEP_INCOMPLETE_DAYS),
+        ("split-verified", KEEP_VERIFIED_DAYS),  # a separated feed, all its documents verified (D-200)
+        ("separators", KEEP_INCOMPLETE_DAYS),  # only separator sheets: kept as long as an incomplete feed
     ):
         cutoff = (dt.datetime.now(dt.UTC) - dt.timedelta(days=days)).isoformat(
             timespec="seconds"
@@ -727,7 +914,13 @@ def housekeeping() -> None:
             .fetchall()
         ):
             shutil.rmtree(sdir(r["id"]), ignore_errors=True)
-            setv(r["id"], status="purged" if status == "verified" else "discarded")
+            setv(r["id"], status={"verified": "purged", "split-verified": "split-purged"}.get(status, "discarded"))
+    # Detector copies left behind by an interrupted run (their feed has moved on).
+    root = os.path.join(SPOOL, "separate")
+    for d in os.listdir(root) if os.path.isdir(root) else ():
+        row = db().execute("select status from scans where id=?", (d,)).fetchone()
+        if not row or row["status"] != "separating":
+            shutil.rmtree(os.path.join(root, d), ignore_errors=True)
 
 
 def pipeline_loop() -> None:
@@ -739,7 +932,8 @@ def pipeline_loop() -> None:
         rows = (
             db()
             .execute(
-                "select * from scans where status in ('scanned','ready','uploading') and next_try <= ? order by created_at",
+                "select * from scans where status in ('scanned','separating','ready','uploading') and next_try <= ?"
+                " order by created_at, id",
                 (time.time(),),
             )
             .fetchall()
@@ -752,7 +946,11 @@ def pipeline_loop() -> None:
             if not c:
                 continue  # its scanner was removed: kept in the spool, never uploaded elsewhere
             try:
-                if r["status"] == "scanned":
+                if r["status"] == "scanned" and r["separate"] and not r["parent"]:
+                    separate_request(r, c)
+                elif r["status"] == "separating":
+                    separate_result(r)
+                elif r["status"] == "scanned":
                     ocr_request(r, c)
                 else:
                     upload(r, c)
@@ -773,6 +971,10 @@ def pipeline_loop() -> None:
                 setv(r["id"], attempts=n, next_try=time.time() + delay, error=msg)
                 STATE.setdefault(r["scanner"], {})["last_error"] = f"{now()} {msg}"
                 log(f"scan {r['id']}: {msg}; retry in {delay // 60} min (attempt {n})")
+        try:
+            finish_split()
+        except Exception as e:  # noqa: BLE001 - a scanner or network fault must never stop the worker
+            log(f"separated feeds: {type(e).__name__}")
         WAKE.wait(5)
         WAKE.clear()
 
@@ -815,6 +1017,17 @@ def run_task(t: dict) -> None:
                 result, ok = {"error": "not a private address"}, False
             else:
                 result, ok = capabilities(address, probe=True), True
+        elif t["kind"] == "file_whole":
+            r = db().execute(
+                "select * from scans where id=? and scanner=? and status='separators'",
+                (str(t["args"].get("batch", "")), t["scanner"]),
+            ).fetchone()
+            if not r:
+                result, ok = {"error": "no such feed waiting"}, False
+            else:
+                file_whole(r, "manual", "the administrator's request")
+                WAKE.set()
+                result, ok = {"batch": r["id"], "pages": r["pages"]}, True
         elif t["kind"] == "test":
             STATE.setdefault(t["scanner"], {})["trigger"] = t[
                 "id"
@@ -844,13 +1057,31 @@ def report(scanner_id: str) -> dict:
         "armed": st.get("armed"),
         "identity": st.get("identity"),
         "scanning": bool(st.get("scanning")),
-        "pending": sum(counts.get(s, 0) for s in ("scanned", "ready", "uploading")),
+        "pending": sum(counts.get(s, 0) for s in ("scanned", "separating", "ready", "uploading")),
         "hold": counts.get("hold", 0),
         "incomplete": counts.get("incomplete", 0),
         "verified": counts.get("verified", 0) + counts.get("purged", 0),
         "last_scan_at": st.get("last_scan_at"),
         "last_error": st.get("last_error"),
+        "separators": counts.get("separators", 0),
+        "batches": batches(scanner_id),
     }
+
+
+def batches(scanner_id: str) -> list[dict]:
+    """The latest separated feeds (D-200) for the administration: outcome and counts only."""
+    out = []
+    for r in db().execute(
+        "select id, separation from scans where scanner=? and parent is null and separation is not null"
+        " order by created_at desc limit 5",
+        (scanner_id,),
+    ).fetchall():
+        try:
+            s = json.loads(r["separation"])
+        except ValueError:
+            continue
+        out.append({"id": r["id"], **{k: s.get(k) for k in ("outcome", "at", "pages", "parts", "separators")}})
+    return out
 
 
 def ocr_age() -> int | None:
@@ -912,6 +1143,7 @@ def main() -> int:
     SECRET = _secret()
     os.makedirs(os.path.join(SPOOL, "scans"), mode=0o700, exist_ok=True)
     os.makedirs(os.path.join(SPOOL, "ocr"), mode=0o700, exist_ok=True)
+    os.makedirs(os.path.join(SPOOL, "separate"), mode=0o700, exist_ok=True)
     db()
     log(f"Cloudy scanner worker {VERSION} started")
     import signal

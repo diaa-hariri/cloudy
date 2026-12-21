@@ -18,8 +18,9 @@ cloudy_apps = [
 		"path": "/agenda",
 		"order": 4,
 		"default_enabled": False,
-		# scan_v1: Smart Scan drafts, linked document (D-192); scan_review_v1: scan-appointments takes `reviewed`
-		"features": ["events_v1", "scan_v1", "scan_review_v1"],
+		# scan_v1: Smart Scan drafts, linked document (D-192); scan_review_v1: scan-appointments takes `reviewed`;
+		# admin_view_v1: administrators may see every appointment read-only (`admin_view` on events, D-201)
+		"features": ["events_v1", "scan_v1", "scan_review_v1", "admin_view_v1"],
 	}
 ]
 

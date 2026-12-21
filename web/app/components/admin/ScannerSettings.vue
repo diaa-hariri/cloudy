@@ -10,11 +10,14 @@ export interface ScannerSettingsModel {
   color_mode: 'RGB24' | 'Grayscale8'
   languages: string[]
   naming: boolean
+  separation: boolean
 }
 
 const model = defineModel<ScannerSettingsModel>({ required: true })
 const props = defineProps<{ resolutions?: number[]; colorModes?: string[] }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
+// The separator sheet (D-200): one static A4 PDF per language, the same codes in all of them.
+const sheetUrl = computed(() => `/separator/cloudy-separator-${['fr', 'ar'].includes(locale.value) ? locale.value : 'en'}.pdf`)
 const api = useApi()
 
 const LANGUAGES = ['fra', 'eng', 'deu', 'ara', 'ita', 'spa'] as const
@@ -125,5 +128,19 @@ function toggleLanguage(code: string, on: boolean | 'indeterminate') {
       </div>
     </fieldset>
     <USwitch v-model="model.naming" :label="$t('admin.scanners.naming')" :description="$t('admin.scanners.namingHelp')" />
+    <div>
+      <USwitch v-model="model.separation" :label="$t('admin.scanners.separation')" :description="$t('admin.scanners.separationHelp')" data-testid="scanner-separation" />
+      <a
+        :href="sheetUrl"
+        target="_blank"
+        rel="noopener"
+        class="ms-11 mt-1.5 inline-flex items-center gap-1.5 rounded-sm text-sm font-medium text-(--ui-primary) hover:underline focus-visible:outline-2 focus-visible:outline-(--ui-primary)"
+        data-testid="separator-sheet"
+      >
+        <UIcon name="i-lucide-download" class="size-4 shrink-0" />
+        {{ $t('admin.scanners.separatorSheet') }}
+      </a>
+      <p class="ms-11 mt-1 text-xs text-(--ui-text-muted)" data-testid="separator-print">{{ $t('admin.scanners.separatorPrint') }}</p>
+    </div>
   </div>
 </template>

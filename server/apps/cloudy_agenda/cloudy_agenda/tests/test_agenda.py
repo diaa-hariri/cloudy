@@ -230,3 +230,139 @@ class TestAgendaQueuedReplay(TestAgenda):
 		accounts.set_access(self.partner, apps={"agenda": False})
 		frappe.db.commit()
 		self.replay(event_id)
+
+
+class TestAdministratorsView(IntegrationTestCase):
+	"""D-201: administrators may see every appointment, read-only, only while the setting is on."""
+
+	def setUp(self):
+		from cloudy_core.identity import admin_policy
+
+		self.was_on = apps.enabled("agenda")
+		self.was_view = agenda.admin_view_setting()["admin_view"]
+		self.was_policy = admin_policy.required()
+		apps.set_enabled("Administrator", "agenda", True)
+		admin_policy.set_required(True, via="operator")
+		self.me = make_user("vme", apps=("agenda",))
+		self.partner = make_user("vpartner", apps=("agenda",))
+		self.admin = make_user("vadmin", apps=("agenda",), admin=True)  # two-factor enrolled
+		self.unenrolled = make_user("vadmin2", apps=("agenda",), admin=True, two_factor=False)
+		self.admin_no_agenda = make_user("vadmin3", apps=("lens",), admin=True)
+		frappe.db.commit()
+
+	def tearDown(self):
+		from cloudy_core import audit
+		from cloudy_core.identity import admin_policy
+
+		frappe.db.rollback()
+		agenda.set_admin_view("Administrator", self.was_view)
+		admin_policy.set_required(self.was_policy, via="operator")
+		audit.flush()
+		frappe.db.commit()
+		apps.set_enabled("Administrator", "agenda", self.was_on)
+		purge_test_app_data()
+		cleanup()
+
+	def create(self, user, **fields):
+		body = {"id": uid(), "title": "Dentist", "time_zone": ZONE, "start_local": wall(2, 10), **fields}
+		status, saved = call("POST", "agenda/events", body, as_user=user)
+		self.assertEqual(status, 201, saved)
+		return saved["event"]
+
+	def seen(self, user):
+		return {e["id"]: e for e in call("GET", "agenda/upcoming", as_user=user)[1]["events"]}
+
+	def switch(self, on: bool, user=None):
+		status, body = call("PUT", "admin/agenda", {"admin_view": on}, as_user=user or self.admin)
+		self.assertEqual(status, 200, body)
+		return body
+
+	def test_off_by_default_and_only_administrators_change_it(self):
+		self.switch(False)
+		self.assertEqual(call("GET", "admin/agenda", as_user=self.admin)[1]["admin_view"], False)
+		for user in (self.me, self.unenrolled):
+			self.assertEqual(call("GET", "admin/agenda", as_user=user)[0], 403)
+			self.assertEqual(call("PUT", "admin/agenda", {"admin_view": True}, as_user=user)[0], 403)
+		self.assertEqual(call("PUT", "admin/agenda", {"admin_view": "yes"}, as_user=self.admin)[0], 400)
+		self.assertFalse(agenda.admin_view_setting()["admin_view"])
+
+	def test_read_only_view_of_every_appointment_while_on(self):
+		self.switch(False)
+		mine = self.create(self.me, people=[{"id": account_id(self.partner), "role": "viewer"}])
+		private = self.create(self.me, title="Private")
+		draft = call(
+			"POST", "agenda/events", {"id": uid(), "title": "Draft", "time_zone": ZONE, "draft": True}, as_user=self.me
+		)[1]["event"]
+		shares = {s["user"]: s["role"] for s in agenda.collab.shares("agenda", [mine["id"]])[mine["id"]]}
+		pending = {(r.user, r.due_at) for r in reminders.pending("agenda", mine["id"])}
+
+		# Off: as before.
+		self.assertNotIn(private["id"], self.seen(self.admin))
+		self.assertEqual(call("GET", f"agenda/events/{private['id']}", as_user=self.admin)[0], 404)
+
+		on = self.switch(True)
+		self.assertEqual((on["admin_view"], on["changed_by"]), (True, self.admin))
+		from cloudy_core import audit
+
+		audit.flush()
+		logged = frappe.get_all(
+			"Cloudy Audit Event",
+			filters={"event": "agenda.admin_view_changed", "actor": self.admin},
+			fields=["details"],
+			order_by="creation desc",
+			limit=1,
+		)
+		self.assertEqual(frappe.parse_json(logged[0].details), {"enabled": True, "previous": False})
+
+		# On: every appointment, existing and new, read-only, with its owner named.
+		later = self.create(self.partner, title="Later")
+		seen = self.seen(self.admin)
+		for e in (mine, private, later):
+			self.assertIn(e["id"], seen)
+			self.assertEqual((seen[e["id"]]["role"], seen[e["id"]]["admin_view"]), ("viewer", True))
+		self.assertEqual(seen[private["id"]]["owner"]["id"], account_id(self.me))
+		self.assertEqual(seen[later["id"]]["owner"]["id"], account_id(self.partner))
+		self.assertNotIn(draft["id"], seen, "drafts stay their creator's")
+		self.assertEqual(call("GET", f"agenda/events/{draft['id']}", as_user=self.admin)[0], 404)
+		one = call("GET", f"agenda/events/{private['id']}", as_user=self.admin)
+		self.assertEqual((one[0], one[1]["admin_view"], one[1]["role"]), (200, True, "viewer"))
+		ranged = call(
+			"GET",
+			"agenda/events",
+			query={"from": utcnow().isoformat() + "+00:00", "to": (utcnow() + dt.timedelta(days=7)).isoformat() + "+00:00"},
+			as_user=self.admin,
+		)
+		self.assertIn(private["id"], {e["id"] for e in ranged[1]["events"]})
+
+		# Never more than seeing: no change, no deletion, no leaving.
+		self.assertEqual(
+			call("PATCH", f"agenda/events/{private['id']}", {"title": "Changed"}, as_user=self.admin)[1]["code"],
+			"read_only",
+		)
+		self.assertEqual(call("DELETE", f"agenda/events/{private['id']}", as_user=self.admin)[1]["code"], "read_only")
+		self.assertEqual(call("GET", f"agenda/events/{private['id']}", as_user=self.me)[1]["title"], "Private")
+		self.assertEqual(
+			{s["user"]: s["role"] for s in agenda.collab.shares("agenda", [mine["id"]])[mine["id"]]}, shares
+		)
+		self.assertEqual({(r.user, r.due_at) for r in reminders.pending("agenda", mine["id"])}, pending)
+		self.assertNotIn(self.admin, {r.user for r in reminders.pending("agenda", private["id"])})
+
+		# Ordinary people, administrators without two-factor, and without Agenda: unchanged.
+		self.assertNotIn(private["id"], self.seen(self.partner))
+		self.assertEqual(call("GET", f"agenda/events/{private['id']}", as_user=self.partner)[0], 404)
+		self.assertNotIn(private["id"], self.seen(self.unenrolled))
+		self.assertEqual(call("GET", "agenda/upcoming", as_user=self.admin_no_agenda)[1]["code"], "app_access_denied")
+
+		# A real share keeps its own role.
+		shared = self.create(self.me, title="Shared", people=[{"id": account_id(self.admin), "role": "editor"}])
+		self.assertEqual(
+			(self.seen(self.admin)[shared["id"]]["role"], self.seen(self.admin)[shared["id"]]["admin_view"]),
+			("editor", False),
+		)
+		self.assertFalse(self.seen(self.me)[private["id"]]["admin_view"])
+
+		# Off again: the usual rules at once.
+		self.switch(False)
+		self.assertNotIn(private["id"], self.seen(self.admin))
+		self.assertEqual(call("GET", f"agenda/events/{private['id']}", as_user=self.admin)[0], 404)
+		self.assertIn(shared["id"], self.seen(self.admin))

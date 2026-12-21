@@ -4,6 +4,11 @@ const { t } = useI18n()
 useHead({ title: () => t('recover.title') })
 const api = useApi()
 const errorText = useErrorText()
+// CLD-03: without account e-mail (or before discovery answers) the page sends people to an administrator
+// instead of promising a message.
+const { discovery, load } = useDiscovery()
+onMounted(load)
+const canMail = computed(() => discovery.value?.capabilities?.account_email === true)
 
 const email = ref('')
 const sentTo = ref<string | null>(null)
@@ -27,7 +32,14 @@ async function submit() {
 
 <template>
   <div>
-    <template v-if="!sentTo">
+    <template v-if="!canMail">
+      <div class="flex size-11 items-center justify-center rounded-full bg-(--ui-color-primary-50) dark:bg-(--ui-color-primary-950)">
+        <UIcon name="i-lucide-key-round" class="size-6 text-(--ui-primary)" />
+      </div>
+      <h1 class="mt-4 text-2xl font-semibold text-(--ui-text-highlighted)">{{ $t('recover.noMailTitle') }}</h1>
+      <p class="mt-1.5 text-sm text-(--ui-text-muted)" data-testid="recover-no-mail">{{ $t('recover.noMail') }}</p>
+    </template>
+    <template v-else-if="!sentTo">
       <h1 class="text-2xl font-semibold text-(--ui-text-highlighted)">{{ $t('recover.title') }}</h1>
       <p class="mt-1.5 text-sm text-(--ui-text-muted)">{{ $t('recover.subtitle') }}</p>
       <UAlert v-if="error" class="mt-5" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" role="alert" />

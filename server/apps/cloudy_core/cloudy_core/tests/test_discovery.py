@@ -56,6 +56,20 @@ class TestDiscovery(IntegrationTestCase):
 			body["registration"]["policy"], frappe.get_cached_doc("Cloudy Settings").registration_policy
 		)
 		self.assertFalse(body["capabilities"]["storage"]["ready"])
+		# CLD-03: the pages promise a reset e-mail only when mail can be delivered.
+		from cloudy_core import mail
+
+		self.assertEqual(body["capabilities"]["account_email"], mail.mode() != "disabled")
+		saved = frappe.conf.get("cloudy_mail_mode")
+		try:
+			frappe.conf["cloudy_mail_mode"] = "disabled"
+			frappe.set_user("Guest")
+			self.assertFalse(call("GET", "discovery")[1]["capabilities"]["account_email"])
+		finally:
+			frappe.set_user("Administrator")
+			frappe.conf.pop("cloudy_mail_mode", None)
+			if saved is not None:
+				frappe.conf["cloudy_mail_mode"] = saved
 		# Optional contracts, named per app, so newer clients hide what an older server lacks.
 		self.assertIn("storage_summary_v2", body["capabilities"]["features"])
 		for app in body["apps"]:

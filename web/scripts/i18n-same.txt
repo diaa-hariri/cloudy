@@ -82,6 +82,7 @@ fr:shell.sections.services
 fr:shell.themeSystemShort
 fr:apps.basket.name
 fr:apps.agenda.name
+fr:admin.nav.agenda
 fr:apps.tempo.name
 fr:appsSettings.title
 fr:scan.fileName

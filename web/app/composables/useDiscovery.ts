@@ -3,6 +3,8 @@
 export interface Discovery {
   version: string
   registration: { open: boolean }
+  // Missing on servers before 1.1.1: treated as "no e-mail" (the honest default).
+  capabilities?: { account_email?: boolean }
 }
 
 let pending: Promise<Discovery | null> | null = null
