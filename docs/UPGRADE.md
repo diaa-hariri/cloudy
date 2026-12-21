@@ -35,6 +35,13 @@ The update:
    database keeps running), installs new apps, runs the database migrations, starts everything and waits until
    Cloudy answers.
 
+## Updating from 1.2.0 to 1.3.0
+
+`sudo ./cloudy update cloudy-server-v1.3.0.tar.gz`. It downloads the new images (scanner worker and OCR service
+1.3.0) and adds four scanner columns. Manual double-sided scanning stays off until an administrator turns it on
+for a scanner. Nothing changes in `.env`. Updating from 1.1.0, 0.1.1 or 0.1.0 straight to 1.3.0 works the same way
+and includes the steps below.
+
 ## Updating from 1.1.0 to 1.2.0
 
 `sudo ./cloudy update cloudy-server-v1.2.0.tar.gz`. It downloads the new images (the `cloudy-scanner` image now

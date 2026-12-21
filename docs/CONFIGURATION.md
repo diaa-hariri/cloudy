@@ -38,6 +38,7 @@ run `sudo ./cloudy install`. The storage marker is updated for the new filesyste
 | Detailed world map | manual | Lens shows a basic world map out of the box. Detailed OpenStreetMap tiles (several GB) can be placed in `$CLOUDY_DATA_DIR/maps`; documentation will follow. |
 | Integrated network scanners | Administration › Scanners | See below. The services are always installed and idle until enabled. |
 | Separator sheets | Administration › Scanners › a scanner | Off by default, per scanner. See below. |
+| Manual double-sided scanning | Administration › Scanners › a scanner | Off by default, per scanner. See below. |
 | Administrators' view of all appointments | Administration › Agenda | Off by default. Read-only; changes are audited. See below. |
 | Push notifications (iPhone) | `sudo ./cloudy apns set ...` | See below. Off by default. |
 | Face recognition | not available | No model with redistribution rights is shipped in this release. |
@@ -68,6 +69,24 @@ separator sheet between them and each becomes its own PDF, named like any scan. 
 interface's language) next to the setting, print it at 100 % on plain white paper and reuse it; print a new one if
 it is torn or written on. The sheets are recognised by their QR codes in `scanner-ocr`, without network. When a
 page cannot be classified with certainty, the whole feed is filed as one PDF, as without the setting.
+
+### Manual double-sided scanning
+
+For feeders that scan one side at a time. With **Manual double-sided scanning** on for a scanner, download the
+duplex sheet next to the setting (one A4 page in French, English and Arabic), print it at 100 % and reuse it.
+1. Put the duplex sheet on top of the document, face up, and scan as usual.
+2. When the feeder is empty, take the pages, keep them in order, turn the whole stack over and set the sheet aside.
+3. Put the turned stack back within the waiting time (120 s by default, 30–600 per scanner).
+
+The two passes become one PDF in reading order; separator sheets are ignored for that document. When the page
+counts differ, a control sheet appears in the second pass, the scanner settings changed, the same sides seem to
+have been scanned twice or the second pass does not come in time, nothing is filed and every page is kept:
+Administration › Scanners offers to file each pass separately, to assemble anyway where it is safe, or to discard.
+Blank backs are kept. Scanners differ in how they return the backs: the default is "last sheet first, upright"; the
+optional calibration pages (print double-sided, scan with the duplex sheet, turn over, scan again) measure it and
+offer to apply the result. A different document with the same number of pages inserted within the waiting time
+would be joined: keep the waiting time short if several people use the scanner. Automatic duplex of scanners that
+offer it is shown but not used yet.
 
 ## Agenda: administrators' view
 

@@ -3,6 +3,27 @@
 All notable changes to Cloudy Server. Versions follow [Semantic Versioning](https://semver.org); during the
 0.x preview a minor version may contain breaking changes, always stated here and in the release notes.
 
+## [1.3.0] - 2026-12-21
+
+Feature release. Update with `./cloudy update`; see [docs/releases/v1.3.0.md](docs/releases/v1.3.0.md).
+
+### Added
+- Manual double-sided scanning for integrated scanners with a one-sided feeder: a per-scanner setting (off by
+  default) and a printable A4 duplex control sheet with QR codes (French, English and Arabic on one page) in
+  Administration › Scanners. Put the sheet on top and scan the fronts; then turn the stack over and scan it again
+  without the sheet within the waiting time (120 s by default, 30–600). Both passes become one PDF in reading
+  order, read and named like any scan. Separator sheets are ignored for that document only.
+- Safety checks before the passes are joined: same page count, no control sheet in the second pass, unchanged
+  scanner settings, and not the same sides scanned twice. Otherwise every page is kept and the administration
+  offers "File each pass separately", "Assemble anyway" (only where it is safe) or "Discard" (with confirmation).
+- Optional calibration pages (A4, printed double-sided) measure in which order and orientation a scanner returns
+  the backs; the result can be applied with one click.
+
+### Changed
+- Scanner worker and OCR service 1.3.0. API additions only (`v1`): `duplex`, `duplex_order`, `duplex_rotation`,
+  `duplex_wait` on scanners, `POST admin/scanners/{id}/duplex/{session}/{action}`, discovery feature
+  `scanner.duplex_v1`. The scanner status reports whether a device advertises automatic duplex (not used yet).
+
 ## [1.2.0] - 2026-12-21
 
 Security and feature release. Everyone running 0.1.0, 0.1.1 or 1.1.0 should update. Update with

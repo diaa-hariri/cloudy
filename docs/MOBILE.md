@@ -28,5 +28,6 @@ These steps are part of every release's automated test (tests/release/verify_ins
 | Cloudy Server | API | Native apps |
 |---|---|---|
 | 0.1.0, 0.1.1 | v1 | none released yet (iPhone app in development) |
+| 1.3.0 | v1 | iPhone app 1.1 unchanged. Manual double-sided scanning is administration only; new scanner fields are additions |
 | 1.2.0 | v1 | iPhone app 1.1 unchanged. Appointments seen through the optional administrators' view arrive read-only (role `viewer`, with `admin_view` and the owner); app 1.1 shows them read-only, names the owner only on appointments without other people, and its "Remove from my agenda" is refused with a message. Separator sheets are administration only |
 | 1.1.0 | v1 | iPhone app 1.1 (Basket, Agenda, Tempo, Smart Scan); discovery lists the optional features (for example `push`) and the app builds the server supports |
