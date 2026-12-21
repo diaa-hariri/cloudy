@@ -15,7 +15,7 @@ the changelog and a GitHub Security Advisory (process: [docs/SECURITY-RELEASES.m
 
 | Version | Security fixes |
 |---|---|
-| latest 0.x release | yes |
+| latest release | yes |
 | older releases | no: update to the latest release |
 
 ## Security of an installation

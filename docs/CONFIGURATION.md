@@ -37,6 +37,8 @@ run `sudo ./cloudy install`. The storage marker is updated for the new filesyste
 | Offline place names | `sudo ./cloudy places` | GeoNames data (CC BY 4.0), about 30 MB. |
 | Detailed world map | manual | Lens shows a basic world map out of the box. Detailed OpenStreetMap tiles (several GB) can be placed in `$CLOUDY_DATA_DIR/maps`; documentation will follow. |
 | Integrated network scanners | Administration › Scanners | See below. The services are always installed and idle until enabled. |
+| Separator sheets | Administration › Scanners › a scanner | Off by default, per scanner. See below. |
+| Administrators' view of all appointments | Administration › Agenda | Off by default. Read-only; changes are audited. See below. |
 | Push notifications (iPhone) | `sudo ./cloudy apns set ...` | See below. Off by default. |
 | Face recognition | not available | No model with redistribution rights is shipped in this release. |
 | E-mail | not available | Invitation, activation and recovery links are shown to administrators. |
@@ -58,6 +60,23 @@ you name, added, paused and removed. Each scanner gets a credential that can onl
 - Pages wait in the `cloudy_scanner-spool` volume until the PDF is verified in Drive. While scanning, text
   recognition uses up to `CLOUDY_SCANNER_OCR_MEMORY` (1536m) and `CLOUDY_SCANNER_OCR_CPUS` (2).
 - Nothing is sent to an external service: recognition runs in `scanner-ocr` on your server.
+
+### Separator sheets
+
+With **Separate documents with separator sheets** on for a scanner, one feed can hold several documents: put a
+separator sheet between them and each becomes its own PDF, named like any scan. Download the sheet (A4 PDF, in the
+interface's language) next to the setting, print it at 100 % on plain white paper and reuse it; print a new one if
+it is torn or written on. The sheets are recognised by their QR codes in `scanner-ocr`, without network. When a
+page cannot be classified with certainty, the whole feed is filed as one PDF, as without the setting.
+
+## Agenda: administrators' view
+
+**Administration › Agenda › Allow administrators to view all appointments** (off by default). While it is on,
+administrators who can use Agenda and meet the administrators' two-factor requirement also see every other
+person's appointments (not their drafts), read-only and with the owner's name. They cannot change, delete or leave
+them; no share is created, so reminders, notifications and the people concerned are unchanged. The server checks
+the setting on every request: turning it off restores the usual rules at once. Each change is recorded in the
+audit log.
 
 ## Push notifications (iPhone)
 

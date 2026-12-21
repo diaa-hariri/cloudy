@@ -46,7 +46,7 @@ manifest = {
 	"components": {
 		"frappe": {"version": server_release["frappe"], "commit": server_release["frappe_commit"]},
 		"cloudy_apps": ["cloudy_core", "cloudy_lens", "cloudy_drive", "cloudy_basket", "cloudy_agenda", "cloudy_tempo"],
-			"scanner": "OCRmyPDF Alpine base image (OCRmyPDF, Tesseract, Ghostscript), integrated network scanners",
+			"scanner": "OCRmyPDF Alpine base image (OCRmyPDF, Tesseract, Ghostscript, zxing-cpp), integrated network scanners and separator sheets",
 		"mariadb": "11.8.9", "valkey": "9.1.4", "nginx": "1.30.8", "caddy": "2.11.9 (optional HTTPS)",
 		"python_packages": f"python-packages-v{version}.txt",
 	},

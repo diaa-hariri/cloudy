@@ -3,7 +3,45 @@
 All notable changes to Cloudy Server. Versions follow [Semantic Versioning](https://semver.org); during the
 0.x preview a minor version may contain breaking changes, always stated here and in the release notes.
 
+## [1.2.0] - 2026-12-21
+
+Security and feature release. Everyone running 0.1.0, 0.1.1 or 1.1.0 should update. Update with
+`./cloudy update`; see [docs/releases/v1.2.0.md](docs/releases/v1.2.0.md).
+
+### Security
+- Public Lens album links could still serve photos that were moved to the Locked Folder after the link was created:
+  the listing hid them, but a single download by item id and the album ZIP still delivered them. One visibility
+  rule (not trashed, not a Live Photo motion part on its own, not in the Locked Folder) now applies to the link
+  listing, single downloads, ZIPs and the transfer service's re-check, so URLs issued earlier stop working within
+  seconds. ZIPs (owner, member or link) never contain Locked Folder items. Severity medium (CVSS 3.1 5.9,
+  AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N). Affected: v0.1.0, v0.1.1, v1.1.0. Drive links were not affected.
+
+### Added
+- Separator sheets for integrated scanners: a per-scanner setting (off by default) and a printable A4 sheet with
+  QR codes (English, French, Arabic) in Administration › Scanners. A feed with sheets between documents becomes one
+  PDF per document, each named like any scan; when a sheet cannot be read with certainty, the whole feed is filed
+  as one PDF, as before. Detection runs in the network-less `scanner-ocr` service (zxing-cpp added to the
+  `cloudy-scanner` image).
+- Agenda: optional setting "Allow administrators to view all appointments" (Administration › Agenda, off by
+  default). Administrators (two-factor authentication met) who use Agenda then also see everyone's appointments,
+  read-only and with the owner's name; they cannot change, delete or leave them, and sharing, reminders and
+  notifications are unchanged. Changes to the setting are audited.
+
+### Changed
+- Password recovery: when the server cannot send e-mail, the page says that an administrator provides the new
+  password link instead of promising a message (discovery `capabilities.account_email`).
+- Scanner worker and OCR service 1.2.0. API additions only (`v1`): `admin_view` on Agenda events, `admin/agenda`,
+  `separation` on scanners, discovery features `agenda.admin_view_v1` and `scanner.separation_v1`.
+
+### Notes
+- 1.1.1 was the maintainer's own deployment of the security fix and was not published as a package; 1.2.0
+  contains it.
+- The iPhone app 1.1 works with this server unchanged (see [docs/MOBILE.md](docs/MOBILE.md)).
+
 ## [1.1.0] - 2026-12-20
+
+> **Security:** public Lens album links could still serve photos moved to the Locked Folder after the link was created (single download and album ZIP); fixed in 1.2.0. Affected: v0.1.0 to v1.1.0. Update to 1.2.0; see the [1.2.0 release notes](https://github.com/diaa-hariri/cloudy/blob/v1.2.0/docs/releases/v1.2.0.md#security).
+
 
 First release after the 0.1 preview. Update from 0.1.0 or 0.1.1 with `./cloudy update`; see
 [docs/releases/v1.1.0.md](docs/releases/v1.1.0.md).
@@ -32,6 +70,8 @@ First release after the 0.1 preview. Update from 0.1.0 or 0.1.1 with `./cloudy u
 
 ## [0.1.1] - 2026-12-09
 
+> **Security:** public Lens album links could still serve photos moved to the Locked Folder after the link was created (single download and album ZIP); fixed in 1.2.0. Affected: v0.1.0 to v1.1.0. Update to 1.2.0; see the [1.2.0 release notes](https://github.com/diaa-hariri/cloudy/blob/v1.2.0/docs/releases/v1.2.0.md#security).
+
 Security maintenance release. Everyone running 0.1.0 should update. No application or database change.
 
 ### Security
@@ -53,7 +93,7 @@ Security maintenance release. Everyone running 0.1.0 should update. No applicati
 
 ## [0.1.0] - 2026-12-09
 
-> **Security notice:** 0.1.0 has the package vulnerabilities fixed in 0.1.1. Update to 0.1.1.
+> **Security notice:** 0.1.0 has the package vulnerabilities fixed in 0.1.1 and the album link issue fixed in 1.2.0. Update to 1.2.0.
 
 First public release (preview).
 
@@ -78,6 +118,7 @@ First public release (preview).
 - Storage must be on ext4; a fixed reserve of max(20 GiB, 5 %) is kept free.
 - amd64 only; native mobile apps not released yet.
 
+[1.2.0]: https://github.com/diaa-hariri/cloudy/releases/tag/v1.2.0
 [1.1.0]: https://github.com/diaa-hariri/cloudy/releases/tag/v1.1.0
 [0.1.1]: https://github.com/diaa-hariri/cloudy/releases/tag/v0.1.1
 [0.1.0]: https://github.com/diaa-hariri/cloudy/releases/tag/v0.1.0
