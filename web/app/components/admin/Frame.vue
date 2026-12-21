@@ -17,6 +17,7 @@ const items = computed<NavItem[]>(() => [
   { label: t('admin.nav.system'), icon: 'i-lucide-server', to: '/admin/system' },
   { label: t('admin.nav.maintenance'), icon: 'i-lucide-wrench', to: '/admin/maintenance' },
   { label: t('admin.nav.settings'), icon: 'i-lucide-sliders-horizontal', to: '/admin/settings', section: t('shell.sections.configuration') },
+  { label: t('admin.nav.agenda'), icon: 'i-lucide-calendar-days', to: '/admin/agenda' },
   { label: t('admin.nav.audit'), icon: 'i-lucide-scroll-text', to: '/admin/audit' },
 ])
 </script>

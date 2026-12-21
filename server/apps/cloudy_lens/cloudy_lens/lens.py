@@ -952,15 +952,18 @@ def album_access(album_id: str | None, user: str, need: str = "viewer"):
 
 
 def archive_rows(rows: list) -> list[tuple[str, str]]:
-	"""(reference, file name) of visible assets and the motion parts of their Live Photos, in capture order."""
+	"""(reference, file name) of visible assets and the motion parts of their Live Photos, in capture order.
+	Locked Folder items are never part of an album or link ZIP (CLD-05)."""
 	rows = sorted(
-		(r for r in rows if not r.trashed and not r.hidden), key=lambda r: (str(r.taken_at or ""), r.name)
+		(r for r in rows if not r.trashed and not r.hidden and not r.locked),
+		key=lambda r: (str(r.taken_at or ""), r.name),
 	)
 	motion = {r.live_video for r in rows if r.live_video}
 	parts = (
 		dict(
 			frappe.db.sql(
-				"select name, ref from `tabLens Asset` where name in %s and trashed = 0", (tuple(motion),)
+				"select name, ref from `tabLens Asset` where name in %s and trashed = 0 and locked = 0",
+				(tuple(motion),),
 			)
 		)
 		if motion

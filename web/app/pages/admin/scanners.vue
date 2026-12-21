@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from '@nuxt/ui'
 import type { ScannerSettingsModel } from '~/components/admin/ScannerSettings.vue'
-import type { Scanner, ScannerDevice, ScannerService } from '~/utils/types'
+import type { Scanner, ScannerBatch, ScannerDevice, ScannerService } from '~/utils/types'
 
 // Administration › Scanners (D-178): network scanners whose document feeder files into an account's Drive.
 definePageMeta({ layout: 'app', middleware: 'admin' })
@@ -80,7 +80,7 @@ const saving = ref(false)
 const formError = ref('')
 
 function defaults(): ScannerSettingsModel {
-  return { label: '', account: '', folder: t('admin.scanners.defaultFolder'), resolution: 300, color_mode: 'Grayscale8', languages: ['fra', 'eng'], naming: true }
+  return { label: '', account: '', folder: t('admin.scanners.defaultFolder'), resolution: 300, color_mode: 'Grayscale8', languages: ['fra', 'eng'], naming: true, separation: false }
 }
 function startSetup() {
   step.value = 'find'
@@ -134,6 +134,7 @@ function body(s: ScannerSettingsModel) {
     color_mode: s.color_mode,
     ocr_languages: s.languages.join('+'),
     naming: s.naming ? 'account' : 'off',
+    separation: s.separation,
   }
 }
 async function create() {
@@ -175,6 +176,7 @@ function startEdit(s: Scanner) {
     color_mode: s.color_mode,
     languages: s.ocr_languages.split('+'),
     naming: s.naming !== 'off',
+    separation: s.separation,
   }
   newAddress.value = s.address
   verified.value = null
@@ -245,6 +247,33 @@ async function testScan(s: Scanner) {
     toast.add({ title: errorText(e, errors.value), color: 'error' })
   } finally {
     testing.value = null
+  }
+}
+// Separator sheets (D-200): the latest feed read for separators, and feeds of separator sheets only, which wait
+// until the administrator files them as one document.
+function lastBatch(s: Scanner): ScannerBatch | null {
+  return s.separation || s.status?.batches?.length ? s.status?.batches?.[0] || null : null
+}
+function batchText(b: ScannerBatch): string {
+  if (b.outcome === 'split' && (b.parts || 0) < 2) return t('admin.scanners.batch.splitOne')
+  if (b.outcome === 'split') return t('admin.scanners.batch.split', { pages: b.pages || 0, parts: b.parts || 0 })
+  return t(`admin.scanners.batch.${b.outcome}`)
+}
+function waitingFeeds(s: Scanner): ScannerBatch[] {
+  return (s.status?.separators && s.status.batches?.filter((b) => b.outcome === 'separators_only')) || []
+}
+const filing = ref<string | null>(null)
+async function fileWhole(s: Scanner, b: ScannerBatch) {
+  filing.value = b.id
+  try {
+    const r = await tasks.run(`/admin/scanners/${s.id}/feeds/${b.id}/file-whole`, {})
+    if (r.state === 'done') toast.add({ title: t('admin.scanners.batch.filed'), color: 'success' })
+    else toast.add({ title: t('admin.scanners.batch.notFiled'), color: 'error' })
+    reload()
+  } catch (e) {
+    toast.add({ title: errorText(e, errors.value), color: 'error' })
+  } finally {
+    filing.value = null
   }
 }
 const removing = ref<Scanner | null>(null)
@@ -400,8 +429,22 @@ function feeder(s: Scanner) {
                 <dt class="text-(--ui-text-muted)">{{ $t('admin.scanners.kept') }}</dt>
                 <dd class="text-(--ui-error)">{{ $t('admin.scanners.keptBody', { hold: s.status.hold || 0, incomplete: s.status.incomplete || 0 }) }}</dd>
               </template>
+              <template v-if="lastBatch(s)">
+                <dt class="text-(--ui-text-muted)">{{ $t('admin.scanners.separationLabel') }}</dt>
+                <dd data-testid="scanner-batch">
+                  {{ batchText(lastBatch(s)!) }}
+                  <span v-if="lastBatch(s)!.at" class="text-(--ui-text-dimmed)">· {{ f.relative(lastBatch(s)!.at!) }}</span>
+                </dd>
+              </template>
             </template>
           </dl>
+          <div v-for="b in waitingFeeds(s)" :key="b.id" class="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-(--ui-bg-elevated) px-3 py-2 text-sm">
+            <UIcon name="i-lucide-files" class="size-4 shrink-0 text-(--ui-text-muted)" />
+            <span class="min-w-0 flex-1">{{ $t('admin.scanners.batch.waiting') }}</span>
+            <UButton size="xs" color="neutral" variant="outline" :loading="filing === b.id" :disabled="!ready" @click="fileWhole(s, b)">
+              {{ $t('admin.scanners.batch.fileWhole') }}
+            </UButton>
+          </div>
           <p v-if="s.status?.last_error" class="mt-2 line-clamp-2 text-xs text-(--ui-text-muted)">
             <UIcon name="i-lucide-info" class="me-1 inline size-3.5 align-[-2px]" />{{ $t('admin.scanners.lastError') }} <bdi dir="ltr">{{ s.status.last_error }}</bdi>
           </p>

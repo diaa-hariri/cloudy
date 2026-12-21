@@ -7,6 +7,7 @@ test scan, and removal."""
 
 from __future__ import annotations
 
+import re
 import time
 import unittest
 
@@ -89,7 +90,7 @@ class TestScanner(unittest.TestCase):
 			lambda: (sv := admin.get("/admin/scanners").json()["service"])["ocr"]["online"] and sv,
 			60,
 		)
-		self.assertEqual((service["enabled"], service["worker"]["version"]), (False, "1.1.1"))
+		self.assertEqual((service["enabled"], service["worker"]["version"]), (False, "1.2.0"))
 		on = admin.call("PUT", "/admin/scanner-integration", {"enabled": True})
 		self.assertEqual((on.status_code, on.json()["enabled"]), (200, True), on.text)
 		# (the idle worker syncs every 30 s: the discovery below waits for its next sync)
@@ -171,11 +172,7 @@ class TestScanner(unittest.TestCase):
 		self.assertIn("Swisscom", item["suggestion"])
 		status = self.wait(
 			"verified",
-			lambda: (
-				(st := mine(admin, sid)["status"])
-				and st["verified"] >= 1
-				and st
-			),
+			lambda: (st := mine(admin, sid)["status"]) and st["verified"] >= 1 and st,
 			60,
 		)
 		self.assertEqual((status["pending"], status["hold"]), (0, 0))
@@ -200,3 +197,245 @@ class TestScanner(unittest.TestCase):
 		self.assertTrue(scans_folder())
 		# An account without administration cannot see or set up scanners.
 		self.assertEqual(owner.get("/admin/scanners").status_code, 403)
+
+
+# --- separator sheets (D-200) ---------------------------------------------------------------------------------------
+# Three synthetic documents for the naming-equivalence acceptance test: an invoice (issuer and date), a letter naming
+# a known family member, and notes that Drive's naming does not recognise (the fallback).
+INVOICE = [
+	{"lines": ["FACTURE", "Swisscom (Suisse) SA", "Date de facture: 05.12.2026", "Total a payer CHF 79.00",
+	           "IBAN CH93 0076 2011 6238 5295 7"]},
+	{"lines": ["Detail", "Detail des communications", "Abonnement mobile CHF 79.00", "Page 2"]},
+]  # fmt: skip
+LETTER = [
+	{"lines": ["Cabinet dentaire du Lac", "Dr Paul Exemple, medecin-dentiste", "Rue du Rhone 8, 1204 Geneve",
+	           "Madame Lea Modele", "Chemin des Fleurs 4, 1206 Geneve", "Geneve, le 03.12.2026",
+	           "Confirmation de rendez-vous", "Nous vous confirmons votre rendez-vous du 14.01.2027 a 09:30.",
+	           "En cas d'empechement, merci de nous avertir 24 heures a l'avance."]},
+]  # fmt: skip
+NOTES = [
+	{"lines": ["Notes", "pommes, pain, lait", "appeler le garage"]},
+	{"lines": ["Jardin", "tomates et basilic", "arroser le soir"]},
+]
+KNOWN = "Lea Modele"
+SHEET = {"sheet": "en"}
+# Words printed on the sheet in its three languages: none may reach a document's text layer.
+SHEET_WORDS = ("separator", "separateur", "séparateur", "cloudy", "فاصل")
+
+
+class TestSeparatorSheets(unittest.TestCase):
+	wait = TestScanner.wait
+	task = TestScanner.task
+
+	def test_separator_sheets_divide_a_feed_into_documents_named_as_if_scanned_one_by_one(self):
+		from cloudy_drive import scannames
+		from pypdf import PdfReader
+
+		admin = Client()
+		admin.login(s.make_user("sepadmin", admin=True))
+		owner_email = s.make_user("sepowner")
+		owner = Client()
+		owner.login(owner_email)
+		other = Client()
+		other.login(s.make_user("sepother"))
+		saved = owner.call("PUT", "/drive/scan-naming", {"mode": "suggest", "known_people": [KNOWN]})
+		self.assertEqual(saved.status_code, 200, saved.text)
+		self.wait("scanner worker", lambda: admin.get("/admin/scanners").json()["worker_online"], 60)
+		self.assertEqual(admin.call("PUT", "/admin/scanner-integration", {"enabled": True}).status_code, 200)
+
+		fake("/control/unload")
+		created = admin.post(
+			"/admin/scanners",
+			{"address": FAKE, "device_uuid": FAKE_UUID, "make_model": "Synthetic Test Scanner", "account": owner_email,
+			 "folder": "Scans/Whole", "resolution": 300, "ocr_languages": "fra+eng", "label": "Separator scanner"},
+		)  # fmt: skip
+		self.assertEqual(created.status_code, 201, created.text)
+		scanner = created.json()
+		sid = scanner["id"]
+		self.assertFalse(scanner["separation"], "off for a new scanner")
+		frappe.db.rollback()
+		stored = frappe.db.sql(f"select token_secret from `{scanners.TABLE}` where name = %s", sid)[0][0]
+		s.SECRETS_SEEN.add(decrypt(stored))
+		frappe.db.rollback()
+
+		def status():
+			return mine(admin, sid).get("status") or {}
+
+		def synced():
+			"""Two worker syncs after a change: the worker has the scanner's new settings."""
+			for _ in range(2):
+				seen = admin.get("/admin/scanners").json()["service"]["worker"]["seen_at"]
+				self.wait("worker sync", lambda: admin.get("/admin/scanners").json()["service"]["worker"]["seen_at"] != seen, 60)
+
+		def folder(path):
+			node = owner.get("/drive/root").json()["id"]
+			for part in path.split("/"):
+				items = {i["name"]: i for i in owner.get(f"/drive/nodes/{node}/children").json()["items"]}
+				if part not in items:
+					return []
+				node = items[part]["id"]
+			return sorted(owner.get(f"/drive/nodes/{node}/children").json()["items"], key=lambda i: i["name"])
+
+		def arrived(path, files, before=()):
+			"""The new files of `path` once there are `files` of them and nothing is left to file."""
+			new = [i for i in folder(path) if i["id"] not in before]
+			return new if len(new) >= files and not status().get("pending") else None
+
+		def scan(pages, path, files, outcome=None, timeout=420):
+			"""One feed through the feeder, then everything from it filed (and verified) in `path`."""
+			self.wait("armed", lambda: status().get("armed"), 60)
+			before = {i["id"] for i in folder(path)}
+			started = fake("/control/state", "GET")["started"]
+			requests.post(FAKE + "/control/feed", json={"pages": pages}, timeout=5).raise_for_status()
+			self.wait("scan started", lambda: fake("/control/state", "GET")["started"] > started, 60)
+			self.wait("feeder emptied", lambda: fake("/control/state", "GET")["loaded"] == 0, 120)
+			new = self.wait(f"{files} file(s) in {path}", lambda: arrived(path, files, before), timeout, 3)
+			self.assertEqual(len(new), files, [i["name"] for i in new])
+			if outcome:
+				self.assertEqual(status()["batches"][0]["outcome"], outcome)
+			return new
+
+		def pdf(node):
+			link = owner.post(f"/drive/nodes/{node['id']}/download", {})
+			self.assertEqual(link.status_code, 200, link.text)
+			s.SECRETS_SEEN.add(link.json()["url"].rsplit("/", 1)[-1])
+			body = requests.get(s.EDGE + link.json()["url"], timeout=60)
+			self.assertEqual(body.status_code, 200)
+			import io
+
+			reader = PdfReader(io.BytesIO(body.content))
+			return len(reader.pages), "\n".join((p.extract_text() or "") for p in reader.pages).lower()
+
+		def naming(node):
+			"""Drive's naming result for a scanned file, once read: state, proposed name, type and fields found."""
+
+			def read():
+				frappe.db.rollback()
+				r = frappe.db.sql(
+					f"select state, suggestion, doc_type, fields from `{scannames.TABLE}` where node = %s", node["id"], as_dict=True
+				)  # fmt: skip
+				return r and r[0].state != "reading" and r[0]
+
+			r = self.wait(f"naming of {node['name']}", read, 240, 3)
+			return (r.state, r.suggestion, r.doc_type, r.fields)
+
+		def clean(node, pages):
+			n, text = pdf(node)
+			self.assertEqual(n, pages, node["name"])
+			self.assertFalse([w for w in SHEET_WORDS if w in text], f"separator text in {node['name']}")
+			return text
+
+		# 1. Off (as installed): a feed with a separator sheet is filed as one PDF, every page kept, as today.
+		whole = scan([*INVOICE, SHEET, *LETTER], "Scans/Whole", 1)
+		self.assertRegex(whole[0]["name"], r"^Scan \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}\.pdf$")
+		self.assertEqual(pdf(whole[0])[0], 4)
+		self.assertEqual(status().get("batches") or [], [], "nothing is read for separators while the setting is off")
+
+		# 2. Turned on: routing, account and naming preference stay as they were.
+		on = admin.call("PATCH", f"/admin/scanners/{sid}", {"separation": True, "folder": "Scans/Separate"})
+		self.assertEqual(on.status_code, 200, on.text)
+		on = on.json()
+		self.assertEqual(
+			(on["separation"], on["account"], on["naming"], on["resolution"], on["ocr_languages"]),
+			(True, owner_email, scanner["naming"], 300, "fra+eng"),
+		)
+		synced()
+
+		# 3. Naming equivalence, run A: each document scanned on its own (no separator: filed as before).
+		run_a = [scan(doc, "Scans/Separate", 1, "none")[0] for doc in (INVOICE, LETTER, NOTES)]
+		self.assertTrue(all(re.match(r"^Scan [\d -]+\.pdf$", f["name"]) for f in run_a))
+
+		# 4. Run B: the same three in one feed with separator sheets: three documents, "k of 3", no separator page.
+		admin.call("PATCH", f"/admin/scanners/{sid}", {"folder": "Scans/Batch"})
+		synced()
+		run_b = scan([*INVOICE, SHEET, *LETTER, SHEET, *NOTES], "Scans/Batch", 3, "split")
+		for f, k in zip(run_b, (1, 2, 3)):
+			self.assertRegex(f["name"], rf"^Scan \d{{4}}-\d{{2}}-\d{{2}} \d{{2}}-\d{{2}}-\d{{2}} - {k} of 3\.pdf$")
+		batch = status()["batches"][0]
+		self.assertEqual((batch["pages"], batch["parts"], batch["separators"]), (7, 3, 2))
+		for a, b, pages in zip(run_a, run_b, (2, 1, 2)):
+			self.assertEqual(clean(a, pages), clean(b, pages), "the same text layer")
+		results = [(naming(a), naming(b)) for a, b in zip(run_a, run_b)]
+		for (a, b), kind in zip(results, ("invoice", "appointment", None)):
+			self.assertEqual(a, b, "Drive names a document of a batch exactly as the same document scanned alone")
+			self.assertEqual(a[2], kind)
+		self.assertIn("Swisscom", results[0][0][1])
+		self.assertIn("Lea", results[1][0][1])
+		self.assertEqual(results[2][0][0], "none", "the fallback falls back in both runs")
+		self.EQUIVALENCE = results  # printed in the report below
+
+		# 5. Sheets at the start and the end, two in a row, the French and Arabic sheets, an A5 page: two documents.
+		admin.call("PATCH", f"/admin/scanners/{sid}", {"folder": "Scans/Edges"})
+		synced()
+		edges = scan(
+			[{"sheet": "fr"}, {**LETTER[0], "a5": True}, {"sheet": "ar"}, {"sheet": "fr"}, *INVOICE, SHEET],
+			"Scans/Edges", 2, "split",
+		)  # fmt: skip
+		clean(edges[0], 1)
+		self.assertIn("swisscom", clean(edges[1], 2))
+		self.assertEqual(status()["batches"][0]["separators"], 4)
+
+		# 6. A sheet that is not certainly a separator (written on): the whole feed is filed as one PDF.
+		admin.call("PATCH", f"/admin/scanners/{sid}", {"folder": "Scans/Unclear"})
+		synced()
+		unclear = scan([*INVOICE, {"sheet": "en", "mark": True}, *LETTER], "Scans/Unclear", 1, "unclear")
+		self.assertRegex(unclear[0]["name"], r"^Scan \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}\.pdf$")
+		self.assertEqual(pdf(unclear[0])[0], 4)
+
+		# 7. Only separator sheets: nothing is filed until the administrator asks, then once only.
+		admin.call("PATCH", f"/admin/scanners/{sid}", {"folder": "Scans/Only"})
+		synced()
+		self.wait("armed", lambda: status().get("armed"), 60)
+		requests.post(FAKE + "/control/feed", json={"pages": [SHEET, SHEET]}, timeout=5).raise_for_status()
+		held = self.wait("separators only", lambda: (st := status()).get("separators") and st, 240, 3)
+		feed_id = held["batches"][0]["id"]
+		self.assertEqual(held["batches"][0]["outcome"], "separators_only")
+		self.assertEqual(folder("Scans/Only"), [])
+		self.assertEqual(admin.post(f"/admin/scanners/{sid}/feeds/20261221-000000-ZZZZZZ/file-whole", {}).status_code, 400)
+		filed = self.task(admin, admin.post(f"/admin/scanners/{sid}/feeds/{feed_id}/file-whole", {}))
+		self.assertEqual(filed["state"], "done", filed)
+		again = self.task(admin, admin.post(f"/admin/scanners/{sid}/feeds/{feed_id}/file-whole", {}))
+		self.assertEqual(again["state"], "failed", "a second request files nothing")
+		only = self.wait("filed as one document", lambda: arrived("Scans/Only", 1), 240, 3)
+		self.assertEqual((len(only), pdf(only[0])[0]), (1, 2))
+
+		# 8. A power cut during a separated feed, and again while its documents are being filed: no document twice.
+		admin.call("PATCH", f"/admin/scanners/{sid}", {"folder": "Scans/Restart"})
+		synced()
+		self.wait("armed", lambda: status().get("armed"), 60)
+		verified = status()["verified"]
+		requests.post(FAKE + "/control/feed", json={"pages": [*INVOICE, SHEET, *LETTER, SHEET, *NOTES]}, timeout=5).raise_for_status()
+		self.wait("feed journaled", lambda: (st := status()).get("pending") and not st.get("scanning"), 120)
+		restarts = 0
+		for when in ("after the scan", "while filing"):
+			if when == "while filing":
+				self.wait("a first document filed", lambda: status()["verified"] > verified or not status()["pending"], 300, 2)
+			restarts = fake("/control/restart")["restart"]
+			self.wait("restarted", lambda: fake("/control/state", "GET")["restarted"] >= restarts, 120, 2)
+		self.wait("worker back", lambda: mine(admin, sid).get("worker_online") and status().get("armed") is not None, 120)
+		restarted = self.wait("three documents", lambda: arrived("Scans/Restart", 3), 600, 3)
+		self.assertEqual(len(restarted), 3, [f["name"] for f in restarted])
+		self.assertEqual([pdf(f)[0] for f in restarted], [2, 1, 2])
+		self.assertEqual([naming(f) for f in restarted], [r[1] for r in results])
+		final = status()
+		self.assertEqual((final["hold"], final["incomplete"], final["pending"]), (0, 0, 0))
+
+		# The documents belong to the scanner's account only.
+		for f in (*run_b, *edges):
+			self.assertEqual(other.get(f"/drive/nodes/{f['id']}").status_code, 404)
+
+		# 9. A page that cannot be read (a truncated JPEG) is never mistaken for a separator: never split.
+		admin.call("PATCH", f"/admin/scanners/{sid}", {"folder": "Scans/Corrupt"})
+		synced()
+		self.wait("armed", lambda: status().get("armed"), 60)
+		hold = status()["hold"]
+		requests.post(FAKE + "/control/feed", json={"pages": [INVOICE[0], SHEET, {"corrupt": True}]}, timeout=5).raise_for_status()
+		self.wait("feed handled", lambda: (st := status()).get("batches") and st["batches"][0]["pages"] == 3 and not st.get("pending"), 300, 3)
+		after = status()
+		self.assertIn(after["batches"][0]["outcome"], ("unclear", "failed"))
+		corrupt = folder("Scans/Corrupt")
+		# Filed whole with every page, or kept for the administrator: never divided, never a page lost.
+		self.assertTrue((len(corrupt) == 1 and pdf(corrupt[0])[0] == 3) or after["hold"] == hold + 1, (corrupt, after))
+
+		self.assertEqual(admin.call("DELETE", f"/admin/scanners/{sid}").status_code, 200)
+		print(f"\nnaming equivalence (alone, in a batch): {self.EQUIVALENCE}")

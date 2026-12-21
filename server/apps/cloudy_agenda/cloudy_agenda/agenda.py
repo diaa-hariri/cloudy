@@ -18,6 +18,13 @@ missing. A draft has no time slot yet, no reminders, no conflicts and concerns n
 giving it a date. `document` links the scanned document in Drive (an id; each viewer's own Drive permission
 decides whether it opens) and `scan_fp` remembers which document it came from, so a second scan of the same
 document is recognised.
+
+Administrators' view (D-201): an optional server setting, off by default. While it is on, every administrator
+(an administrator role, with two-factor authentication when the server requires it) who can use Agenda also sees
+every other person's appointments, read-only (`admin_view: true`, role `viewer`, the owner named). It adds no
+share: reminders, notifications, conflicts and the people an appointment concerns are unchanged, an administrator
+can neither change, delete nor leave such an appointment, and documents still open only with the viewer's own Drive
+permission. Drafts stay their creator's. Turning it off restores the usual rules at the next request.
 """
 
 from __future__ import annotations
@@ -39,6 +46,7 @@ DEFAULT_TIMED = (60,)
 ALL_DAY_HOUR = 9  # all-day reminders count back from 09:00 on the first day
 MAX_DAYS = 366
 MAX_OFFSETS = 5
+SETTINGS = "agenda_setting"
 
 
 def ensure_tables() -> None:
@@ -76,12 +84,61 @@ def ensure_tables() -> None:
 			pluck=True,
 		)
 	)
+	frappe.db.sql_ddl(
+		f"""create table if not exists `{SETTINGS}` (
+			name varchar(64) character set ascii not null primary key,
+			enabled tinyint not null default 0,
+			changed_at datetime(6) null,
+			changed_by varchar(140) null
+		) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_unicode_ci"""
+	)
 	if "draft" not in columns:  # tables from before Smart Scan (D-192)
 		frappe.db.sql_ddl(
 			f"""alter table `{EVENTS}` add column draft tinyint not null default 0,
 			add column document varchar(140) null, add column scan_fp char(64) character set ascii null,
 			modify start_at datetime(6) null, modify end_at datetime(6) null, add key scan (owner_user, scan_fp)"""
 		)
+
+
+# --- administrators' view (D-201) ------------------------------------------------------------------------
+
+
+def admin_view_setting() -> dict:
+	rows = frappe.db.sql(
+		f"select enabled, changed_at, changed_by from `{SETTINGS}` where name = 'admin_view'", as_dict=True
+	)
+	r = rows[0] if rows else {}
+	return {
+		"admin_view": bool(r.get("enabled")),
+		"changed_at": utc_iso(r["changed_at"]) if r.get("changed_at") else None,
+		"changed_by": r.get("changed_by"),
+	}
+
+
+def set_admin_view(actor: str, enabled: bool) -> dict:
+	if not isinstance(enabled, bool):
+		raise ApiError(400, "validation_error", "Expected true or false", field="admin_view")
+	before = admin_view_setting()["admin_view"]
+	if before != enabled:
+		frappe.db.sql(
+			f"""insert into `{SETTINGS}` (name, enabled, changed_at, changed_by) values ('admin_view', %s, %s, %s)
+			on duplicate key update enabled = values(enabled), changed_at = values(changed_at), changed_by = values(changed_by)""",
+			(int(enabled), utcnow(), actor),
+		)
+		from cloudy_core import audit
+
+		audit.record("agenda.admin_view_changed", actor=actor, subject="agenda", enabled=enabled, previous=before)
+	return admin_view_setting()
+
+
+def observer(user: str) -> bool:
+	"""May this person see every appointment, read-only: the setting is on and they are an administrator with the
+	administrator's two-factor requirement met (the same test as the administration routes)."""
+	from cloudy_core.api.router import admin_needs_two_factor, is_admin
+
+	if not frappe.db.sql(f"select 1 from `{SETTINGS}` where name = 'admin_view' and enabled = 1"):
+		return False
+	return is_admin(user) and not admin_needs_two_factor(user)
 
 
 # --- input -----------------------------------------------------------------------------------------------
@@ -179,6 +236,8 @@ def _row(event_id: str, for_update: bool = False) -> dict:
 def access(event_id: str, user: str, need: str = "viewer", for_update: bool = False) -> tuple[dict, str]:
 	row = _row(event_id, for_update)
 	role = collab.role_of(APP, event_id, row["owner_user"], user)
+	if not role and not row["draft"] and observer(user):
+		role = "viewer"  # the administrators' view: read-only, never more (D-201)
 	if not role:
 		raise ApiError(404, "not_found", "No such appointment")
 	if need == "editor" and role == "viewer":
@@ -214,6 +273,8 @@ def view(
 		"seq": int(row["seq"]),
 		"draft": bool(row.get("draft")),
 		"document": document,
+		# Seen through the administrators' view (D-201), not shared with this person.
+		"admin_view": bool(row.get("_observed")),
 	}
 
 
@@ -229,18 +290,26 @@ def _views(rows: list[dict], user: str) -> list[dict]:
 		role = (
 			"owner"
 			if r["owner_user"] == user
-			else next(s["role"] for s in shared[r["id"]] if s["user"] == user)
+			else next((s["role"] for s in shared[r["id"]] if s["user"] == user), None)
 		)
+		if role is None:  # only through the administrators' view (D-201)
+			role, r = "viewer", {**r, "_observed": True}
 		out.append(view(r, role, people, shared[r["id"]], docs.get(r.get("document"))))
 	return out
 
 
 def _visible(
-	user: str, condition: str, values: tuple, order: str = "start_at", limit: int = 1000
+	user: str,
+	condition: str,
+	values: tuple,
+	order: str = "start_at",
+	limit: int = 1000,
+	everyone: bool = False,
 ) -> list[dict]:
-	shared = list(collab.shared_with(APP, user))
-	who = "(owner_user = %s or id in %s)" if shared else "owner_user = %s"
-	params = (user, tuple(shared)) if shared else (user,)
+	"""`everyone`: the administrators' view (D-201), every person's appointments (the caller checked `observer`)."""
+	shared = [] if everyone else list(collab.shared_with(APP, user))
+	who = "1 = 1" if everyone else "(owner_user = %s or id in %s)" if shared else "owner_user = %s"
+	params = () if everyone else (user, tuple(shared)) if shared else (user,)
 	return frappe.db.sql(
 		f"select * from `{EVENTS}` where deleted = 0 and {who} and {condition} order by {order} limit {int(limit)}",
 		params + values,
@@ -252,11 +321,18 @@ def between(user: str, start: dt.datetime, end: dt.datetime) -> list[dict]:
 	"""Appointments overlapping [start, end) (UTC), for the day, week and month views."""
 	if end <= start or (end - start).days > 62:
 		raise ApiError(400, "validation_error", "A range of at most 62 days", field="to")
-	return _views(_visible(user, "draft = 0 and start_at < %s and end_at > %s", (end, start)), user)
+	return _views(
+		_visible(
+			user, "draft = 0 and start_at < %s and end_at > %s", (end, start), everyone=observer(user)
+		),
+		user,
+	)
 
 
 def upcoming(user: str, limit: int = 50) -> list[dict]:
-	return _views(_visible(user, "draft = 0 and end_at > %s", (utcnow(),), limit=limit), user)
+	return _views(
+		_visible(user, "draft = 0 and end_at > %s", (utcnow(),), limit=limit, everyone=observer(user)), user
+	)
 
 
 def drafts(user: str) -> list[dict]:
@@ -678,6 +754,9 @@ def delete(user: str, event_id: str) -> None:
 		return
 	row = rows[0]
 	role = collab.role_of(APP, event_id, row["owner_user"], user)
+	if not role and not row["draft"] and observer(user):
+		# The administrators' view is read-only: nothing to delete or leave (D-201).
+		raise ApiError(403, "read_only", "You can see this appointment but not change it")
 	if not role:
 		raise ApiError(404, "not_found", "No such appointment")
 	if role != "owner":

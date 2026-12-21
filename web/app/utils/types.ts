@@ -829,6 +829,19 @@ export interface ScannerStatus {
   verified?: number
   last_scan_at?: string | null
   last_error?: string | null
+  /** Feeds that held only separator sheets, kept until filed (D-200). */
+  separators?: number
+  /** The latest feeds read for separator sheets (D-200): outcome and counts only. */
+  batches?: ScannerBatch[]
+}
+/** One feed read for separator sheets (D-200). */
+export interface ScannerBatch {
+  id: string
+  outcome: 'split' | 'none' | 'unclear' | 'failed' | 'separators_only' | 'manual'
+  at: string | null
+  pages: number | null
+  parts?: number | null
+  separators?: number | null
 }
 export interface Scanner {
   id: string
@@ -842,6 +855,8 @@ export interface Scanner {
   color_mode: 'RGB24' | 'Grayscale8'
   ocr_languages: string
   naming: 'account' | 'off'
+  /** Separator sheets divide a feed into documents (D-200); off by default. */
+  separation: boolean
   state: 'active' | 'paused' | 'disabled'
   paused_until: string | null
   worker_online: boolean
@@ -870,7 +885,7 @@ export interface ScannerDevice {
 }
 export interface ScannerTask {
   id: string
-  kind: 'discover' | 'probe' | 'test'
+  kind: 'discover' | 'probe' | 'test' | 'file_whole'
   state: 'pending' | 'running' | 'done' | 'failed'
   result: Record<string, unknown> | null
 }
@@ -956,6 +971,8 @@ export interface AgendaEvent {
   draft?: boolean
   /** A Drive document linked to it, as this viewer can see it. */
   document?: LinkedDocument | null
+  /** Seen only through the administrators' view (D-201): read-only, not shared with this person. */
+  admin_view?: boolean
 }
 export interface AgendaConflict { id: string; title: string | null; start_at: string; end_at: string }
 

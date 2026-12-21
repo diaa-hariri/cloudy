@@ -160,6 +160,7 @@ DISCOVERY_SCHEMA = result(
 		"capabilities": result(
 			{
 				"features": {**_STRINGS, "description": "Optional contracts, such as lens.match_v1"},
+				"account_email": {**_BOOL, "description": "Account e-mail (password reset links) is delivered"},
 				"storage": result({"ready": _BOOL}),
 				"transfer": result(
 					{
@@ -223,7 +224,8 @@ ROUTES = (
 # treat a share grant as the Files one and end the Files extension's tokens.
 # apps_v1: Settings > Applications, `app_disabled` errors and `app_states` in the session (D-189).
 # scan.lang_v1: scan/analyses takes `lang`, the language the app shows, for proposed titles and names.
-CORE_FEATURES = ("storage_summary_v2", "oauth.companion_share", "apps_v1", "scan.lang_v1")
+# scanner.separation_v1: integrated scanners take `separation` (separator sheets, D-200; administration only).
+CORE_FEATURES = ("storage_summary_v2", "oauth.companion_share", "apps_v1", "scan.lang_v1", "scanner.separation_v1")
 
 
 def _clients() -> dict:
@@ -260,8 +262,13 @@ def _capabilities() -> dict:
 		features.add("push")  # lock-screen alerts can be turned on in the apps
 	for a in app_registry.registry():
 		features.update(f"{a['id']}.{f}" for f in a.get("features") or ())
+	from cloudy_core import mail
+
 	return {
 		"features": sorted(features),
+		# Whether account e-mail (password reset, verification) can reach people (CLD-03): when it cannot,
+		# the sign-in pages send people to an administrator instead of promising a message.
+		"account_email": mail.mode() != "disabled",
 		"storage": {"ready": storage["ready"]},
 		"transfer": {
 			"ready": storage["writable"],

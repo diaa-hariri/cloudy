@@ -51,9 +51,20 @@ class TestScanners(test_storage.StorageCase):
 	def test_addresses_and_networks_must_be_private_and_small(self):
 		self.assertEqual(scanners.clean_address("192.168.1.20"), "http://192.168.1.20")
 		self.assertEqual(scanners.clean_address("https://scanner.lan:8443/"), "https://scanner.lan:8443")
-		for bad in ("8.8.8.8", "127.0.0.1", "http://[::1]", "ftp://10.0.0.1", "localhost", "10.0.0.1:99999",
-			"169.254.169.254", "http://169.254.1.20", "http://[fd00:ec2::254]",
-			"http://[::ffff:169.254.169.254]", "http://[::ffff:8.8.8.8]", "http://[::ffff:127.0.0.1]"):
+		for bad in (
+			"8.8.8.8",
+			"127.0.0.1",
+			"http://[::1]",
+			"ftp://10.0.0.1",
+			"localhost",
+			"10.0.0.1:99999",
+			"169.254.169.254",
+			"http://169.254.1.20",
+			"http://[fd00:ec2::254]",
+			"http://[::ffff:169.254.169.254]",
+			"http://[::ffff:8.8.8.8]",
+			"http://[::ffff:127.0.0.1]",
+		):
 			with self.assertRaises(ApiError, msg=bad):
 				scanners.clean_address(bad)
 		self.assertEqual(scanners.clean_network("192.168.1.7/24"), "192.168.1.0/24")
@@ -232,3 +243,31 @@ class TestScanners(test_storage.StorageCase):
 		)
 		with self.assertRaises(ApiError):
 			scanners.set_state("Administrator", created["id"], "pause", 0 - 5)
+
+	def test_separation_is_off_by_default_and_reaches_the_worker_when_turned_on(self):
+		"""Separator sheets (D-200): a setting per scanner, off for existing and new scanners, audited."""
+		created = self.scanner()
+		self.assertFalse(created["separation"])
+		self.assertFalse(next(s for s in scanners.sync({})["scanners"])["separation"])
+		with self.assertRaises(ApiError):
+			scanners.update("Administrator", created["id"], {"separation": "yes"})
+		on = scanners.update("Administrator", created["id"], {"separation": True})
+		self.assertTrue(on["separation"])
+		self.assertTrue(next(s for s in scanners.sync({})["scanners"])["separation"])
+		self.assertEqual((on["naming"], on["folder"], on["account"]), (created["naming"], created["folder"], created["account"]))
+		self.assertFalse(scanners.update("Administrator", created["id"], {"separation": False})["separation"])
+		queued = getattr(frappe.local, "cloudy_audit_queue", None) or []
+		self.assertTrue(any(e["event"] == "scanner.updated" and "separation" in (e["details"] or "") for e in queued))
+
+	def test_a_feed_of_separators_only_is_filed_whole_on_request(self):
+		created = self.scanner()
+		scanners.sync({})  # the worker is online
+		for bad in ("", "../x", "20261221-100000-ABCDEF", "x" * 40):
+			with self.assertRaises(ApiError):
+				scanners.start_task("file_whole", {"batch": bad}, created["id"])
+		task = scanners.start_task("file_whole", {"batch": "20261221-100000-abc123"}, created["id"])
+		self.assertEqual(
+			[(t["kind"], t["scanner"], t["args"]) for t in scanners.sync({})["tasks"]],
+			[("file_whole", created["id"], {"batch": "20261221-100000-abc123"})],
+		)
+		self.assertEqual(scanners.task(task["id"])["state"], "running")

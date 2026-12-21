@@ -67,7 +67,9 @@
     "submit": "Envoyer le lien",
     "sentTitle": "Consultez vos e-mails",
     "sent": "Si un compte existe pour {email}, il recevra un lien pour choisir un nouveau mot de passe. Le lien expire rapidement et ne fonctionne qu’une fois.",
-    "backToSignin": "Retour à la connexion"
+    "backToSignin": "Retour à la connexion",
+    "noMailTitle": "Demandez à un administrateur",
+    "noMail": "Ce serveur n’envoie pas d’e-mails : il ne peut donc pas vous envoyer de lien de réinitialisation. Demandez un nouveau lien de mot de passe à un administrateur de ce serveur : il le crée dans Administration › Utilisateurs › Nouveau lien de mot de passe. Le lien ne fonctionne qu’une fois et expire au bout d’un certain temps."
   },
   "reset": {
     "title": "Choisir un nouveau mot de passe",
@@ -394,7 +396,8 @@
       "imports": "Import Lens",
       "faces": "Visages",
       "search": "Recherche intelligente",
-      "scanners": "Scanners"
+      "scanners": "Scanners",
+      "agenda": "Agenda"
     },
     "yes": "Oui",
     "no": "Non",
@@ -1093,6 +1096,24 @@
       "languagesHelp": "Les langues de vos documents, pour pouvoir rechercher et nommer leur texte.",
       "naming": "Proposer des noms d’après le contenu",
       "namingHelp": "Suit la préférence de nommage des numérisations du compte.",
+      "separation": "Séparer les documents avec des feuilles de séparation",
+      "separationHelp": "Placez la feuille de séparation entre les documents dans le chargeur : chaque document est classé dans son propre PDF et nommé d’après son contenu. Si une feuille n’est pas reconnue avec certitude, tout ce qui a été numérisé ensemble est classé dans un seul PDF.",
+      "separatorSheet": "Feuille de séparation (PDF A4)",
+      "separatorPrint": "Imprimez à 100 % (taille réelle) sur du papier A4 blanc ordinaire. Placez une feuille entre chaque document dans le chargeur ; les feuilles ressortent avec vos documents et se réutilisent. Imprimez-en une nouvelle si une feuille est déchirée ou annotée.",
+      "separationLabel": "Séparation",
+      "batch": {
+        "split": "{parts} documents à partir de {pages} pages",
+        "splitOne": "Feuilles de séparation retirées : un document",
+        "none": "Aucune feuille de séparation : classé en un seul PDF",
+        "unclear": "Feuille de séparation incertaine : classé en un seul PDF",
+        "failed": "Échec de la séparation : classé en un seul PDF",
+        "separators_only": "Uniquement des feuilles de séparation : rien n’a été classé",
+        "manual": "Classé en un seul PDF à la demande",
+        "waiting": "Une numérisation ne contenait que des feuilles de séparation : rien n’a été classé.",
+        "fileWhole": "Classer en un seul document",
+        "filed": "Classé en un seul document",
+        "notFiled": "Le classement a échoué. Réessayez."
+      },
       "dpi": {
         "150": "150 ppp (fichiers légers)",
         "200": "200 ppp",
@@ -1189,6 +1210,16 @@
         "offConfirmBody": "Tous les scanners cessent de numériser et les recherches s’arrêtent. Les scanners gardent leurs réglages, et les numérisations pas encore classées attendent sa réactivation.",
         "offConfirm": "Désactiver"
       }
+    },
+    "agenda": {
+      "adminView": "Autoriser les administrateurs à consulter tous les rendez-vous",
+      "adminViewHelp": "Les administrateurs qui utilisent l’Agenda voient alors aussi les rendez-vous de chacun, avec le nom de la personne concernée.",
+      "readOnly": "Lecture seule : les administrateurs ne peuvent ni modifier, ni supprimer, ni quitter les rendez-vous des autres.",
+      "unchanged": "Le partage, les rappels et les notifications restent inchangés ; personne n’est averti de l’activation.",
+      "who": "Concerne les administrateurs dotés de la double authentification ; la désactivation rétablit aussitôt les règles habituelles.",
+      "changed": "Modifié {when}",
+      "turnedOn": "Les administrateurs voient désormais tous les rendez-vous",
+      "turnedOff": "Les administrateurs ne voient que leurs rendez-vous et ceux partagés avec eux"
     }
   },
   "drive": {
@@ -2812,7 +2843,8 @@
     "remindWeek": "1 semaine avant",
     "notes": "Remarques",
     "delete": "Supprimer",
-    "removeMine": "Retirer de mon agenda"
+    "removeMine": "Retirer de mon agenda",
+    "adminViewNote": "Rendez-vous de {name}, visible par les administrateurs. Vous pouvez le consulter, mais pas le modifier."
   },
   "tempo": {
     "title": "Échéances",

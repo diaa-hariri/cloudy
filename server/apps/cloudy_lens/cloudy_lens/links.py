@@ -41,15 +41,37 @@ def _assets_of(row) -> str:
 	return "a.name in (select asset from `tabLens Album Item` where album = %(target)s)"
 
 
+# What a public link shows (CLD-05): never trashed, hidden (Live Photo motion parts) or Locked Folder assets.
+VISIBLE = "a.trashed = 0 and a.hidden = 0 and a.locked = 0"
+
+
 def covers(row, ref_id: str) -> bool:
-	# The shown assets, and the motion parts of their Live Photos.
+	"""The shown assets, and the motion parts of their Live Photos. Transfer re-checks every link-bound
+	URL and archive entry with this, so a photo locked or trashed after sharing stops loading at once."""
 	return bool(
 		frappe.db.sql(
-			f"""select 1 from `tabLens Asset` a where a.trashed = 0 and {_assets_of(row)}
-			and (a.ref = %(ref)s or a.live_video in (select name from `tabLens Asset` where ref = %(ref)s))
+			f"""select 1 from `tabLens Asset` a where {VISIBLE} and {_assets_of(row)}
+			and (a.ref = %(ref)s or a.live_video in
+				(select name from `tabLens Asset` where ref = %(ref)s and trashed = 0 and locked = 0))
 			limit 1""",
 			{"target": row.target_id, "ref": ref_id},
 		)
+	)
+
+
+def _shown(row) -> list:
+	"""The link's visible assets (all fields), in capture order."""
+	return frappe.db.sql(
+		f"""select {_cols()} from `tabLens Asset` a where {VISIBLE} and {_assets_of(row)}
+		order by a.taken_at, a.name""",
+		{"target": row.target_id},
+		as_dict=True,
+	)
+
+
+def _cols() -> str:
+	return ", ".join(
+		"a." + c.strip() if c.strip() != "`blob`" else "a.`blob`" for c in lens.ASSET_FIELDS.split(",")
 	)
 
 
@@ -90,11 +112,7 @@ def _public(rows: list, owner: str) -> list[dict]:
 
 def content(row, params: dict) -> dict:
 	if row.target_type == "lens_asset":
-		rows = frappe.db.sql(
-			f"select {lens.ASSET_FIELDS} from `tabLens Asset` where name = %s and trashed = 0",
-			row.target_id,
-			as_dict=True,
-		)
+		rows = _shown(row)
 		if not rows:
 			raise _gone()
 		return {"kind": "asset", "item": _public(rows, row.owner_user)[0]}
@@ -106,11 +124,8 @@ def content(row, params: dict) -> dict:
 		taken, _, name = params["before"].partition("|")
 		cond = "and (a.taken_at < %(b_taken)s or (a.taken_at = %(b_taken)s and a.name < %(b_name)s))"
 		args.update(b_taken=taken, b_name=name)
-	cols = ", ".join(
-		"a." + c.strip() if c.strip() != "`blob`" else "a.`blob`" for c in lens.ASSET_FIELDS.split(",")
-	)
 	rows = frappe.db.sql(
-		f"""select {cols} from `tabLens Asset` a where a.trashed = 0 and a.hidden = 0 and a.locked = 0 and {_assets_of(row)} {cond}
+		f"""select {_cols()} from `tabLens Asset` a where {VISIBLE} and {_assets_of(row)} {cond}
 		order by a.taken_at desc, a.name desc limit %(limit)s""",
 		args,
 		as_dict=True,
@@ -118,7 +133,7 @@ def content(row, params: dict) -> dict:
 	more = len(rows) > PAGE
 	rows = rows[:PAGE]
 	total = frappe.db.sql(
-		f"select count(*) from `tabLens Asset` a where a.trashed = 0 and a.hidden = 0 and a.locked = 0 and {_assets_of(row)}",
+		f"select count(*) from `tabLens Asset` a where {VISIBLE} and {_assets_of(row)}",
 		{"target": row.target_id},
 	)[0][0]
 	return {
@@ -134,8 +149,11 @@ def download_ref(row, item_id: str | None):
 	asset_id = item_id or row.target_id
 	if row.target_type == "lens_asset" and asset_id != row.target_id:
 		raise ApiError(404, "not_found", "Not found")
-	a = frappe.db.get_value("Lens Asset", asset_id, ["name", "ref", "filename", "trashed"], as_dict=True)
-	if not a or a.trashed or not covers(row, a.ref):
+	a = frappe.db.get_value(
+		"Lens Asset", asset_id, ["name", "ref", "filename", "trashed", "hidden", "locked"], as_dict=True
+	)
+	# Only an asset the link shows, by its id: a hidden motion part or a locked photo is never one.
+	if not a or a.trashed or a.hidden or a.locked or not covers(row, a.ref):
 		raise ApiError(404, "not_found", "Not found")
 	ref = frappe.db.get_value(
 		"Cloudy Object Ref", a.ref, ["name", "blob", "filename", "content_type"], as_dict=True
@@ -145,16 +163,14 @@ def download_ref(row, item_id: str | None):
 
 def archive_entries(row, params: dict) -> tuple[str, list[tuple[str, str]]]:
 	if row.target_type == "lens_asset":
-		rows = frappe.db.sql(
-			f"select {lens.ASSET_FIELDS} from `tabLens Asset` where name = %s", row.target_id, as_dict=True
-		)
-		if not rows or rows[0].trashed:
+		rows = _shown(row)
+		if not rows:
 			raise _gone()
 		return rows[0].filename.rsplit(".", 1)[0], lens.archive_rows(rows)
 	title = frappe.db.get_value("Lens Album", row.target_id, "title")
 	if title is None:
 		raise _gone()
-	return title, lens.archive_rows(lens.album_rows(row.target_id))
+	return title, lens.archive_rows(_shown(row))
 
 
 def owner_links(user: str) -> list[dict]:

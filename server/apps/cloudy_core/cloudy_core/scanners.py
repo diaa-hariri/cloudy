@@ -38,7 +38,8 @@ OCR_LANGUAGES = ("fra", "eng", "deu", "ara", "ita", "spa")
 NAMING = ("account", "off")
 STALE_SECONDS = 60  # a status older than this: the worker is not running
 SYNC_ACTIVE, SYNC_IDLE = 5, 30  # seconds between worker syncs, integration on / off
-TASK_KINDS = ("discover", "probe", "test")
+TASK_KINDS = ("discover", "probe", "test", "file_whole")
+BATCH_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")  # a feed in the worker's spool (its scan id)
 MAX_SCANNERS = 8
 MAX_PAUSE_MINUTES = 7 * 24 * 60
 
@@ -72,6 +73,8 @@ def ensure_tables() -> None:
 	frappe.db.sql_ddl(
 		f"alter table `{TABLE}` add column if not exists tls_sha256 char(64) character set ascii null"
 	)
+	# Separator sheets (D-200): off for every scanner unless an administrator turns it on.
+	frappe.db.sql_ddl(f"alter table `{TABLE}` add column if not exists separation tinyint not null default 0")
 	frappe.db.sql_ddl(
 		f"""create table if not exists `{TASKS}` (
 			name char(36) character set ascii not null primary key,
@@ -214,6 +217,7 @@ def _view(r) -> dict:
 		"color_mode": r.color_mode,
 		"ocr_languages": r.ocr_languages,
 		"naming": r.naming,
+		"separation": bool(cint(r.separation)),
 		"state": "paused" if paused else ("active" if r.state == "paused" else r.state),
 		"paused_until": r.paused_until if paused else None,
 		"worker_online": online,
@@ -343,9 +347,10 @@ def create(actor: str, b: dict) -> dict:
 	scanner_id = str(uuid.uuid4())
 	frappe.db.sql(
 		f"""insert into `{TABLE}` (name, label, address, device_uuid, make_model, owner_user, folder, resolution,
-			color_mode, ocr_languages, naming, state, token_hash, token_secret, created, modified, tls_sha256)
+			color_mode, ocr_languages, naming, separation, state, token_hash, token_secret, created, modified,
+			tls_sha256)
 		values (%(name)s, %(label)s, %(address)s, %(uuid)s, %(model)s, %(user)s, %(folder)s, %(res)s, %(color)s,
-			%(langs)s, %(naming)s, 'active', %(hash)s, %(secret)s, %(now)s, %(now)s, %(pin)s)""",
+			%(langs)s, %(naming)s, %(separation)s, 'active', %(hash)s, %(secret)s, %(now)s, %(now)s, %(pin)s)""",
 		{
 			"name": scanner_id,
 			"label": _label(b.get("label") or b.get("make_model") or "Scanner"),
@@ -359,6 +364,7 @@ def create(actor: str, b: dict) -> dict:
 			"color": _choice("color_mode", b.get("color_mode") or "RGB24", COLOR_MODES),
 			"langs": _languages(b.get("ocr_languages") or "fra+eng+deu+ara"),
 			"naming": _choice("naming", b.get("naming") or "account", NAMING),
+			"separation": _flag("separation", b.get("separation", False)),
 			"hash": digest,
 			"secret": secret,
 			"now": now,
@@ -374,6 +380,12 @@ def _label(value: str) -> str:
 	if not label:
 		raise _invalid("label", "is required")
 	return label
+
+
+def _flag(field, value) -> int:
+	if not isinstance(value, bool):
+		raise _invalid(field, "must be true or false")
+	return int(value)
 
 
 def _choice(field, value, allowed):
@@ -405,6 +417,8 @@ def update(actor: str, scanner_id: str, b: dict) -> dict:
 		values["ocr_languages"] = _languages(b["ocr_languages"])
 	if "naming" in b:
 		values["naming"] = _choice("naming", b["naming"], NAMING)
+	if "separation" in b:
+		values["separation"] = _flag("separation", b["separation"])
 	if values:
 		values["modified"] = now_datetime()
 		sets = ", ".join(f"`{k}` = %({k})s" for k in values)
@@ -475,6 +489,12 @@ def start_task(kind: str, args: dict, scanner_id: str | None = None) -> dict:
 	elif kind == "test":
 		get_scanner(scanner_id)
 		args = {}
+	elif kind == "file_whole":  # a feed of separator sheets only, filed as one document (D-200)
+		get_scanner(scanner_id)
+		batch = str(args.get("batch") or "")
+		if not BATCH_ID.fullmatch(batch):
+			raise _invalid("batch", "a feed of this scanner")
+		args = {"batch": batch}
 	else:
 		raise _invalid("kind", "unknown")
 	if not integration_enabled():
@@ -588,6 +608,7 @@ def sync(b: dict) -> dict:
 				"resolution": cint(r.resolution),
 				"color_mode": r.color_mode,
 				"ocr_languages": r.ocr_languages,
+				"separation": bool(cint(r.separation)),
 				"state": r.state,
 				"token": decrypt(r.token_secret),
 			}

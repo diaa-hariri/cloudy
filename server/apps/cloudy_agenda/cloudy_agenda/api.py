@@ -80,6 +80,7 @@ EVENT = result(
 				("id", "available"),
 			)
 		),
+		"admin_view": BOOLEAN,
 	}
 )
 CONFLICT = result({"id": _STR, "title": nullable(_STR), "start_at": _STR, "end_at": _STR})
@@ -151,6 +152,17 @@ def post_scan_appointments(r: ApiRequest):
 
 def get_people(r: ApiRequest):
 	return {"people": collab.people(APP, r.user)}
+
+
+def get_admin_settings(r: ApiRequest):
+	return agenda.admin_view_setting()
+
+
+def put_admin_settings(r: ApiRequest):
+	return agenda.set_admin_view(r.user, r.body.get("admin_view"))
+
+
+ADMIN_SETTINGS = result({"admin_view": BOOLEAN, "changed_at": nullable(_STR), "changed_by": nullable(_STR)})
 
 
 ROUTES = (
@@ -227,8 +239,8 @@ ROUTES = (
 		app=APP,
 		status=204,
 		summary="Delete it for everyone (its creator) or remove it from your agenda (someone it concerns); creating the "
-		"same id again restores it",
-		errors=("not_found",),
+		"same id again restores it. Refused (`read_only`) for an appointment seen only through the administrators' view",
+		errors=("not_found", "read_only"),
 	),
 	Route(
 		"GET",
@@ -299,5 +311,23 @@ ROUTES = (
 		app=APP,
 		summary="Accounts of this server that can use Agenda",
 		response=result({"people": {"type": "array", "items": PERSON}}),
+	),
+	Route(
+		"GET",
+		"admin/agenda",
+		get_admin_settings,
+		access="admin",
+		summary="Agenda administration (D-201): whether administrators see every appointment (read-only)",
+		response=ADMIN_SETTINGS,
+	),
+	Route(
+		"PUT",
+		"admin/agenda",
+		put_admin_settings,
+		access="admin",
+		summary="Turn the administrators' view of every appointment on or off (read-only; audited)",
+		body=obj({"admin_view": BOOLEAN}, ("admin_view",)),
+		errors=("validation_error",),
+		response=ADMIN_SETTINGS,
 	),
 )

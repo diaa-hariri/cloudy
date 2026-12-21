@@ -20,6 +20,7 @@ SETTINGS = {
 	"color_mode": {"type": "string", "enum": list(scanners.COLOR_MODES)},
 	"ocr_languages": string(3, 64),
 	"naming": {"type": "string", "enum": list(scanners.NAMING)},
+	"separation": {"type": "boolean"},  # separator sheets divide a feed into documents (D-200), off by default
 }
 
 
@@ -62,6 +63,12 @@ def probe(r: ApiRequest):
 
 def test_scan(r: ApiRequest):
 	return ApiResponse(scanners.start_task("test", {}, r.params["id"]), 202)
+
+
+def file_whole(r: ApiRequest):
+	out = scanners.start_task("file_whole", {"batch": r.params["batch"]}, r.params["id"])
+	scanners._audit(r.user, "scanner.feed_filed_whole", r.params["id"], feed=r.params["batch"])
+	return ApiResponse(out, 202)
 
 
 def get_task(r: ApiRequest):
@@ -172,6 +179,14 @@ ROUTES = (
 		"Scan what is in the feeder now (result by task)",
 		status=202,
 		errors=("scanner_worker_offline", "scanner_integration_off"),
+	),
+	_admin(
+		"POST",
+		"admin/scanners/{id}/feeds/{batch}/file-whole",
+		file_whole,
+		"File a feed that held only separator sheets as one document (result by task; D-200)",
+		status=202,
+		errors=("not_found", "scanner_worker_offline", "scanner_integration_off"),
 	),
 	_admin(
 		"GET",

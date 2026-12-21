@@ -245,6 +245,9 @@ const otherZone = computed(() => (zone.value !== deviceZone() ? zone.value : nul
     <template #body>
       <form id="agenda-event" class="flex flex-col gap-4" @submit.prevent="save">
         <p v-if="fromScan" class="flex gap-2 rounded-2xl bg-(--ui-bg-elevated) p-3 text-sm text-(--ui-text)"><UIcon name="i-lucide-scan-text" class="mt-0.5 size-4 shrink-0 text-(--cloudy-icon)" />{{ scan!.uncertain.length ? $t('scan.checkFields') : $t('scan.fromScan') }}</p>
+        <p v-else-if="event?.admin_view" class="flex gap-2 rounded-2xl bg-(--ui-bg-elevated) p-3 text-sm text-(--ui-text)" data-testid="agenda-admin-view-note">
+          <UIcon name="i-lucide-eye" class="mt-0.5 size-4 shrink-0 text-(--cloudy-icon)" />{{ $t('agenda.adminViewNote', { name: event.owner?.name || '' }) }}
+        </p>
         <p v-else-if="event?.draft" class="flex gap-2 rounded-2xl bg-(--tint-mem) p-3 text-sm text-(--fg-mem)"><UIcon name="i-lucide-file-pen-line" class="mt-0.5 size-4 shrink-0" />{{ $t('scan.draftNote') }}</p>
         <!-- What the sentence left open is asked first. -->
         <div v-if="!event && draft?.ambiguous.includes('order') && altDate" class="rounded-2xl bg-(--tint-mem) p-3 text-sm text-(--fg-mem)" role="group" :aria-label="$t('agenda.whichDay')">
@@ -327,7 +330,7 @@ const otherZone = computed(() => (zone.value !== deviceZone() ? zone.value : nul
     </template>
     <template #footer>
       <div class="flex w-full items-center gap-2">
-        <UButton v-if="event" color="error" variant="ghost" icon="i-lucide-trash-2" @click="remove">
+        <UButton v-if="event && !event.admin_view" color="error" variant="ghost" icon="i-lucide-trash-2" @click="remove">
           {{ isOwner ? $t('agenda.delete') : $t('agenda.removeMine') }}
         </UButton>
         <span class="flex-1" />

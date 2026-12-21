@@ -388,7 +388,7 @@ const weekdayNames = computed(() => days.value.slice(0, 7).map((d) => moments.we
                     <template v-if="!e.all_day">{{ hm(e.start_at) }}–{{ hm(e.end_at) }}</template><template v-if="e.location"> · {{ e.location }}</template>
                   </span>
                 </span>
-                <span class="flex -space-x-1.5 rtl:space-x-reverse"><CollabAvatar v-for="p in e.people.length ? [e.owner, ...e.people] : []" :key="p?.id" :person="p" size="xs" /></span>
+                <span class="flex -space-x-1.5 rtl:space-x-reverse"><CollabAvatar v-for="p in e.people.length || e.admin_view ? [e.owner, ...e.people] : []" :key="p?.id" :person="p" size="xs" /></span>
               </button>
             </li>
           </ul>

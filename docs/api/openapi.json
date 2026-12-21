@@ -59,7 +59,7 @@
  },
  "info": {
   "title": "Cloudy API",
-  "version": "1.0.0"
+  "version": "1.2.0"
  },
  "openapi": "3.1.0",
  "paths": {
@@ -938,6 +938,178 @@
      "authentication_required",
      "csrf_token_invalid",
      "session_ended"
+    ]
+   }
+  },
+  "/admin/agenda": {
+   "get": {
+    "operationId": "get_admin_agenda",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "admin_view": {
+           "type": "boolean"
+          },
+          "changed_at": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "changed_by": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "admin_view",
+          "changed_at",
+          "changed_by"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      },
+      "description": "Error (problem+json with a stable `code`)"
+     }
+    },
+    "security": [
+     {
+      "csrf": [],
+      "session": []
+     },
+     {
+      "bearer": []
+     }
+    ],
+    "summary": "Agenda administration (D-201): whether administrators see every appointment (read-only)",
+    "tags": [
+     "admin"
+    ],
+    "x-cloudy-access": "admin",
+    "x-cloudy-error-codes": [
+     "authentication_required",
+     "csrf_token_invalid",
+     "forbidden",
+     "session_ended"
+    ]
+   },
+   "put": {
+    "operationId": "put_admin_agenda",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": false,
+        "properties": {
+         "admin_view": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "admin_view"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "admin_view": {
+           "type": "boolean"
+          },
+          "changed_at": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "changed_by": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "admin_view",
+          "changed_at",
+          "changed_by"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      },
+      "description": "Error (problem+json with a stable `code`)"
+     }
+    },
+    "security": [
+     {
+      "csrf": [],
+      "session": []
+     },
+     {
+      "bearer": []
+     }
+    ],
+    "summary": "Turn the administrators' view of every appointment on or off (read-only; audited)",
+    "tags": [
+     "admin"
+    ],
+    "x-cloudy-access": "admin",
+    "x-cloudy-error-codes": [
+     "authentication_required",
+     "csrf_token_invalid",
+     "forbidden",
+     "session_ended",
+     "validation_error"
     ]
    }
   },
@@ -3092,6 +3264,9 @@
           ],
           "type": "integer"
          },
+         "separation": {
+          "type": "boolean"
+         },
          "tls_sha256": {
           "pattern": "^[0-9a-f]{64}$",
           "type": "string"
@@ -3269,6 +3444,9 @@
           ],
           "type": "integer"
          },
+         "separation": {
+          "type": "boolean"
+         },
          "tls_sha256": {
           "pattern": "^[0-9a-f]{64}$",
           "type": "string"
@@ -3370,6 +3548,70 @@
      "authentication_required",
      "csrf_token_invalid",
      "forbidden",
+     "session_ended"
+    ]
+   }
+  },
+  "/admin/scanners/{id}/feeds/{batch}/file-whole": {
+   "post": {
+    "operationId": "post_admin_scanners_id_feeds_batch_file_whole",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "batch",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {}
+      },
+      "description": "Accepted"
+     },
+     "default": {
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      },
+      "description": "Error (problem+json with a stable `code`)"
+     }
+    },
+    "security": [
+     {
+      "csrf": [],
+      "session": []
+     },
+     {
+      "bearer": []
+     }
+    ],
+    "summary": "File a feed that held only separator sheets as one document (result by task; D-200)",
+    "tags": [
+     "admin"
+    ],
+    "x-cloudy-access": "admin",
+    "x-cloudy-error-codes": [
+     "authentication_required",
+     "csrf_token_invalid",
+     "forbidden",
+     "not_found",
+     "scanner_integration_off",
+     "scanner_worker_offline",
      "session_ended"
     ]
    }
@@ -4853,6 +5095,9 @@
           "events": {
            "items": {
             "properties": {
+             "admin_view": {
+              "type": "boolean"
+             },
              "all_day": {
               "type": "boolean"
              },
@@ -5105,7 +5350,8 @@
              "updated_at",
              "seq",
              "draft",
-             "document"
+             "document",
+             "admin_view"
             ],
             "type": "object"
            },
@@ -5185,6 +5431,9 @@
           "events": {
            "items": {
             "properties": {
+             "admin_view": {
+              "type": "boolean"
+             },
              "all_day": {
               "type": "boolean"
              },
@@ -5437,7 +5686,8 @@
              "updated_at",
              "seq",
              "draft",
-             "document"
+             "document",
+             "admin_view"
             ],
             "type": "object"
            },
@@ -5638,6 +5888,9 @@
           },
           "event": {
            "properties": {
+            "admin_view": {
+             "type": "boolean"
+            },
             "all_day": {
              "type": "boolean"
             },
@@ -5890,7 +6143,8 @@
             "updated_at",
             "seq",
             "draft",
-            "document"
+            "document",
+            "admin_view"
            ],
            "type": "object"
           }
@@ -5980,7 +6234,7 @@
       "bearer": []
      }
     ],
-    "summary": "Delete it for everyone (its creator) or remove it from your agenda (someone it concerns); creating the same id again restores it",
+    "summary": "Delete it for everyone (its creator) or remove it from your agenda (someone it concerns); creating the same id again restores it. Refused (`read_only`) for an appointment seen only through the administrators' view",
     "tags": [
      "agenda"
     ],
@@ -5991,6 +6245,7 @@
      "authentication_required",
      "csrf_token_invalid",
      "not_found",
+     "read_only",
      "session_ended"
     ]
    },
@@ -6012,6 +6267,9 @@
        "application/json": {
         "schema": {
          "properties": {
+          "admin_view": {
+           "type": "boolean"
+          },
           "all_day": {
            "type": "boolean"
           },
@@ -6264,7 +6522,8 @@
           "updated_at",
           "seq",
           "draft",
-          "document"
+          "document",
+          "admin_view"
          ],
          "type": "object"
         }
@@ -6457,6 +6716,9 @@
           },
           "event": {
            "properties": {
+            "admin_view": {
+             "type": "boolean"
+            },
             "all_day": {
              "type": "boolean"
             },
@@ -6709,7 +6971,8 @@
             "updated_at",
             "seq",
             "draft",
-            "document"
+            "document",
+            "admin_view"
            ],
            "type": "object"
           }
@@ -6966,6 +7229,9 @@
           "created": {
            "items": {
             "properties": {
+             "admin_view": {
+              "type": "boolean"
+             },
              "all_day": {
               "type": "boolean"
              },
@@ -7218,7 +7484,8 @@
              "updated_at",
              "seq",
              "draft",
-             "document"
+             "document",
+             "admin_view"
             ],
             "type": "object"
            },
@@ -7227,6 +7494,9 @@
           "existing": {
            "items": {
             "properties": {
+             "admin_view": {
+              "type": "boolean"
+             },
              "all_day": {
               "type": "boolean"
              },
@@ -7479,7 +7749,8 @@
              "updated_at",
              "seq",
              "draft",
-             "document"
+             "document",
+             "admin_view"
             ],
             "type": "object"
            },
@@ -7559,6 +7830,9 @@
           "events": {
            "items": {
             "properties": {
+             "admin_view": {
+              "type": "boolean"
+             },
              "all_day": {
               "type": "boolean"
              },
@@ -7811,7 +8085,8 @@
              "updated_at",
              "seq",
              "draft",
-             "document"
+             "document",
+             "admin_view"
             ],
             "type": "object"
            },
@@ -11317,6 +11592,10 @@
           },
           "capabilities": {
            "properties": {
+            "account_email": {
+             "description": "Account e-mail (password reset links) is delivered",
+             "type": "boolean"
+            },
             "features": {
              "description": "Optional contracts, such as lens.match_v1",
              "items": {
@@ -11361,6 +11640,7 @@
            },
            "required": [
             "features",
+            "account_email",
             "storage",
             "transfer"
            ],

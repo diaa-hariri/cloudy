@@ -990,6 +990,139 @@ class TestSharingAndSearch(Base):
 		self.assertEqual(problem(visitor.get(f"/public/links/{token}"))["code"], "link_unavailable")
 
 
+class TestLinkVisibility(Base):
+	"""CLD-05 (Server 1.1.1): a public link never serves a photo after it is locked, trashed or removed from
+	the album, through any path (listing, single download by id, album ZIP, thumbnails, previews, Live
+	Photo motion, URLs and ZIP links issued before the change). Legitimate sharing keeps working."""
+
+	def zip_names(self, url: str) -> list[str]:
+		import io
+		import zipfile
+
+		s.SECRETS_SEEN.add(url.rsplit("/", 1)[-1])
+		r = requests.get(s.EDGE + url, timeout=60)
+		self.assertEqual(r.status_code, 200, r.text[:300])
+		with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+			self.assertIsNone(z.testzip())
+			return sorted(z.namelist())
+
+	def refused(self, url: str, what: str):
+		self.assertIn(Client().raw("GET", url).status_code, (403, 404), what)
+
+	def test_locked_trashed_and_removed_photos_leave_public_links(self):
+		owner, _ = self.person("cld05")
+		keep = self.processed(
+			owner, self.upload(owner, "keep.jpg", "image/jpeg", fixture("photo.jpg"))["asset"]["id"]
+		)
+		secret = self.processed(
+			owner, self.upload(owner, "secret.png", "image/png", fixture("plain.png"))["asset"]["id"]
+		)
+		motion = self.upload(
+			owner,
+			"LIVE.MKV",
+			"video/x-matroska",
+			fixture("clip.mkv"), source="ios:CLD05.L0.001.motion"
+		)["asset"]
+		still = self.upload(
+			owner, "LIVE.jpg", "image/jpeg", fixture("similar.jpg"), source="ios:CLD05.L0.001"
+		)["asset"]
+		pair = owner.post(
+			"/lens/backup/live",
+			{"pairs": [{"photo": "ios:CLD05.L0.001", "video": "ios:CLD05.L0.001.motion"}]},
+		)
+		self.assertEqual(pair.json(), {"linked": 1, "missing": 0}, pair.text)
+		self.processed(owner, still["id"])
+		self.processed(owner, motion["id"])
+		# The motion part needs a browser copy for a "play" URL (4:2:2 Matroska is always converted).
+		deadline = time.monotonic() + PROCESS_TIMEOUT
+		while owner.get(f"/lens/assets/{motion['id']}").json()["playback"] in ("pending", "processing"):
+			self.assertLess(time.monotonic(), deadline, "conversion")
+			time.sleep(1)
+		ids = [keep["id"], secret["id"], still["id"]]
+		album = owner.post("/lens/albums", {"title": "Shared", "asset_ids": ids}).json()
+		link = owner.post("/links", {"target_type": "lens_album", "target_id": album["id"]}).json()
+		token = link["url"][3:]
+		s.SECRETS_SEEN.add(token)
+		single = owner.post("/links", {"target_type": "lens_asset", "target_id": keep["id"]}).json()
+		s.SECRETS_SEEN.add(single["url"][3:])
+		visitor = Client()
+		content = lambda: visitor.get(f"/public/links/{token}/content").json()  # noqa: E731
+		download = lambda i: visitor.post(f"/public/links/{token}/download", {"item_id": i})  # noqa: E731
+		archive = lambda: visitor.post(f"/public/links/{token}/archive", {}).json()["url"]  # noqa: E731
+
+		# Before: everything is shared, as before 1.1.1.
+		shown = content()
+		self.assertEqual((shown["total"], sorted(i["id"] for i in shown["items"])), (3, sorted(ids)))
+		before = {i["id"]: i for i in shown["items"]}
+		self.assertTrue(before[still["id"]]["live"] and before[still["id"]]["live_play"])
+		self.assertEqual(Client().raw("GET", before[secret["id"]]["thumb"]).status_code, 200)
+		self.assertEqual(
+			Client().raw("GET", before[still["id"]]["live_play"]).status_code in (200, 206), True
+		)
+		old_download = download(secret["id"]).json()["url"]
+		self.assertEqual(Client().raw("GET", old_download, headers={"Range": "bytes=0-9"}).status_code, 206)
+		self.assertEqual(self.zip_names(archive()), ["LIVE.MKV", "LIVE.jpg", "keep.jpg", "secret.png"])
+		self.assertEqual(problem(download(motion["id"]))["code"], "not_found", "a motion part is not an item")
+		zip_issued_before = archive()  # a ZIP link the visitor obtained before the lock, fetched after it
+
+		# The owner moves one photo, then the Live Photo, into the Locked Folder.
+		self.assertEqual(
+			owner.call("PUT", "/lens/locked/pin", {"pin": "2468", "password": s.PASSWORD}).status_code, 200
+		)
+		for item in (secret, still):
+			r = owner.post("/lens/locked/move", {"ids": [item["id"]], "locked": True})
+			self.assertEqual(r.json(), {"changed": 1}, r.text)
+		shown = content()
+		self.assertEqual((shown["total"], [i["id"] for i in shown["items"]]), (1, [keep["id"]]))
+		for item in (secret, still, motion):
+			self.assertEqual(problem(download(item["id"]))["code"], "not_found", item["id"])
+		self.assertEqual(self.zip_names(archive()), ["keep.jpg"])
+		self.assertEqual(self.zip_names(zip_issued_before), ["keep.jpg"], "ZIP link issued before the lock")
+		self.assertEqual(
+			self.zip_names(owner.post("/lens/archive", {"album": album["id"]}).json()["url"]), ["keep.jpg"]
+		)
+		time.sleep(6)  # the transfer re-check interval
+		self.refused(before[secret["id"]]["thumb"], "thumbnail issued before the lock")
+		self.refused(before[secret["id"]]["preview"], "preview issued before the lock")
+		self.refused(old_download, "original issued before the lock")
+		self.refused(before[still["id"]]["live_play"], "Live Photo motion issued before the lock")
+		self.assertEqual(visitor.get(f"/public/links/{single['url'][3:]}/content").status_code, 200)
+
+		# Out of the Locked Folder: shared again, with new URLs.
+		for item in (secret, still):
+			self.assertEqual(
+				owner.post("/lens/locked/move", {"ids": [item["id"]], "locked": False}).status_code, 200
+			)
+		self.assertEqual(content()["total"], 3)
+		self.assertEqual(self.zip_names(archive()), ["LIVE.MKV", "LIVE.jpg", "keep.jpg", "secret.png"])
+		fresh = download(secret["id"]).json()["url"]
+		self.assertEqual(Client().raw("GET", fresh, headers={"Range": "bytes=0-9"}).status_code, 206)
+
+		# Removed from the album, or trashed: gone from the link at once, old URLs refused.
+		self.assertEqual(
+			owner.post(f"/lens/albums/{album['id']}/assets/remove", {"ids": [secret["id"]]}).status_code, 200
+		)
+		self.assertEqual(problem(download(secret["id"]))["code"], "not_found")
+		keep_thumb = content()["items"]
+		keep_thumb = next(i["thumb"] for i in keep_thumb if i["id"] == keep["id"])
+		self.assertEqual(
+			owner.post("/lens/assets/bulk", {"ids": [keep["id"]], "action": "trash"}).status_code, 200
+		)
+		self.assertEqual(sorted(i["id"] for i in content()["items"]), [still["id"]])
+		self.assertEqual(problem(download(keep["id"]))["code"], "not_found")
+		self.assertEqual(self.zip_names(archive()), ["LIVE.MKV", "LIVE.jpg"])
+		time.sleep(6)
+		self.refused(fresh, "original after removal from the album")
+		self.refused(keep_thumb, "thumbnail after trashing")
+
+		# View-only links still refuse downloads and ZIPs.
+		owner.call("PATCH", f"/links/{link['id']}", {"allow_download": False})
+		self.assertEqual(problem(download(still["id"]))["code"], "download_not_allowed")
+		self.assertEqual(
+			problem(visitor.post(f"/public/links/{token}/archive", {}))["code"], "download_not_allowed"
+		)
+
+
 class TestHoverPreviews(Base):
 	def test_video_hover_preview(self):
 		"""Videos get motion.mp4 (short, small, silent) after their thumbnails; listings link to it."""

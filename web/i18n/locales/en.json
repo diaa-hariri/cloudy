@@ -67,7 +67,9 @@
     "submit": "Send reset link",
     "sentTitle": "Check your email",
     "sent": "If an account exists for {email}, it will receive a link to choose a new password. The link expires soon and works once.",
-    "backToSignin": "Back to sign-in"
+    "backToSignin": "Back to sign-in",
+    "noMailTitle": "Ask an administrator",
+    "noMail": "This server does not send e-mail, so it cannot send you a reset link. Ask an administrator of this server for a new password link: they create it in Administration › Users › New password link. The link works once and expires after a while."
   },
   "reset": {
     "title": "Choose a new password",
@@ -394,7 +396,8 @@
       "imports": "Lens import",
       "faces": "Faces",
       "search": "Smart search",
-      "scanners": "Scanners"
+      "scanners": "Scanners",
+      "agenda": "Agenda"
     },
     "yes": "Yes",
     "no": "No",
@@ -1093,6 +1096,24 @@
       "languagesHelp": "The languages of your documents, so their text can be searched and named.",
       "naming": "Suggest names from the content",
       "namingHelp": "Follows the account's own scan naming preference.",
+      "separation": "Separate documents with separator sheets",
+      "separationHelp": "Place the separator sheet between documents in the feeder: each document is filed as its own PDF and named from its content. If a sheet is not recognised with certainty, everything scanned together is filed as one PDF.",
+      "separatorSheet": "Separator sheet (A4 PDF)",
+      "separatorPrint": "Print at 100 % (actual size) on plain white A4. Put one sheet between documents in the feeder; the sheets come out with your documents and can be used again. Print a new one if a sheet is torn or written on.",
+      "separationLabel": "Separation",
+      "batch": {
+        "split": "{parts} documents from {pages} pages",
+        "splitOne": "Separator sheets removed: one document",
+        "none": "No separator sheet: filed as one PDF",
+        "unclear": "A separator sheet was unclear: filed as one PDF",
+        "failed": "Separation failed: filed as one PDF",
+        "separators_only": "Only separator sheets: nothing filed",
+        "manual": "Filed as one PDF on request",
+        "waiting": "A scan held only separator sheets, so nothing was filed.",
+        "fileWhole": "File as one document",
+        "filed": "Filed as one document",
+        "notFiled": "It could not be filed. Try again."
+      },
       "dpi": {
         "150": "150 dpi (small files)",
         "200": "200 dpi",
@@ -1189,6 +1210,16 @@
         "offConfirmBody": "Every scanner stops scanning and searches end. Scanners keep their settings, and scans not yet filed wait until it is turned on again.",
         "offConfirm": "Turn off"
       }
+    },
+    "agenda": {
+      "adminView": "Allow administrators to view all appointments",
+      "adminViewHelp": "Administrators who use Agenda then also see everyone’s appointments, with the name of the person they belong to.",
+      "readOnly": "Read-only: administrators cannot change, delete or leave other people’s appointments.",
+      "unchanged": "Sharing, reminders and notifications stay as they are; nobody is notified when this is turned on.",
+      "who": "Applies to administrators with two-factor authentication; turning it off restores the usual rules at once.",
+      "changed": "Changed {when}",
+      "turnedOn": "Administrators can now see all appointments",
+      "turnedOff": "Administrators see only their own and shared appointments"
     }
   },
   "drive": {
@@ -2812,7 +2843,8 @@
     "remindWeek": "1 week before",
     "notes": "Notes",
     "delete": "Delete",
-    "removeMine": "Remove from my agenda"
+    "removeMine": "Remove from my agenda",
+    "adminViewNote": "{name}’s appointment, visible to administrators. You can view it but not change it."
   },
   "tempo": {
     "title": "Due dates",
