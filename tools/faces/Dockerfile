@@ -1,7 +1,7 @@
 # Lens ML workers: cloudy-faces (face detection and recognition), cloudy-clip (smart search) and cloudy-ocr
 # (text in photos), ONNX Runtime, CPU. Models are mounted
 # read-only from state/models (`cloudy.sh faces-models`); nothing is downloaded at run time.
-FROM python@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+FROM python@sha256:df4a11766eb1fc814c2c6ee97f40f2b1344721187b8ba625cd4339577823c1c3
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 OMP_NUM_THREADS=1
 COPY requirements.txt /opt/cloudy-faces/requirements.txt
 RUN pip install --no-cache-dir --root-user-action=ignore --timeout 120 --retries 8 \
