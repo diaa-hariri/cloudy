@@ -28,8 +28,15 @@ grep -q ' cloudy.test$' /etc/hosts || echo '127.0.0.1 cloudy.test' >> /etc/hosts
 
 step "1. published $FROM package and images"
 pkg="cloudy-server-v$FROM.tar.gz"
-curl -fsSL -o "$WORK/$pkg" "https://github.com/$REPO/releases/download/v$FROM/$pkg"
-curl -fsSL -o "$WORK/$pkg.sha256" "https://github.com/$REPO/releases/download/v$FROM/$pkg.sha256"
+# While the repository is private, release files need a signed-in, read-only download (the workflow's own token,
+# contents: read). Everything after this step runs without it, so the images are still pulled anonymously.
+if [ -n "${GH_TOKEN:-}" ]; then
+	gh release download "v$FROM" -R "$REPO" -D "$WORK" -p "$pkg" -p "$pkg.sha256"
+	unset GH_TOKEN
+else
+	curl -fsSL -o "$WORK/$pkg" "https://github.com/$REPO/releases/download/v$FROM/$pkg"
+	curl -fsSL -o "$WORK/$pkg.sha256" "https://github.com/$REPO/releases/download/v$FROM/$pkg.sha256"
+fi
 (cd "$WORK" && sha256sum -c "$pkg.sha256")
 tar -C "$WORK" -xzf "$WORK/$pkg"
 [ "$(cat "$INST/VERSION")" = "$FROM" ] || { echo "not the $FROM package"; exit 1; }
