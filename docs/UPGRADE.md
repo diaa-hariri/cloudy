@@ -35,6 +35,11 @@ The update:
    database keeps running), installs new apps, runs the database migrations, starts everything and waits until
    Cloudy answers.
 
+## Updating from 1.3.0 to 1.3.1
+
+`sudo ./cloudy update cloudy-server-v1.3.1.tar.gz`. Web corrections only: no database change and nothing new in `.env`.
+Updating from an older version straight to 1.3.1 works the same way and includes the steps below.
+
 ## Updating from 1.2.0 to 1.3.0
 
 `sudo ./cloudy update cloudy-server-v1.3.0.tar.gz`. It downloads the new images (scanner worker and OCR service

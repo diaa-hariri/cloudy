@@ -3,6 +3,24 @@
 All notable changes to Cloudy Server. Versions follow [Semantic Versioning](https://semver.org); during the
 0.x preview a minor version may contain breaking changes, always stated here and in the release notes.
 
+## [1.3.1] - 2026-12-24
+
+Corrections to the web app. No database or API change. Update with `./cloudy update`; see
+[docs/releases/v1.3.1.md](docs/releases/v1.3.1.md).
+
+### Fixed
+- Lens in phone and tablet browsers: dragging the date handle through a large library no longer moves the whole page
+  under the finger, which could use a lot of memory in Safari. While scrolling very fast, new thumbnails wait, then
+  those on screen load first; months that failed to load are requested again.
+- Lens viewer: a photo or video opens with the information panel closed; the panel stays open while moving between
+  items, and a late answer never appears on another item.
+- `/admin/emergency` works in a browser that is already signed in to Cloudy (it answered "Invalid CSRF token").
+
+### Known issues
+- Safari on iPhone may still close the page when returning to the top from deep in a very large Lens library by tapping
+  the status bar.
+- The server refuses AVI videos sent as `video/avi`, the name the iPhone uses.
+
 ## [1.3.0] - 2026-12-21
 
 Feature release. Update with `./cloudy update`; see [docs/releases/v1.3.0.md](docs/releases/v1.3.0.md).
