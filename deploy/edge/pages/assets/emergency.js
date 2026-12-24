@@ -11,11 +11,27 @@
 		return /^\/(desk|app)(\/[A-Za-z0-9._~\/-]*)?$/.test(next) ? next : "/desk";
 	}
 
+	async function session() {
+		const response = await fetch(api + "/session", {
+			credentials: "same-origin",
+			cache: "no-store",
+			headers: { Accept: "application/json" },
+		});
+		return response.json().catch(() => ({}));
+	}
+
 	async function call(path, body) {
+		const headers = { "Content-Type": "application/json", Accept: "application/json" };
+		// A browser already signed in to Cloudy (another tab, an earlier session) sends its session cookie, and
+		// Frappe then requires that session's CSRF token on every POST; a guest has none and needs none. Read it
+		// just before each call: the session may have ended or changed since the page was opened.
+		const token = (await session()).csrf_token;
+		if (token) headers["X-Frappe-CSRF-Token"] = token;
 		const response = await fetch(api + path, {
 			method: "POST",
 			credentials: "same-origin",
-			headers: { "Content-Type": "application/json", Accept: "application/json" },
+			cache: "no-store",
+			headers,
 			body: JSON.stringify(body),
 		});
 		const data = response.status === 204 ? {} : await response.json().catch(() => ({}));
@@ -27,9 +43,8 @@
 	}
 
 	async function finish() {
-		const response = await fetch(api + "/session", { credentials: "same-origin" });
-		const session = await response.json();
-		if (session.authenticated && session.admin) {
+		const current = await session();
+		if (current.authenticated && current.admin) {
 			location.assign(target());
 		} else {
 			fail("Signed in, but this account is not an administrator.");
@@ -63,6 +78,8 @@
 			} else {
 				fail(data.title || "Sign-in failed.");
 			}
+		} catch {
+			fail("The server could not be reached. Try again.");
 		} finally {
 			busy(form, false);
 		}
@@ -82,6 +99,8 @@
 			} else {
 				fail(data.title || "Verification failed.");
 			}
+		} catch {
+			fail("The server could not be reached. Try again.");
 		} finally {
 			busy(form, false);
 		}

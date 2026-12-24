@@ -22,8 +22,9 @@ export interface ScrubberMonth {
 const props = defineProps<{
   months: ScrubberMonth[] // newest first
   total: number // gallery height
-  // Gallery pixels at the top of the viewport, and whether the gallery is scrolling (refs, read here only).
-  live: { position: Ref<number>; scrolling: Ref<boolean> }
+  // Gallery pixels at the top of the viewport, whether the gallery is scrolling, and whether it is at its end
+  // (refs, read here only).
+  live: { position: Ref<number>; scrolling: Ref<boolean>; atEnd: Ref<boolean> }
   touch: boolean
   controls: string // id of the gallery
 }>()
@@ -195,7 +196,7 @@ const scrolling = computed(() => props.live.scrolling.value)
 // The current month is the one at the top of the window; at the end of the page (where the oldest months
 // can no longer reach the top) it is the last one. A month chosen here stays marked while the gallery
 // settles on it (its title may stop below the top near the end), until the page is scrolled again.
-const atEnd = computed(() => position.value > 0 && window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2)
+const atEnd = computed(() => props.live.atEnd.value)
 const chosen = ref<{ month: string; at: number } | null>(null)
 watch(position, () => {
   if (chosen.value && performance.now() - chosen.value.at > 700) chosen.value = null
@@ -275,9 +276,12 @@ function onUp(e: PointerEvent) {
   if (!dragging.value) return
   dragging.value = false
   emit('drag', false)
-  bar.value?.releasePointerCapture(e.pointerId)
+  if (bar.value?.hasPointerCapture(e.pointerId)) bar.value.releasePointerCapture(e.pointerId)
   if (e.pointerType !== 'mouse') hoverY.value = null
 }
+// A drag always ends for the gallery too, which loads nothing while one lasts: also when the system takes the
+// pointer away without a pointerup, and when the ruler goes (a viewer opens).
+onBeforeUnmount(() => dragging.value && emit('drag', false))
 function onLeave(e: PointerEvent) {
   if (!dragging.value && e.pointerType === 'mouse') hoverY.value = null
 }
@@ -345,6 +349,7 @@ const percent = computed(() => (props.total ? Math.round((position.value / props
       @pointermove="onMove"
       @pointerup="onUp"
       @pointercancel="onUp"
+      @lostpointercapture="onUp"
       @pointerleave="onLeave"
       @keydown="onKey"
     >

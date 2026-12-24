@@ -17,7 +17,14 @@ const { t, locale } = useI18n()
 
 const detail = ref<LensAssetDetail | null>(null)
 const detailLoaded = ref(false)
-const info = useCookie<boolean>('cloudy_lens_info', { default: () => false, sameSite: 'strict' })
+// The details panel: closed whenever the viewer opens, kept while moving between items (this component lives from
+// opening to closing, however it is closed).
+const info = ref(false)
+// An answer that arrives after moving on belongs to another item and is not shown on this one.
+const isCurrent = (id: string) => id === props.asset.id
+function show(d: LensAssetDetail) {
+  if (isCurrent(d.id)) detail.value = d
+}
 const zoom = ref(false)
 const failed = ref(false)
 // A stack member shown from the stack strip is not in the list itself: it stands at its cover's place.
@@ -39,8 +46,7 @@ watch(
     detail.value = null
     detailLoaded.value = false
     try {
-      const d = await lens.asset(id)
-      if (d.id === props.asset.id) detail.value = d
+      show(await lens.asset(id))
     } catch {
       // the summary is enough to show the picture
     }
@@ -115,10 +121,12 @@ async function loadStack() {
   const id = (detail.value ?? props.asset).stack?.id
   if (!id || !mine.value || !editable.value) return void (stack.value = null)
   if (stack.value?.id === id && stack.value.items.some((a) => a.id === props.asset.id)) return
+  const wanted = () => (detail.value ?? props.asset).stack?.id === id
   try {
-    stack.value = await lens.stack(id)
+    const s = await lens.stack(id)
+    if (wanted()) stack.value = s
   } catch {
-    stack.value = null
+    if (wanted()) stack.value = null
   }
 }
 watch(() => [props.asset.id, detail.value?.stack?.id], loadStack, { immediate: true })
@@ -145,12 +153,12 @@ async function stackAction(action: 'cover' | 'remove' | 'unstack') {
       await lens.unstack(s.id)
       stack.value = null
       unstacked.value = { ids: s.items.map((a) => a.id), cover: s.cover }
-      detail.value = await lens.asset(current.value.id)
+      show(await lens.asset(current.value.id))
       emit('changed')
       return
     }
     toast.add({ title: t(`lens.stack.done.${action}`), color: 'success' })
-    detail.value = await lens.asset(current.value.id)
+    show(await lens.asset(current.value.id))
     emit('changed')
   } catch (e) {
     toast.add({ title: errorText(e), color: 'error' })
@@ -165,7 +173,7 @@ async function restack() {
   unstacked.value = null
   try {
     await lens.createStack(u.ids, u.cover)
-    detail.value = await lens.asset(current.value.id)
+    show(await lens.asset(current.value.id))
     await loadStack()
     emit('changed')
   } catch (e) {
@@ -228,8 +236,8 @@ const offerUndo = useFaceUndo()
 // The last face change of this photo, with Undo inside the dialog (toasts lie outside it, where assistive
 // technology cannot reach while the viewer is open).
 const undoNote = ref<{ title: string; token: string } | null>(null)
-function noteUndo(title: string, token: string) {
-  undoNote.value = { title, token }
+function noteUndo(title: string, token: string, assetId: string) {
+  if (isCurrent(assetId)) undoNote.value = { title, token }
   offerUndo(title, token, () => {
     undoNote.value = null
     peopleRevision.value++
@@ -278,7 +286,7 @@ async function saveDescription() {
   const d = detail.value
   if (!d || (d.description ?? '') === description.value.trim()) return
   try {
-    detail.value = await lens.update(d.id, { description: description.value.trim() || null })
+    show(await lens.update(d.id, { description: description.value.trim() || null }))
     emit('changed')
   } catch (e) {
     toast.add({ title: errorText(e), color: 'error' })
@@ -297,11 +305,12 @@ async function addFace(target: { person?: string; name?: string }) {
   const box = drawn.value
   drawn.value = null
   if (!box) return
+  const assetId = current.value.id
   try {
-    const answer = await lens.addFace(current.value.id, box, target.person ? { person: target.person } : { name: target.name ?? null })
+    const answer = await lens.addFace(assetId, box, target.person ? { person: target.person } : { name: target.name ?? null })
     peopleRevision.value++
     lens.changed()
-    noteUndo(t('lens.faces.added', { name: answer.face.person?.name || t('lens.people.unnamed') }), answer.undo)
+    noteUndo(t('lens.faces.added', { name: answer.face.person?.name || t('lens.people.unnamed') }), answer.undo, assetId)
   } catch (e) {
     toast.add({ title: errorText(e), color: 'error' })
   }
@@ -313,7 +322,7 @@ async function setLocation(mode: 'remove' | 'reset') {
   try {
     await lens.setLocation([current.value.id], { mode })
     toast.add({ title: mode === 'remove' ? t('lens.location.hidden') : t('lens.location.restored'), color: 'success' })
-    detail.value = await lens.asset(current.value.id)
+    show(await lens.asset(current.value.id))
     emit('changed')
   } catch (e) {
     toast.add({ title: errorText(e), color: 'error' })
@@ -321,16 +330,17 @@ async function setLocation(mode: 'remove' | 'reset') {
 }
 async function onLocated() {
   locating.value = false
-  detail.value = await lens.asset(current.value.id)
+  show(await lens.asset(current.value.id))
   emit('changed')
 }
 
 async function playLive() {
   const id = detail.value?.live_video
   if (!id) return
+  const assetId = props.asset.id
   try {
     const motion = await lens.asset(id)
-    live.value = motion.play ?? lens.originalUrl(id)
+    if (isCurrent(assetId)) live.value = motion.play ?? lens.originalUrl(id)
   } catch (e) {
     toast.add({ title: errorText(e), color: 'error' })
   }
@@ -346,7 +356,7 @@ const photoSrc = computed(() => {
 
 async function toggleFavorite() {
   try {
-    detail.value = await lens.update(current.value.id, { favorite: !current.value.favorite })
+    show(await lens.update(current.value.id, { favorite: !current.value.favorite }))
     emit('changed')
   } catch (e) {
     toast.add({ title: errorText(e), color: 'error' })

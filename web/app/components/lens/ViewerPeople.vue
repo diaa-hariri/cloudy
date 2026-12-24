@@ -5,7 +5,7 @@ import type { LensAssetFace } from '~/utils/types'
 // In edit mode each face can be given to someone (or a new person), taken off its person, or marked as
 // not a face; a face the detector missed can be drawn on the photo (`draw`). Every change can be undone.
 const props = defineProps<{ assetId: string; editable: boolean; canDraw?: boolean; revision?: number }>()
-const emit = defineEmits<{ highlight: [box: [number, number, number, number] | null]; navigate: []; draw: []; undoable: [title: string, token: string] }>()
+const emit = defineEmits<{ highlight: [box: [number, number, number, number] | null]; navigate: []; draw: []; undoable: [title: string, token: string, assetId: string] }>()
 const lens = useLens()
 const toast = useToast()
 const errorText = useErrorText()
@@ -16,28 +16,32 @@ const faces = ref<LensAssetFace[] | null>(null)
 const editing = ref(false)
 const picking = ref<LensAssetFace | null>(null)
 async function load() {
+  const id = props.assetId
   faces.value = null
-  faces.value = (await lens.assetFaces(props.assetId).catch(() => ({ faces: [] as LensAssetFace[] }))).faces
+  const answer = await lens.assetFaces(id).catch(() => ({ faces: [] as LensAssetFace[] }))
+  if (id === props.assetId) faces.value = answer.faces // not the faces of an item left meanwhile
 }
 watch(() => [props.assetId, props.revision], load, { immediate: true })
 
 async function assign(face: LensAssetFace, target: { person?: string | null; name?: string | null }) {
   picking.value = null
+  const id = props.assetId
   try {
     const answer = await lens.assignFaces([face.id], target)
     await load()
     lens.changed()
-    emit('undoable', answer.person ? t('lens.people.moved', { count: 1, name: answer.person.name || t('lens.people.unnamed') }) : t('lens.people.removed', { count: 1 }), answer.undo)
+    emit('undoable', answer.person ? t('lens.people.moved', { count: 1, name: answer.person.name || t('lens.people.unnamed') }) : t('lens.people.removed', { count: 1 }), answer.undo, id)
   } catch (e) {
     toast.add({ title: errorText(e), color: 'error' })
   }
 }
 async function reject(face: LensAssetFace) {
+  const id = props.assetId
   try {
     const answer = await lens.rejectFaces([face.id])
     await load()
     lens.changed()
-    emit('undoable', t('lens.faces.rejected', { count: 1 }), answer.undo)
+    emit('undoable', t('lens.faces.rejected', { count: 1 }), answer.undo, id)
   } catch (e) {
     toast.add({ title: errorText(e), color: 'error' })
   }

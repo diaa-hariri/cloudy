@@ -11,6 +11,13 @@ import type { LensAsset, LensBucket } from '~/utils/types'
 // a month not loaded yet is estimated from its count, loaded when it comes near, and laid out for real.
 // Only items within half a screen of the viewport are in the DOM. When a month above the viewport
 // changes height (loaded, resized), the scroll position is corrected so nothing on screen moves.
+//
+// Touch screens: the page is never moved by script while a finger or its momentum may be moving it. Safari on
+// iOS prepares the page ahead of a gesture from its speed; a script jump during one reads as an enormous speed,
+// and it then draws the whole page between the two places: 9 GB for 20,000 items, and the page is killed
+// (docs/native/INCIDENT-2026-12-23.md). Until the page rests, the drawn content is shifted instead (`drift`);
+// the page then moves once, by the same amount, and nothing on screen changes.
+// Not covered: iOS's own return to the top (a tap on the status bar), which crosses the whole page by itself.
 const props = defineProps<{
   buckets: LensBucket[]
   months: Record<string, LensAsset[] | undefined>
@@ -19,7 +26,9 @@ const props = defineProps<{
   range?: RangePreview | null
 }>()
 const emit = defineEmits<{
-  need: [month: string]
+  // A month to load. `near`: only while it is close to the window (it may be dropped from the queue).
+  need: [month: string, near?: boolean]
+  near: [months: string[]] // the months close to the window now
   open: [asset: LensAsset]
   toggle: [asset: LensAsset, range: boolean]
   toggleMany: [ids: string[]]
@@ -51,6 +60,7 @@ function measure() {
   offset.value = root.value.getBoundingClientRect().top + window.scrollY
   under.value = parseFloat(getComputedStyle(root.value).getPropertyValue('--cloudy-topbar')) || 0
   viewport.value = window.innerHeight
+  if (!drift.value) tail.value = Math.max(0, document.documentElement.scrollHeight - offset.value - layout.value.total)
 }
 
 const phone = computed(() => width.value < 640)
@@ -206,8 +216,13 @@ function monthAt(y: number) {
 }
 
 // --- what is drawn -----------------------------------------------------------------------------------
-const positionNow = () => Math.max(0, scrollYRaw - start.value)
-const position = computed(() => Math.max(0, scrollY.value - start.value)) // scrubber
+// `drift`: how far the drawn content is shifted from its own place in the page (0 at rest, see the top).
+const drift = ref(0)
+const tail = ref(0) // page below the gallery
+const rawPosition = () => scrollYRaw - start.value - drift.value
+const positionNow = () => Math.max(0, rawPosition())
+const position = computed(() => Math.max(0, scrollY.value - start.value - drift.value)) // scrubber
+const lastPosition = computed(() => Math.max(0, layout.value.total + tail.value + under.value - viewport.value))
 // The drawn window moves in steps of 200 px (well inside the 600 px margin), so scrolling does not
 // re-render the gallery on every frame.
 const STEP = 200
@@ -216,13 +231,17 @@ const dragging = ref(false) // the scrubber is being dragged
 function setScroll(y: number) {
   scrollYRaw = y
   scrollY.value = y
+  redraw()
+}
+function redraw() {
   const w = Math.floor(positionNow() / STEP) * STEP
   if (w !== windowTop.value) windowTop.value = w
 }
 watch(offset, () => setScroll(scrollYRaw))
 const visible = computed(() => {
-  const lo = windowTop.value - EXPAND
-  const hi = windowTop.value + STEP + viewport.value + EXPAND
+  const margin = afloat.value ? 0 : EXPAND // shifted content must not lengthen the page
+  const lo = windowTop.value - margin
+  const hi = windowTop.value + STEP + viewport.value + margin
   const headers: { key: string; label: string; meta: string; x: number; y: number; w: number; ids: string[] }[] = []
   const monthHeads: { key: string; label: string; y: number }[] = []
   const tiles: { asset: LensAsset; x: number; y: number; w: number; h: number; soon: boolean }[] = []
@@ -256,16 +275,54 @@ const visible = computed(() => {
   return { headers, tiles, placeholders, monthHeads }
 })
 
+// --- very fast scrolling -----------------------------------------------------------------------------
+// Pictures passed in a fraction of a second are neither requested nor decoded: new tiles keep their plain
+// background until the gallery slows down, then those on screen load first and the margin right after. Tiles
+// that already have a picture keep it, and ordinary scrolling never gets here.
+const FAST = 5 // screens a second
+const CALM = 2.5
+const hurried = ref(false)
+const easing = ref(false) // just slowed down: the tiles on screen first
+let paceAt: { y: number; t: number } | null = null
+let calmTimer: ReturnType<typeof setTimeout> | undefined
+let easeTimer: ReturnType<typeof setTimeout> | undefined
+function pace(y: number) {
+  const t = performance.now()
+  const last = paceAt
+  paceAt = { y, t }
+  if (!last || t - last.t > 200) return
+  const screens = (Math.abs(y - last.y) / Math.max(1, t - last.t)) * (1000 / Math.max(1, viewport.value))
+  if (screens > (hurried.value ? CALM : FAST)) hurry()
+  else if (hurried.value) calm()
+}
+function hurry() {
+  hurried.value = true
+  clearTimeout(calmTimer)
+  calmTimer = setTimeout(calm, 120)
+}
+function calm() {
+  clearTimeout(calmTimer)
+  if (!hurried.value) return
+  easing.value = true
+  hurried.value = false
+  clearTimeout(easeTimer)
+  easeTimer = setTimeout(() => (easing.value = false), 200)
+}
+
 // Months near the viewport (one more screen each way) are requested before they come into view; while
-// the scrubber is dragged, only where it stops.
+// the scrubber is dragged, only where it pauses or stops.
 watch(
   () => {
-    if (dragging.value) return ''
+    if (dragging.value && hurried.value) return ''
     const lo = windowTop.value - viewport.value - EXPAND
     const hi = windowTop.value + STEP + 2 * viewport.value + EXPAND
     return layout.value.months.filter((m) => !m.days && m.top <= hi && m.top + m.height >= lo).map((m) => m.month).join()
   },
-  (list) => list && list.split(',').forEach((m) => emit('need', m)),
+  (list) => {
+    const near = list ? list.split(',') : []
+    emit('near', near)
+    near.forEach((m) => emit('need', m, true))
+  },
   { immediate: true },
 )
 
@@ -277,7 +334,7 @@ const scrolling = ref(false)
 let scrollTimer: ReturnType<typeof setTimeout> | undefined
 function remember() {
   const y = positionNow()
-  if (scrollYRaw < start.value || !layout.value.months.length) return void (anchor = null)
+  if (rawPosition() < 0 || !layout.value.months.length) return void (anchor = null)
   const m = monthAt(y)
   if (m) anchor = { month: m.month, fraction: m.height ? (y - m.top) / m.height : 0 }
 }
@@ -286,7 +343,14 @@ function onScroll() {
   if (frame) return
   frame = requestAnimationFrame(() => {
     frame = 0
+    lastScroll = performance.now()
+    pace(window.scrollY)
     setScroll(window.scrollY)
+    if (drift.value) {
+      // Back at the page's own header: nothing above to shift, so the page takes over at once.
+      if (!afloat.value && scrollYRaw < start.value + viewport.value) land()
+      else settle()
+    }
     if (Date.now() > holdAnchorUntil) remember()
     if (!scrolling.value) scrolling.value = true
     clearTimeout(scrollTimer)
@@ -299,10 +363,10 @@ watch(
     if (!anchor) return
     const m = byMonth.value.get(anchor.month)
     if (!m) return
+    if (moving()) return place()
     const target = start.value + m.top + anchor.fraction * m.height
     if (Math.abs(window.scrollY - target) > 1) {
-      window.scrollTo({ top: target, behavior: 'instant' })
-      setScroll(window.scrollY)
+      moveTo(target)
     }
   },
   { flush: 'post' },
@@ -312,30 +376,85 @@ function goTo(month: string, fraction = 0) {
   if (!m) return
   anchor = { month, fraction }
   holdAnchorUntil = Date.now() + 900 // until the month has loaded and been laid out
-  if (!dragging.value) emit('need', month)
-  window.scrollTo({ top: start.value + m.top + fraction * m.height, behavior: 'instant' })
-  setScroll(window.scrollY)
+  if (dragging.value) hurry()
+  else emit('need', month)
+  if (touch.value && dragging.value) return place()
+  moveTo(start.value + m.top + fraction * m.height)
 }
 function seek(y: number) {
   const m = monthAt(y)
   if (m) goTo(m.month, m.height ? (y - m.top) / m.height : 0)
 }
 function onDrag(active: boolean) {
+  if (active) measure()
   dragging.value = active
-  if (active) holdAnchorUntil = Date.now() + 60_000
-  else {
-    holdAnchorUntil = Date.now() + 900
+  if (touch.value) {
+    afloat.value = true
+    if (!active) settle()
   }
+  holdAnchorUntil = Date.now() + (active ? 60_000 : 900)
 }
 
+// --- touch: shifting the content until the page rests ------------------------------------------------
+const REST = 100 // ms without a scroll event, no finger down: the gesture and its momentum are over
+const touch = ref(false) // a touch screen
+const afloat = ref(false) // the handle chose a place the page has not moved to yet
+let fingers = 0
+let lastScroll = 0
+let settleTimer: ReturnType<typeof setTimeout> | undefined
+const moving = () => touch.value && (dragging.value || afloat.value || fingers > 0 || performance.now() - lastScroll < REST)
+function moveTo(top: number) {
+  window.scrollTo({ top, behavior: 'instant' })
+  paceAt = null // a jump is not a speed
+  drift.value = 0
+  setScroll(window.scrollY)
+}
+// Shows the anchor at the top of the window without moving the page.
+function place() {
+  const m = anchor && byMonth.value.get(anchor.month)
+  if (!m) return
+  const y = Math.min(lastPosition.value, m.top + anchor!.fraction * m.height)
+  drift.value = scrollYRaw - start.value - y
+  redraw()
+  if (!dragging.value) settle()
+}
+function settle() {
+  clearTimeout(settleTimer)
+  settleTimer = setTimeout(() => {
+    if (dragging.value || (!drift.value && !afloat.value)) return
+    if (fingers > 0 || performance.now() - lastScroll < REST) return settle()
+    land()
+  }, REST)
+}
+function land() {
+  clearTimeout(settleTimer)
+  const top = start.value + rawPosition()
+  afloat.value = false
+  holdAnchorUntil = Math.max(holdAnchorUntil, Date.now() + 900)
+  moveTo(top)
+}
+function onTouch(e: TouchEvent) {
+  fingers = e.touches.length
+  // The page is scrolled by hand before it moved: the content follows the finger from where it is shown.
+  if (e.type === 'touchstart' && !dragging.value) holdAnchorUntil = 0
+  if (!fingers && drift.value) settle()
+}
+
+const TOUCHES = ['touchstart', 'touchend', 'touchcancel'] as const
 let observer: ResizeObserver | null = null
 let resizeFrame = 0
 let media: MediaQueryList | null = null
-const onMedia = () => (coarse.value = !!media?.matches)
+let touchMedia: MediaQueryList | null = null
+const onMedia = () => {
+  coarse.value = !!media?.matches
+  touch.value = !!touchMedia?.matches
+}
 onMounted(() => {
   // Phone-sized touch screens get the drag handle (mobile design); tablets and desktops the month column.
   media = window.matchMedia('(pointer: coarse) and (max-width: 767px)')
+  touchMedia = window.matchMedia('(pointer: coarse)')
   onMedia()
+  touchMedia.addEventListener('change', onMedia)
   media.addEventListener('change', onMedia)
   measure()
   setScroll(window.scrollY)
@@ -351,11 +470,15 @@ onMounted(() => {
   if (root.value) observer.observe(root.value)
   window.addEventListener('scroll', onScroll, { passive: true })
   window.addEventListener('resize', measure)
+  for (const type of TOUCHES) window.addEventListener(type, onTouch, { passive: true, capture: true })
 })
 onBeforeUnmount(() => {
   observer?.disconnect()
   cancelAnimationFrame(resizeFrame)
   media?.removeEventListener('change', onMedia)
+  touchMedia?.removeEventListener('change', onMedia)
+  for (const type of TOUCHES) window.removeEventListener(type, onTouch, { capture: true })
+  for (const timer of [settleTimer, calmTimer, easeTimer]) clearTimeout(timer)
   window.removeEventListener('scroll', onScroll)
   window.removeEventListener('resize', measure)
   cancelAnimationFrame(frame)
@@ -380,7 +503,11 @@ function label(asset: LensAsset) {
 const scrubberMonths = computed<ScrubberMonth[]>(() => layout.value.months.map((m) => ({ month: m.month, top: m.top, height: m.height, count: m.count })))
 // Scroll state for the scrubber in a stable holder: the gallery template does not read it, so scrolling
 // re-renders the scrubber only.
-const live = { position, scrolling: computed(() => scrolling.value || dragging.value) }
+const live = {
+  position,
+  scrolling: computed(() => scrolling.value || dragging.value),
+  atEnd: computed(() => position.value > 0 && position.value >= lastPosition.value - 2),
+}
 // Not while a media viewer is open (the scrubber belongs to the gallery, D-130).
 const viewers = useLensViewers()
 const showScrubber = computed(() => layout.value.months.length > 1 && layout.value.total > viewport.value * 1.2)
@@ -396,6 +523,11 @@ defineExpose({ goTo })
        it (`html.lens-scrubbed`, main.css), so photos end where the column begins. -->
   <div class="relative">
     <div :id="id" ref="root" data-gallery class="relative min-w-0 flex-1" :style="{ height: `${layout.total}px` }">
+      <!-- What is drawn. A box without height of its own: a layer as tall as the library would cost its full
+           size in memory. It is shifted (`drift`) only while a gesture may still be moving the page. -->
+      <div class="absolute inset-x-0 h-0" :style="{ top: `${drift}px` }">
+      <!-- While the page has not moved yet, the page's own header must not show behind the chosen place. -->
+      <div v-if="afloat" class="absolute inset-x-0 bg-(--cloudy-canvas)" :style="{ top: `${position}px`, height: `${viewport}px` }" aria-hidden="true" />
       <!-- A month whose items are on their way: its title, then rows of tiles at the gallery's row height and
            spacing (one masked element, however tall), and the Lens logo if it takes longer than 0.4 s. -->
       <div v-for="p in visible.placeholders" :key="`p:${p.key}`" class="pointer-events-none absolute inset-x-0" :style="{ top: `${p.y}px`, height: `${p.h}px` }">
@@ -419,7 +551,7 @@ defineExpose({ goTo })
         v-for="h in visible.headers"
         :key="`h:${h.key}`"
         class="group/day absolute flex items-end gap-2 overflow-clip pb-2"
-        :style="{ insetInlineStart: `${h.x}px`, top: `${h.y}px`, width: `${Math.max(h.w, 140)}px`, height: `${HEADER}px` }"
+        :style="{ insetInlineStart: `${h.x}px`, top: `${h.y}px`, width: `${Math.max(h.w, 140)}px`, maxWidth: `calc(100% - ${h.x}px)`, height: `${HEADER}px` }"
       >
         <h3 class="flex min-w-0 items-baseline gap-2 truncate">
           <span class="text-[15px] font-semibold text-(--ui-text-highlighted) sm:text-[17px]">{{ h.label }}</span>
@@ -437,7 +569,7 @@ defineExpose({ goTo })
         </button>
       </div>
       <!-- Day headers above, items in their own list (a list may only contain list items). -->
-      <div role="list" :aria-label="$t('lens.nav.photos')" class="pointer-events-none absolute inset-0">
+      <div role="list" :aria-label="$t('lens.nav.photos')" class="pointer-events-none absolute inset-x-0 top-0 h-0">
         <div
           v-for="tile in visible.tiles"
           :key="tile.asset.id"
@@ -453,12 +585,14 @@ defineExpose({ goTo })
             :selecting="selecting"
             :label="label(tile.asset)"
             :priority="tile.soon ? 'high' : 'low'"
+            :hold="hurried || (easing && !tile.soon)"
             :preview="range?.state(tile.asset.id)"
             :endpoint="range?.endpoint(tile.asset.id)"
             @open="emit('open', tile.asset)"
             @toggle="(range: boolean) => emit('toggle', tile.asset, range)"
           />
         </div>
+      </div>
       </div>
     </div>
     <LensScrubber

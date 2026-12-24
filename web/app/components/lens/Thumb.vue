@@ -20,17 +20,20 @@ const props = withDefaults(
     rounded?: string
     width?: number
     priority?: 'high' | 'low' | 'auto'
+    hold?: boolean // passed at speed: neither request nor decode anything yet
   }>(),
-  { badges: true, rounded: 'rounded-sm', width: 0, priority: 'auto' },
+  { badges: true, rounded: 'rounded-sm', width: 0, priority: 'auto', hold: false },
 )
+const wanted = ref(!props.hold) // once wanted, a picture is never taken away again
+watch(() => props.hold, (hold) => !hold && (wanted.value = true))
 const placeholder = ref<string | null>(null)
 let cancelPlaceholder: (() => void) | undefined
 watch(
-  () => props.asset.thumbhash,
-  (hash) => {
+  [() => props.asset.thumbhash, wanted],
+  ([hash]) => {
     cancelPlaceholder?.()
     placeholder.value = cachedPlaceholder(hash)
-    if (hash && !placeholder.value) cancelPlaceholder = requestPlaceholder(hash, props.priority === 'high', (url) => (placeholder.value = url))
+    if (hash && !placeholder.value && wanted.value) cancelPlaceholder = requestPlaceholder(hash, props.priority === 'high', (url) => (placeholder.value = url))
   },
   { immediate: true },
 )
@@ -43,14 +46,13 @@ const img = ref<HTMLImageElement>()
 const loaded = ref(false)
 const instant = ref(false) // already decoded when shown: no fade
 const broken = ref(false)
-onMounted(() => {
-  const el = img.value
+watch(img, (el) => {
   if (el?.complete && el.naturalWidth) {
     loaded.value = true
     instant.value = true
     cancelPlaceholder?.()
   }
-})
+}, { flush: 'post' })
 watch(() => props.asset.tile || props.asset.thumb, () => {
   loaded.value = false
   instant.value = false
@@ -198,7 +200,7 @@ const remaining = computed(() => {
     @contextmenu="kind === 'live' && playing ? $event.preventDefault() : undefined"
   >
     <img
-      v-if="src && !broken"
+      v-if="src && !broken && wanted"
       ref="img"
       :sizes="srcset ? `${Math.ceil(width)}px` : undefined"
       :srcset="srcset"
@@ -213,7 +215,7 @@ const remaining = computed(() => {
       @load="onLoad"
       @error="broken = true"
     >
-    <span v-else class="grid size-full place-items-center text-(--ui-text-dimmed)" :class="placeholder ? 'bg-black/25 text-white/80' : ''">
+    <span v-else-if="wanted || !src" class="grid size-full place-items-center text-(--ui-text-dimmed)" :class="placeholder ? 'bg-black/25 text-white/80' : ''">
       <UIcon v-if="broken || asset.processing === 'failed'" name="i-lucide-image-off" class="size-6" />
       <UIcon v-else name="i-lucide-loader-circle" class="size-5 animate-spin" />
     </span>

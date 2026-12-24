@@ -9,8 +9,8 @@ import type { RangeMode } from '~/composables/useRangePreview'
 // would add with the Cloudy accent and a lighter check, and washes out the selected items it would remove;
 // it changes no size, so nothing moves. The range's two ends carry an accent outline.
 const props = withDefaults(
-  defineProps<{ asset: LensAsset; width: number; height: number; selected: boolean; selecting: boolean; label: string; selectable?: boolean; preview?: RangeMode | null; endpoint?: boolean; priority?: 'high' | 'low' | 'auto' }>(),
-  { selectable: true, preview: null, endpoint: false, priority: 'auto' },
+  defineProps<{ asset: LensAsset; width: number; height: number; selected: boolean; selecting: boolean; label: string; selectable?: boolean; preview?: RangeMode | null; endpoint?: boolean; priority?: 'high' | 'low' | 'auto'; hold?: boolean }>(),
+  { selectable: true, preview: null, endpoint: false, priority: 'auto', hold: false },
 )
 const adding = computed(() => props.preview === 'add' && !props.selected)
 const removing = computed(() => props.preview === 'remove' && props.selected)
@@ -33,7 +33,7 @@ function onClick(e: MouseEvent) {
       :aria-pressed="selecting ? selected : undefined"
       @click="onClick"
     >
-      <LensThumb :asset="asset" rounded="" :width="width" :priority="priority" />
+      <LensThumb :asset="asset" rounded="" :width="width" :priority="priority" :hold="hold" />
       <span v-if="selectable" class="pointer-events-none absolute inset-x-0 top-0 h-12 bg-linear-to-b from-black/35 to-transparent opacity-0 transition-opacity group-hover/tile:opacity-100" :class="selecting ? 'opacity-100' : ''" />
       <span
         v-if="selectable"

@@ -70,17 +70,34 @@ function release() {
   if (next) next() // hands its lane on
   else active--
 }
-async function fetchMonth(month: string) {
+// The timeline's months close to the window. A month passed at speed is dropped if its turn comes after it left;
+// one that failed is asked again while it stays close (its section would otherwise stay empty until a scroll).
+let near = new Set<string>()
+const failures = new Map<string, number>()
+const RETRY_MS = [1000, 3000, 10_000, 30_000]
+const retries = new Set<ReturnType<typeof setTimeout>>()
+onBeforeUnmount(() => retries.forEach(clearTimeout))
+function retryMonth(month: string) {
+  const n = failures.get(month) ?? 0
+  failures.set(month, n + 1)
+  const timer = setTimeout(() => {
+    retries.delete(timer)
+    if (near.has(month) && !months[month]) fetchMonth(month, true)
+  }, RETRY_MS[Math.min(n, RETRY_MS.length - 1)])
+  retries.add(timer)
+}
+async function fetchMonth(month: string, onlyNear = false) {
   if (loading.has(month)) return
   loading.add(month)
   const mine = generation
   await slot()
   try {
-    if (mine !== generation) return
+    if (mine !== generation || (onlyNear && !near.has(month))) return
     const { items } = await lens.month(month, props.view, props.albumId)
     if (mine === generation) months[month] = markRaw(items)
+    failures.delete(month)
   } catch {
-    // stays a placeholder; the next scroll or refresh asks again
+    if (mine === generation) retryMonth(month)
   } finally {
     release()
     if (mine === generation) loading.delete(month)
@@ -111,6 +128,7 @@ watch(lens.revision, load)
 watch(() => [props.view, props.albumId], () => {
   generation++
   loading.clear()
+  failures.clear()
   for (const m of Object.keys(months)) delete months[m]
   buckets.value = null
   selected.value = new Set()
@@ -490,7 +508,8 @@ const empty = computed(() => ({
         :selected="selected"
         :range="range"
         :date-field="view === 'trash' ? 'trashed_at' : 'taken_at'"
-        @need="fetchMonth"
+        @near="(list: string[]) => (near = new Set(list))"
+        @need="(m: string, close?: boolean) => fetchMonth(m, close)"
         @open="(a: LensAsset) => (viewing = a)"
         @toggle="toggle"
         @toggle-many="toggleMany"
