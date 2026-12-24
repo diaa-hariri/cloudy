@@ -1,0 +1,67 @@
+name: Release checks (nothing published)
+
+# Runs the Release workflow's checks on the source of an existing tag, without publishing anything: the token is
+# read-only (no packages permission), there is no registry login, no image push and no release.
+# The tag stays as it is. Only the upgrade test's script comes from the branch this workflow is started from.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to check (vX.Y.Z)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-checks-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: Upgrade, fresh installation, backup/restore, scan (${{ inputs.tag }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "refs/tags/${{ inputs.tag }}", persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: .harness, sparse-checkout: tests/release, persist-credentials: false }
+      - name: Version from the tag; upgrade test script from this branch
+        id: v
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid tag $TAG"; exit 1; }
+          v="${TAG#v}"
+          [ "$(cat VERSION)" = "$v" ] || { echo "VERSION file says $(cat VERSION), tag says $v"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          cp .harness/tests/release/upgrade-from-release.sh tests/release/upgrade-from-release.sh
+          rm -rf .harness
+          echo "source under test: $(git rev-parse HEAD)"; git status --short
+          [ "$(git status --short)" = " M tests/release/upgrade-from-release.sh" ] || { echo "unexpected difference from the tag"; exit 1; }
+      - name: Build and run the release scenario
+        uses: ./.github/actions/build-and-test
+        with:
+          version: ${{ steps.v.outputs.version }}
+          upgrade-from: auto
+      - name: Vulnerability scan (Trivy, HIGH and CRITICAL with a fix available)
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/reports
+          for i in server edge transfer media office ml scanner; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/dist/reports:/out" -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
+              aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL \
+              --format table --output "/out/trivy-cloudy-$i.txt" "cloudy-local/cloudy-$i:$VERSION"
+          done
+          # Third-party images the package runs unchanged (pinned by digest in compose.yaml): reported, not rebuilt.
+          for ref in $(grep -oE 'image: [a-z/]+:[^ ]+@sha256:[0-9a-f]{64}' deploy/package/compose.yaml | cut -d' ' -f2 | sort -u); do
+            name="$(echo "${ref%%@*}" | tr '/:' '--')"
+            docker run --rm -v "$PWD/dist/reports:/out" -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
+              aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL \
+              --format table --output "/out/trivy-third-party-$name.txt" "$ref"
+          done
+          for f in dist/reports/trivy-*.txt; do printf '\n===== %s\n' "$f"; cat "$f"; done
