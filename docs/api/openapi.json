@@ -59,7 +59,7 @@
  },
  "info": {
   "title": "Cloudy API",
-  "version": "1.3.1"
+  "version": "1.3.2"
  },
  "openapi": "3.1.0",
  "paths": {

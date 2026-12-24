@@ -5,15 +5,18 @@ Runs on every request that reaches Frappe (`before_request`):
    bypass sign-in policy), except Cloudy's own OAuth access tokens on the Cloudy API dispatcher.
 2. A signed-in session must still be valid (account enabled, device active, epoch current); if not,
    it is deleted and the request continues as a guest or is refused.
-3. Path policy for everyone who is not a System Manager (Frappe's break-glass administrator, who
+3. Frappe's legacy `cmd` parameter (query, form or JSON body) names a function that Frappe runs INSTEAD of
+   the requested path. It is refused on the Cloudy API for everyone, administrators included, and on every
+   other path for everyone who is not a System Manager: otherwise the path policy below means nothing.
+4. Path policy for everyone who is not a System Manager (Frappe's break-glass administrator, who
    must also have enrolled 2FA when `admin_two_factor_required` is set):
    - only the Cloudy API dispatcher is reachable under /api/ (no generic Frappe API),
    - Desk (/desk, /app) redirects to the launcher (signed in) or the emergency admin sign-in (guest),
    - Frappe website pages (/login, /me, ...) redirect to their Cloudy pages or answer 404.
 Redirect targets are pages the edge serves itself, so a redirect can never loop.
 
-Frappe's own sign-in paths (`/api/method/login`, `cmd=login` in any request, login via token, key
-or social login, impersonation) are refused by the `before_login` and `on_session_creation` hooks:
+Frappe's own sign-in paths (`/api/method/login`, login via token, key or social login,
+impersonation) are refused by the `before_login` and `on_session_creation` hooks, `cmd=login` already by 3:
 Cloudy's sign-in endpoint is the only way to obtain a session, so its 2FA and throttling always apply.
 """
 
@@ -97,6 +100,9 @@ def before_request():
 			sessions.touch(device)
 
 	system_manager = user not in (None, "", "Guest") and "System Manager" in frappe.get_roles(user)
+	# Frappe looks at `cmd` before it looks at the path (frappe.app.application).
+	if (frappe.local.form_dict or {}).get("cmd") and (path == DISPATCH or not system_manager):
+		raise _problem(404, "not_found", "Not found")
 	if path == DISPATCH:
 		return
 	if path == SOCKET_USER_INFO and _socket_server():

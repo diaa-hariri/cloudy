@@ -9,8 +9,8 @@ Cloudy is an independent, personal, non-commercial, self-hosted cloud. You insta
 machine you control; it keeps your photos, videos and documents in your own storage, with your own accounts,
 and nothing is sent to anyone else. There is no hosted Cloudy service and no subscription.
 
-> **Status: v1.3.1.** Corrections for Lens in phone browsers, the photo viewer and the emergency sign-in page (see the
-> [release notes](docs/releases/v1.3.1.md)). Cloudy is used and tested, but it is maintained by one
+> **Status: v1.3.2.** Security correction, and corrections for Lens in phone browsers, the photo viewer and the
+> emergency sign-in page (see the [release notes](docs/releases/v1.3.2.md)). Cloudy is used and tested, but it is maintained by one
 > person: keep independent backups.
 
 ![Cloudy Lens](docs/images/lens-photos-light-1440.webp)
@@ -66,10 +66,10 @@ On a server with Docker installed, as root:
 
 ```bash
 mkdir -p /opt/cloudy && cd /opt/cloudy
-curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.3.1/cloudy-server-v1.3.1.tar.gz
-curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.3.1/cloudy-server-v1.3.1.tar.gz.sha256
-sha256sum -c cloudy-server-v1.3.1.tar.gz.sha256
-tar -xzf cloudy-server-v1.3.1.tar.gz && cd cloudy-server
+curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.3.2/cloudy-server-v1.3.2.tar.gz
+curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.3.2/cloudy-server-v1.3.2.tar.gz.sha256
+sha256sum -c cloudy-server-v1.3.2.tar.gz.sha256
+tar -xzf cloudy-server-v1.3.2.tar.gz && cd cloudy-server
 less cloudy                 # read what you are about to run
 sudo ./cloudy install
 ```

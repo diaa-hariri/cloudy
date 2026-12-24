@@ -18,7 +18,9 @@ IMAGES="${1:?images.env}"; VERSION="${2:?version}"
 ROOT="$(pwd)"; T="$ROOT/tests/release"
 WORK=/opt/cloudy-ci; INST="$WORK/cloudy-server"; OUT="$WORK/out"; mkdir -p "$OUT"
 export CLOUDY_URL=https://cloudy.test
-export CLOUDY_SKIP_PULL=1   # the images under test are built locally on this runner; every cloudy call uses them
+# CANDIDATE_PACKAGE: test this finished package (its .sha256 beside it) with its published images, pulled without
+# signing in. Otherwise the package is built here and the images under test are the local ones of this runner.
+if [ -n "${CANDIDATE_PACKAGE:-}" ]; then unset CLOUDY_SKIP_PULL; else export CLOUDY_SKIP_PULL=1; fi
 step() { printf '\n\033[1m### %s\033[0m\n' "$*"; }
 mask() { sed -E 's/(token=)[A-Za-z0-9_-]+/\1[masked]/g'; }
 
@@ -32,7 +34,8 @@ grep -q ' cloudy.test$' /etc/hosts || echo '127.0.0.1 cloudy.test' >> /etc/hosts
 fresh_install() { # writes $OUT/install.log; prints the invitation link to $OUT/invite (0600)
 	rm -rf "$INST"; mkdir -p "$WORK"
 	tar -C "$WORK" -xzf "$OUT/pkg/cloudy-server-v$VERSION.tar.gz"
-	install -m 0600 "$INST/.env.example" "$INST/.env"; echo "CLOUDY_TLS=internal" >> "$INST/.env"
+	# Loopback only: some GitHub runners have a program of their own on 127.0.0.2:443, which blocks 0.0.0.0:443.
+	install -m 0600 "$INST/.env.example" "$INST/.env"; printf 'CLOUDY_TLS=internal\nCLOUDY_HTTPS_BIND=127.0.0.1\n' >> "$INST/.env"
 	( cd "$INST" && CLOUDY_YES=1 CLOUDY_PUBLIC_URL=$CLOUDY_URL CLOUDY_HTTPS=caddy \
 		CLOUDY_DATA_DIR=/srv/cloudy CLOUDY_STORAGE_DIR=/srv/cloudy-storage/data CLOUDY_BACKUP_DIR=/srv/cloudy-backups \
 		CLOUDY_TIMEZONE=Europe/Zurich CLOUDY_ADMIN_EMAIL="${1:-}" ./cloudy install ) > "$OUT/install.log" 2>&1 \
@@ -45,7 +48,12 @@ fresh_install() { # writes $OUT/install.log; prints the invitation link to $OUT/
 }
 
 step "1. package and fresh installation"
-deploy/package/build-package.sh "$VERSION" "$IMAGES" "$OUT/pkg"
+if [ -n "${CANDIDATE_PACKAGE:-}" ]; then
+	mkdir -p "$OUT/pkg"; cp "$CANDIDATE_PACKAGE" "$CANDIDATE_PACKAGE.sha256" "$OUT/pkg/"
+	(cd "$OUT/pkg" && sha256sum -c "cloudy-server-v$VERSION.tar.gz.sha256")
+else
+	deploy/package/build-package.sh "$VERSION" "$IMAGES" "$OUT/pkg"
+fi
 fresh_install owner@cloudy.test
 [ -s "$OUT/invite" ] || { echo "no administrator invitation in the install output"; exit 1; }
 ( cd "$INST" && ./cloudy install ) > "$OUT/reinstall.log" 2>&1 || { mask < "$OUT/reinstall.log"; exit 1; }
@@ -56,6 +64,7 @@ python3 -I "$T/bootstrap.py" "$(cat "$OUT/invite")" "$OUT/accounts"
 
 step "3. functional suite and persistent data"
 python3 -I "$T/verify_install.py" "$OUT/accounts"
+python3 -I "$T/admin_access.py" "$OUT/accounts" /srv/cloudy/sites/.cloudy/admin_password
 python3 -I "$T/persistence.py" seed "$OUT/accounts" "$OUT/persist.json"
 
 step "4. all containers recreated"
@@ -75,6 +84,7 @@ fresh_install ""
 tail -n 3 "$OUT/restore.log"
 python3 -I "$T/persistence.py" check "$OUT/accounts" "$OUT/persist.json"
 python3 -I "$T/verify_install.py" "$OUT/accounts"
+python3 -I "$T/admin_access.py" "$OUT/accounts" /srv/cloudy/sites/.cloudy/admin_password
 
 step "5b. security regressions (symbolic links planted by a container, forged forwarded headers)"
 bash "$T/security-regressions.sh" "$INST" "$WORK/backup-copy"

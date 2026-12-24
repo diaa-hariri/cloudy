@@ -152,10 +152,23 @@ class TestRoutingBoundaries(Base):
 			),
 		):
 			response = client.raw("POST", path, json=body)
-			self.assertEqual(response.status_code, 401, path)
-			self.assertEqual(problem(response)["code"], "authentication_required")
+			expected = (404, "not_found") if "cmd" in body else (401, "authentication_required")
+			self.assertEqual((response.status_code, problem(response)["code"]), expected, path)
 			self.assertIn(client.sid, (None, "Guest"))
 		self.assertFalse(client.get("/session").json()["authenticated"])
+
+	def test_cmd_parameter_never_reaches_frappe(self):
+		signed_in = Client()
+		signed_in.login(s.make_user(), device={"name": "Test laptop", "kind": "browser"})
+		for client in (Client(), signed_in):
+			# The edge drops the query of the health addresses: their normal answer.
+			self.assertEqual(client.raw("GET", "/api/cloudy/v1/health/live?cmd=ping").json(), {"status": "ok"})
+			calls = [client.raw("GET", "/api/cloudy/v1/session?cmd=ping")]
+			for path in ("/api/cloudy/v1/health/live", "/api/cloudy/v1/session"):
+				calls += [client.raw("POST", path, json={"cmd": "ping"}), client.raw("POST", path, data={"cmd": "ping"})]
+			for call in calls:
+				self.assertNotIn("pong", call.text, call.url)
+				self.assertGreaterEqual(call.status_code, 400, call.url)
 
 	def test_authorization_header_is_refused(self):
 		for value in ("token abc:def", "Basic YWRtaW46YWRtaW4=", "Bearer xyz"):

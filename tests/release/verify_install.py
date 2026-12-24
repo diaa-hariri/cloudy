@@ -54,6 +54,42 @@ def realtime(c):
 	check("realtime: foreign Origin refused", st == 403, st)
 
 
+def generic_api_refused(who, c):
+	"""Frappe's own functions stay closed to everyone but its System Managers: by path, and by the `cmd` parameter,
+	which Frappe runs instead of the requested path (fixed in 1.3.2). Includes every way to hand it a PDF."""
+	csrf = {"X-Frappe-CSRF-Token": c.csrf} if c.csrf else {}
+	pdf = b"%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF"
+
+	def upload(url, **fields):
+		b = "cloudy-release-test"
+		parts = "".join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n' for k, v in fields.items())
+		data = (parts + f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="x.pdf"\r\nContent-Type: application/pdf\r\n\r\n').encode() + pdf + f"\r\n--{b}--\r\n".encode()
+		return c.req("POST", url, data=data, headers={**csrf, "Content-Type": f"multipart/form-data; boundary={b}"})[0]
+
+	print_args = "doctype=User&name=Guest"
+	calls = {
+		"ping by path": c.req("GET", BASE + "/api/method/ping")[0],
+		"PDF upload by path": upload(BASE + "/api/method/upload_file"),
+		"print PDF by path": c.req("GET", BASE + "/api/method/frappe.utils.print_format.download_pdf?" + print_args)[0],
+		"print view": c.req("GET", BASE + "/printview?" + print_args)[0],
+	}
+	# The edge drops the query of the health addresses: the normal answer there is right.
+	st, _, raw = c.req("GET", API + "/health/live?cmd=ping")
+	calls["cmd in the query of /health/live"] = 404 if st == 200 and json.loads(raw) == {"status": "ok"} else (st, raw[:40])
+	for route in ("/health/live", "/discovery", "/session"):
+		if route != "/health/live":
+			calls[f"cmd in the query of {route}"] = c.req("GET", API + route + "?cmd=ping")[0]
+		calls[f"cmd in the JSON of {route}"] = c.req("POST", API + route, body={"cmd": "ping"}, headers=csrf)[0]
+		calls[f"cmd in the form of {route}"] = c.req("POST", API + route, form={"cmd": "ping"}, headers=csrf)[0]
+	calls["cmd=upload_file with a PDF"] = upload(API + "/session", cmd="upload_file", is_private=1)
+	calls["cmd=download_pdf"] = c.req("GET", API + "/session?cmd=frappe.utils.print_format.download_pdf&" + print_args)[0]
+	opened = {k: v for k, v in calls.items() if v != 404}
+	# An older version (upgrade test, before the update) still has the `cmd` gap.
+	if os.environ.get("CLOUDY_BEFORE_UPDATE"):
+		opened = {k: v for k, v in opened.items() if not k.startswith("cmd")}
+	check(f"generic Frappe functions refused, {who} ({len(calls)} ways)", not opened, opened)
+
+
 def main():
 	anon = Client()
 	print("== edge, TLS, discovery")
@@ -89,6 +125,8 @@ def main():
 	used0, _ = usage(a)
 	check("storage usage readable", used0 is not None, _)
 
+	generic_api_refused("guest", anon)
+	generic_api_refused("signed-in user", a)
 	print("== native OAuth (Authorization Code + PKCE, cloudy://oauth/callback)")
 	verifier = secrets.token_urlsafe(48)
 	challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")

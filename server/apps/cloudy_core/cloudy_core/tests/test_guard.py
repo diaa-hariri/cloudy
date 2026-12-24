@@ -1,5 +1,7 @@
 """Request guard: path policy, session validation and refusal of Frappe's own sign-in paths."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 from werkzeug.test import EnvironBuilder
@@ -18,10 +20,11 @@ class GuardCase(IntegrationTestCase):
 		frappe.local.request = self._request
 		frappe.set_user("Administrator")
 
-	def outcome(self, path, user="Guest", headers=None):
+	def outcome(self, path, user="Guest", headers=None, form=None):
 		frappe.local.request = Request(EnvironBuilder(path=path, headers=headers or {}).get_environ())
-		frappe.set_user(user)
+		frappe.set_user(user)  # also empties form_dict
 		frappe.local.session.data = frappe._dict()
+		frappe.local.form_dict = frappe._dict(form or {})
 		try:
 			guard.before_request()
 		except guard.Stop as stop:
@@ -46,6 +49,15 @@ class TestPathPolicy(GuardCase):
 			self.assertEqual(self.outcome(path)[0], 404, path)
 		for path in ("/contact", "/private/files/a.txt", "/apps", "/desktop"):
 			self.assertEqual(self.outcome(path)[0], 404, path)
+
+	def test_cmd_never_replaces_the_requested_path(self):
+		user = make_user()
+		with patch.object(guard.sessions, "problem_with_current", return_value=None):
+			for path in (guard.DISPATCH, guard.SOCKET_USER_INFO, "/", "/desk", "/api/method/ping"):
+				for who in ("Guest", user):
+					self.assertEqual(self.outcome(path, who, form={"cmd": "ping"})[0], 404, (path, who))
+			self.assertEqual(self.outcome(guard.DISPATCH, "Administrator", form={"cmd": "ping"})[0], 404)
+			self.assertEqual(self.outcome(guard.DISPATCH, user, form={"cmd": ""}), ("allowed", ""))
 
 	def test_redirect_targets_are_edge_pages(self):
 		# Never a path the guard itself handles, so no redirect can loop.

@@ -20,14 +20,18 @@ directory:
 
 ```bash
 v=X.Y.Z
-curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v$v/cloudy-server-v$v.tar.gz
-curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v$v/cloudy-server-v$v.tar.gz.sha256
-sudo ./cloudy update cloudy-server-v$v.tar.gz
+sudo curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v$v/cloudy-server-v$v.tar.gz
+sudo curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v$v/cloudy-server-v$v.tar.gz.sha256
+sha256sum -c cloudy-server-v$v.tar.gz.sha256 && sudo ./cloudy update cloudy-server-v$v.tar.gz
 ```
+
+`sha256sum -c` must print `OK`; otherwise the update does not start: delete both files and download them again.
+Keep this step: `./cloudy update` itself stops when the package does not match the `.sha256` file beside it, but only
+warns when that file is missing.
 
 The update:
 
-1. checks the package checksum, the version order (no downgrade) and the minimum version it can update from;
+1. checks the package against its `.sha256` file, the version order (no downgrade) and the minimum version it can update from;
 2. makes a backup (database dump, settings and secrets) in `$CLOUDY_BACKUP_DIR/snapshots`;
 3. keeps the previous package files in `releases/<old version>/`;
 4. installs the new package files (your `.env`, `secrets/` and data are untouched);
@@ -35,10 +39,13 @@ The update:
    database keeps running), installs new apps, runs the database migrations, starts everything and waits until
    Cloudy answers.
 
-## Updating from 1.3.0 to 1.3.1
+## Updating from 1.3.0 to 1.3.2
 
-`sudo ./cloudy update cloudy-server-v1.3.1.tar.gz`. Web corrections only: no database change and nothing new in `.env`.
-Updating from an older version straight to 1.3.1 works the same way and includes the steps below.
+The commands above with `v=1.3.2`. A security correction and web corrections: no database change and
+nothing new in `.env`. Updating from an older version straight to 1.3.2 works the same way and includes the steps below.
+
+There is no 1.3.1 package: 1.3.1 exists only as a source tag, and 1.3.2 contains everything in it. An installation
+built from the 1.3.1 source updates to 1.3.2 with the same command.
 
 ## Updating from 1.2.0 to 1.3.0
 

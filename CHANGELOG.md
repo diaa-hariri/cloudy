@@ -3,10 +3,27 @@
 All notable changes to Cloudy Server. Versions follow [Semantic Versioning](https://semver.org); during the
 0.x preview a minor version may contain breaking changes, always stated here and in the release notes.
 
+## [1.3.2] - 2026-12-24
+
+Security release; includes everything in 1.3.1. No database or API change. Everyone should update with
+`./cloudy update`; see [docs/releases/v1.3.2.md](docs/releases/v1.3.2.md).
+
+### Security
+- Functions of the underlying Frappe framework could be called through the Cloudy API address with the `cmd` request
+  parameter, past Cloudy's access policy: with a session, those Frappe opens to every signed-in user (for example its
+  file upload); without one, those it opens to visitors. Frappe's own permission checks still applied. `cmd` is now
+  refused. Affected: 1.3.0 and earlier, and the 1.3.1 source.
+- Transfer, media and document services are built with Go 1.27.5 (security fixes of the Go standard library).
+
+### Changed
+- Installation and update instructions name packages that exist. The upgrade test starts from the newest older release
+  with an installation package and fails if there is none.
+
 ## [1.3.1] - 2026-12-24
 
-Corrections to the web app. No database or API change. Update with `./cloudy update`; see
-[docs/releases/v1.3.1.md](docs/releases/v1.3.1.md).
+Source tag only, never published as a package: its changes are part of 1.3.2.
+
+Corrections to the web app. No database or API change.
 
 ### Fixed
 - Lens in phone and tablet browsers: dragging the date handle through a large library no longer moves the whole page

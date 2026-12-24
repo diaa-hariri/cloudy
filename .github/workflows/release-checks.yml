@@ -1,52 +1,53 @@
 name: Release checks (nothing published)
 
-# Runs the Release workflow's checks on the source of an existing tag, without publishing anything: the token is
-# read-only (no packages permission), there is no registry login, no image push and no release.
-# The tag stays as it is. Only the upgrade test's script comes from the branch this workflow is started from.
+# Runs the Release workflow's checks on a release candidate, before it gets a tag, and publishes nothing: the token
+# is read-only (no packages permission), there is no registry login, no image push and no release. The source under
+# test is exactly the commit the workflow is started from. The scenarios are independent and run at the same time.
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: Existing version tag to check (vX.Y.Z)
-        required: true
+      upgrade-from-tag:
+        description: Also test updating from this tag, which has no published package (vX.Y.Z)
+        default: v1.3.1
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-checks-${{ inputs.tag }}
+  group: release-checks-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   checks:
-    name: Upgrade, fresh installation, backup/restore, scan (${{ inputs.tag }})
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { scenario: fresh, name: "Fresh installation, backup/restore, scan" }
+          - { scenario: published, name: "Update from the published release" }
+          - { scenario: tag, name: "Update from a tag without a package" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: "refs/tags/${{ inputs.tag }}", persist-credentials: false }
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: .harness, sparse-checkout: tests/release, persist-credentials: false }
-      - name: Version from the tag; upgrade test script from this branch
+        with: { persist-credentials: false }
+      - name: Version
         id: v
-        env:
-          TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid tag $TAG"; exit 1; }
-          v="${TAG#v}"
-          [ "$(cat VERSION)" = "$v" ] || { echo "VERSION file says $(cat VERSION), tag says $v"; exit 1; }
+          v="$(cat VERSION)"; [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid version $v"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          cp .harness/tests/release/upgrade-from-release.sh tests/release/upgrade-from-release.sh
-          rm -rf .harness
-          echo "source under test: $(git rev-parse HEAD)"; git status --short
-          [ "$(git status --short)" = " M tests/release/upgrade-from-release.sh" ] || { echo "unexpected difference from the tag"; exit 1; }
-      - name: Build and run the release scenario
+          echo "source under test: $(git rev-parse HEAD), version $v"
+      - name: Build and test
         uses: ./.github/actions/build-and-test
         with:
           version: ${{ steps.v.outputs.version }}
-          upgrade-from: auto
-      - name: Vulnerability scan (Trivy, HIGH and CRITICAL with a fix available)
+          upgrade-from: ${{ matrix.scenario == 'published' && 'auto' || '' }}
+          upgrade-from-tag: ${{ matrix.scenario == 'tag' && inputs.upgrade-from-tag || '' }}
+          install-scenario: ${{ matrix.scenario == 'fresh' }}
+      - name: Vulnerability scan (Trivy, HIGH and CRITICAL with a fix available; informative, never a clearance)
+        if: matrix.scenario == 'fresh'
         env:
           VERSION: ${{ steps.v.outputs.version }}
         run: |
