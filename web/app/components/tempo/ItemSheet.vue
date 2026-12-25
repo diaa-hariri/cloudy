@@ -39,6 +39,9 @@ const form = reactive({
   remindTime: '09:00',
   notes: '',
 })
+// Title and notes are read in this person's language and sent back as they were written unless rewritten.
+const titleText = useWording(() => props.item, 'title', toRef(form, 'title'))
+const notesText = useWording(() => props.item, 'notes', toRef(form, 'notes'))
 watch(open, (v) => {
   if (!v) {
     if (props.scan && !saved) smartScan.discard(props.scan.analysis)
@@ -50,9 +53,10 @@ watch(open, (v) => {
   const sc = props.scan
   linked.value = i?.document ?? null
   unlinked.value = false
+  titleText.fill()
+  notesText.fill()
   if (i) {
     Object.assign(form, {
-      title: i.title,
       due: i.occurrence || i.anchor || '',
       freq: i.repeat?.freq || 'none',
       interval: i.repeat?.interval || 1,
@@ -61,7 +65,6 @@ watch(open, (v) => {
       currency: i.currency || 'CHF',
       remindDays: [...i.remind_days],
       remindTime: i.remind_time,
-      notes: i.notes || '',
     })
   } else if (sc) {
     Object.assign(form, {
@@ -109,8 +112,8 @@ async function save() {
   saving.value = true
   const amount = form.amount === '' ? null : Number(form.amount)
   const body: Record<string, unknown> = {
-    title: form.title.trim(),
-    notes: form.notes.trim() || null,
+    title: titleText.written(),
+    notes: notesText.written() || null,
     due: form.due || null,
     repeat: form.freq === 'none' ? null : { freq: form.freq, interval: Math.max(1, Math.min(99, Number(form.interval) || 1)), until: form.until || null },
     amount,
@@ -152,7 +155,8 @@ async function save() {
         <p v-else-if="item?.draft" class="flex gap-2 rounded-2xl bg-(--tint-mem) p-3 text-sm text-(--fg-mem)"><UIcon name="i-lucide-file-pen-line" class="mt-0.5 size-4 shrink-0" />{{ $t('scan.draftNoteTempo') }}</p>
         <p v-if="fromScan && scan!.paid" class="flex gap-2 rounded-2xl bg-(--tint-ok) p-3 text-sm text-(--fg-ok)"><UIcon name="i-lucide-receipt" class="mt-0.5 size-4 shrink-0" />{{ $t('scan.receiptNote') }}</p>
         <UFormField :label="$t('tempo.fieldTitle')" required :hint="check('title') ? $t('scan.check') : undefined" :ui="{ hint: 'text-(--fg-mem) font-medium' }">
-          <UInput v-model="form.title" class="w-full" :class="check('title') ? 'scan-check' : ''" maxlength="140" />
+          <UInput v-model="form.title" :dir="form.title ? 'auto' : undefined" class="w-full" :class="check('title') ? 'scan-check' : ''" maxlength="140" />
+          <Translation v-if="item" app="tempo" kind="item" :row="item" field="title" can-edit :edit="titleText" class="mt-1" />
         </UFormField>
         <UFormField :label="item?.repeat ? $t('tempo.nextDate') : $t('tempo.dueDate')" required :hint="check('due') ? $t('scan.check') : undefined" :ui="{ hint: 'text-(--fg-mem) font-medium' }">
           <UInput v-model="form.due" type="date" class="w-full" :class="check('due') ? 'scan-check' : ''" />
@@ -199,7 +203,8 @@ async function save() {
           <UInput v-model="form.remindTime" type="time" class="w-36" />
         </UFormField>
         <UFormField :label="$t('tempo.notes')">
-          <UTextarea v-model="form.notes" class="w-full" :rows="3" maxlength="2000" />
+          <UTextarea v-model="form.notes" :dir="form.notes ? 'auto' : undefined" class="w-full" :rows="3" maxlength="2000" />
+          <Translation v-if="item" app="tempo" kind="item" :row="item" field="notes" can-edit :edit="notesText" class="mt-1" />
         </UFormField>
         <ScanDocument v-if="fromScan" :document="null" :pending="scan!.original ? $t('scan.willSave', { folder: scan!.original.folderName }) : scan!.documentName" :linking="!scan!.original" />
         <ScanDocument v-else-if="linked && !unlinked" :document="linked" removable @remove="unlinked = true" />

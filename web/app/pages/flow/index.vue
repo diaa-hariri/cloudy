@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from '@nuxt/ui'
-import { useEventListener } from '@vueuse/core'
 import type { FlowHolding, FlowSprint, FlowTask, NavItem, Person } from '~/utils/types'
 
 // Flow (D-206, design "Flow"): personal tasks, projects and sprints. What is shown is in the address:
@@ -11,6 +10,7 @@ import type { FlowHolding, FlowSprint, FlowTask, NavItem, Person } from '~/utils
 definePageMeta({ layout: 'app' })
 type View = 'day' | 'all' | 'projects' | 'sprints' | 'done' | 'deleted'
 const { t } = useI18n()
+const { say } = useWords()
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
@@ -45,46 +45,23 @@ const task = computed(() => {
   return known && !known.deleted ? known : null
 })
 function open(x: FlowTask | null) {
-  if (x && document.activeElement instanceof HTMLElement) opener = document.activeElement
   kept.value = x
   router.replace({ query: { ...route.query, task: x && x.id !== route.query.task ? x.id : undefined } })
 }
-const sheet = computed({ get: () => phone.value && !!task.value, set: (v) => v || open(null) })
-
-// Beside the list, the open task closes like the sheet does: a click outside it, or Escape. What was being written is
-// saved as it closes. A press that starts inside (selecting text) is not a click outside; one that opens another task
-// or leads elsewhere is left to do that.
-const editor = useTemplateRef<HTMLElement>('editor')
-let outside = false
-let moving = false
-let opener: HTMLElement | null = null
-onUnmounted(router.beforeEach(() => { moving = true }))
-onUnmounted(router.afterEach(() => { moving = false }))
-const beyond = (e: Event) => !!editor.value && !e.composedPath().includes(editor.value)
-// A menu, a list or a window opened from the editor is part of it.
-const LAYERS = '[role=menu], [role=dialog], [role=listbox]'
-useEventListener(document, 'pointerdown', (e) => { outside = beyond(e) && !document.querySelector(LAYERS) }, { capture: true })
-useEventListener(document, 'click', (e) => {
-  const close = outside && beyond(e)
-  outside = false
-  if (close) setTimeout(() => { if (!moving && editor.value) open(null) })
-}, { capture: true })
-useEventListener(document, 'keydown', (e) => {
-  if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented || !editor.value || document.querySelector(LAYERS)) return
-  const back = editor.value.contains(document.activeElement) ? opener : null
-  open(null)
-  back?.focus()
-})
+// It opens in a panel over the page, as in Agenda; its content stays while the panel slides away.
+const sheet = computed({ get: () => !!task.value, set: (v) => v || open(null) })
+const shown = shallowRef<FlowTask | null>(null)
+watch(task, (x) => x && (shown.value = x), { immediate: true })
 const undo = (run: () => void) => ({ duration: 5000, actions: [{ label: t('common.undo'), onClick: run }] })
 function toggle(x: FlowTask) {
   const done = !x.done_at
   flow.setDone(x.id, done)
-  toast.add({ title: done ? t('flow.doneToast') : t('flow.reopened'), description: x.title, icon: done ? 'i-lucide-circle-check' : 'i-lucide-rotate-ccw', ...undo(() => flow.setDone(x.id, !done, x.done_at ?? undefined)) })
+  toast.add({ title: done ? t('flow.doneToast') : t('flow.reopened'), description: say(x, 'title'), icon: done ? 'i-lucide-circle-check' : 'i-lucide-rotate-ccw', ...undo(() => flow.setDone(x.id, !done, x.done_at ?? undefined)) })
 }
 function remove(x: FlowTask) {
   if (route.query.task) open(null)
   flow.setDeleted(x.id, true)
-  toast.add({ title: t('flow.deletedToast'), description: x.title, icon: 'i-lucide-trash-2', ...undo(() => flow.setDeleted(x.id, false)) })
+  toast.add({ title: t('flow.deletedToast'), description: say(x, 'title'), icon: 'i-lucide-trash-2', ...undo(() => flow.setDeleted(x.id, false)) })
 }
 // The sun of a row: into My Day, or out of it. A task dated today is there by its date.
 function sun(x: FlowTask) {
@@ -94,7 +71,7 @@ function sun(x: FlowTask) {
     return toast.add({ title: t('flow.dayByDate'), icon: 'i-lucide-calendar', duration: 5000 })
   }
   flow.patchTask(x.id, { day_on: null })
-  toast.add({ title: t('flow.outOfDay'), description: x.title, icon: 'i-lucide-sun', ...undo(() => flow.patchTask(x.id, { day_on: today.value })) })
+  toast.add({ title: t('flow.outOfDay'), description: say(x, 'title'), icon: 'i-lucide-sun', ...undo(() => flow.patchTask(x.id, { day_on: today.value })) })
 }
 function toDay(list: FlowTask[]) {
   const before = list.map((x) => ({ id: x.id, day_on: x.day_on }))
@@ -167,7 +144,7 @@ function archive() {
   archiving.value = false
   const p = project.value!
   flow.patchProject(p.id, { archived: !p.archived })
-  toast.add({ title: p.archived ? t('flow.unarchived', { name: p.name }) : t('flow.archivedToast', { name: p.name }), icon: 'i-lucide-archive', ...undo(() => flow.patchProject(p.id, { archived: p.archived })) })
+  toast.add({ title: p.archived ? t('flow.unarchived', { name: say(p, 'name') }) : t('flow.archivedToast', { name: say(p, 'name') }), icon: 'i-lucide-archive', ...undo(() => flow.patchProject(p.id, { archived: p.archived })) })
   if (!p.archived) navigateTo('/flow?view=projects')
 }
 function removeProject() {
@@ -226,7 +203,7 @@ const nav = computed<NavItem[]>(() => {
   const n = (v: number) => (v ? f.number(v) : undefined)
   const [s, more] = active.value
   return [
-    { label: t('flow.nav.day'), icon: 'i-lucide-sun', to: '/flow', current: view.value === 'day', badge: n(unfinished.value.filter((x) => inDay(x, today.value)).length) },
+    { label: t('flow.nav.day'), icon: 'i-lucide-sun', to: '/flow', current: view.value === 'day', badge: n(unfinished.value.filter((x) => inDay(x, today.value)).length), section: t('flow.nav.section') },
     { label: t('flow.nav.all'), icon: 'i-lucide-list-checks', to: '/flow?view=all', current: ['all', 'done', 'deleted'].includes(view.value), badge: n(unfinished.value.length) },
     { label: t('flow.nav.sprints'), icon: 'i-cloudy-track', to: '/flow?view=sprints', current: view.value === 'sprints', badge: more ? n(active.value.length) : s ? t('flow.sprint.dayShort', { n: Math.max(1, daysBetween(s.starts_on, today.value) + 1) }) : undefined },
     { label: t('flow.nav.projects'), icon: 'i-lucide-layout-grid', to: '/flow?view=projects', current: view.value === 'projects' && !project.value },
@@ -234,7 +211,7 @@ const nav = computed<NavItem[]>(() => {
 })
 const tabs = computed<NavItem[]>(() => nav.value.map((x, i) => ({ ...x, badge: undefined, current: i === 3 ? view.value === 'projects' : x.current })))
 const title = computed(() =>
-  project.value ? project.value.name
+  project.value ? say(project.value, 'name')
     : planning.value ? t('flow.sprint.planTitle')
       : result.value ? text.sprint(result.value)
         : view.value === 'all' ? t('flow.allTitle') : t(`flow.nav.${view.value}`),
@@ -260,7 +237,7 @@ const back = computed(() => (project.value ? '/flow?view=projects' : planning.va
       <template #sidebar>
         <div class="flex flex-col gap-0.5">
           <p class="px-3.5 pb-1.5 text-[11.5px] font-semibold uppercase tracking-[0.08em] text-(--ui-text-dimmed)">{{ $t('flow.nav.projects') }}</p>
-          <NuxtLink v-for="p in flow.projects.value.filter((x) => !x.archived)" :key="p.id" :to="`/flow?project=${p.id}`" class="flex min-h-11 items-center gap-3 rounded-control px-3.5 text-[15px]" :class="project?.id === p.id ? 'bg-(--ui-bg-elevated) font-medium text-(--ui-text-highlighted)' : 'text-(--ui-text) hover:bg-(--ui-bg-elevated)'" :aria-current="project?.id === p.id ? 'page' : undefined"><FlowInitial :name="p.name" :color="p.color" /><span class="truncate"><bdi>{{ p.name }}</bdi></span></NuxtLink>
+          <NuxtLink v-for="p in flow.projects.value.filter((x) => !x.archived)" :key="p.id" :to="`/flow?project=${p.id}`" class="flex min-h-11 items-center gap-3 rounded-control px-3.5 text-[15px]" :class="project?.id === p.id ? 'bg-(--ui-bg-elevated) font-medium text-(--ui-text-highlighted)' : 'text-(--ui-text) hover:bg-(--ui-bg-elevated)'" :aria-current="project?.id === p.id ? 'page' : undefined"><FlowInitial :name="say(p, 'name')" :color="p.color" /><span class="truncate"><bdi>{{ say(p, 'name') }}</bdi></span></NuxtLink>
           <button type="button" class="flex min-h-11 items-center gap-3 rounded-control px-3.5 text-start text-[15px] text-(--ui-text-muted) hover:bg-(--ui-bg-elevated)" @click="newProject"><UIcon name="i-lucide-plus" class="size-5" />{{ $t('flow.newProject') }}</button>
         </div>
       </template>
@@ -269,10 +246,11 @@ const back = computed(() => (project.value ? '/flow?view=projects' : planning.va
       </template>
       <template #toolbar>
         <UButton v-if="back" :to="back" icon="i-lucide-chevron-left" color="neutral" variant="ghost" class="-ms-2 rtl:[&_svg]:rotate-180" :aria-label="$t('common.back')" />
-        <FlowInitial v-if="project" :name="project.name" :color="project.color" size="lg" />
+        <FlowInitial v-if="project" :name="say(project, 'name')" :color="project.color" size="lg" />
         <div class="min-w-0 flex-1">
           <h1><bdi>{{ title }}</bdi></h1>
           <p v-if="subtitle">{{ subtitle }}</p>
+          <Translation v-if="project" app="flow" kind="project" :row="project" field="name" :can-edit="project.manage" />
         </div>
         <UButton v-if="view === 'sprints' && !planning && !result && flow.openSprints.value.length" color="neutral" variant="outline" icon="i-lucide-plus" @click="plan(null)">{{ $t('flow.sprint.new') }}</UButton>
         <FlowPeople v-if="project?.members.length" :people="project.members" :label="$t('flow.members')" />
@@ -289,7 +267,7 @@ const back = computed(() => (project.value ? '/flow?view=projects' : planning.va
         <UButton color="neutral" variant="outline" @click="flow.load()">{{ $t('common.retry') }}</UButton>
       </div>
       <div v-else-if="!flow.ready.value" class="flex max-w-3xl flex-col gap-2" role="status" :aria-label="$t('common.loading')"><div v-for="n in 5" :key="n" class="sk h-16 rounded-2xl bg-(--ui-bg-elevated)" /></div>
-      <div v-else class="grid gap-8" :class="!phone && (task || (view === 'day' && active.length)) ? 'xl:grid-cols-[minmax(0,1fr)_360px]' : ''">
+      <div v-else class="grid gap-8" :class="!phone && view === 'day' && active.length ? 'xl:grid-cols-[minmax(0,1fr)_360px]' : ''">
         <div class="min-w-0">
           <FlowDayView v-if="view === 'day'" :selected="task?.id" @toggle="toggle" @open="open" @day="(list) => (list.length === 1 ? sun(list[0]!) : toDay(list))" @choose="choosing = 'day'" @result="(id) => navigateTo(`/flow?view=sprints&result=${id}`)" />
           <FlowAllView v-else-if="view === 'all'" :query="query" :selected="task?.id" @toggle="toggle" @open="open" @day="sun" @count="(n) => (count = n)" @clear="flow.search.value = ''" />
@@ -301,11 +279,11 @@ const back = computed(() => (project.value ? '/flow?view=projects' : planning.va
           </template>
           <div v-else-if="project" class="flex flex-col gap-5">
             <p v-if="project.access === 'limited'" class="flex items-start gap-2.5 rounded-2xl bg-(--ui-bg-elevated) px-4 py-3 text-[14.5px] text-(--ui-text)"><UIcon name="i-lucide-eye-off" class="mt-0.5 size-4.5 shrink-0 text-(--ui-text-muted)" />{{ $t('flow.limitedHint') }}</p>
-            <div class="grid max-w-md grid-cols-2 gap-1 rounded-2xl bg-(--ui-bg-elevated) p-1" role="group" :aria-label="project.name">
+            <div class="grid max-w-md grid-cols-2 gap-1 rounded-2xl bg-(--ui-bg-elevated) p-1" role="group" :aria-label="say(project, 'name')">
               <button v-for="s in (['open', 'done'] as const)" :key="s" type="button" class="min-h-11 rounded-xl text-[15px] font-medium" :class="segment === s ? 'bg-(--ui-bg) text-(--ui-text-highlighted) shadow-sm' : 'text-(--ui-text-muted)'" :aria-pressed="segment === s" @click="segment = s">{{ s === 'open' ? $t('flow.toDoTitle') : $t('flow.doneTitle') }}<template v-if="pages[s] === null"> · {{ projectLists[s].length }}</template></button>
             </div>
             <p v-if="project.archived" class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl bg-(--ui-bg-elevated) px-4 py-3 text-[14.5px] text-(--ui-text)"><UIcon name="i-lucide-archive" class="size-4.5 shrink-0 text-(--ui-text-muted)" /><span class="min-w-48 flex-1">{{ $t('flow.archivedHint') }}</span><UButton v-if="project.manage" size="sm" color="neutral" variant="outline" @click="archive">{{ $t('flow.unarchive') }}</UButton></p>
-            <FlowList v-if="projectLists[segment].length" :tasks="projectLists[segment]" :label="project.name" hide-project :selected="task?.id" @toggle="toggle" @open="open" @day="sun" />
+            <FlowList v-if="projectLists[segment].length" :tasks="projectLists[segment]" :label="say(project, 'name')" hide-project :selected="task?.id" @toggle="toggle" @open="open" @day="sun" />
             <div v-else-if="reading" class="sk h-16 rounded-2xl bg-(--ui-bg-elevated)" role="status" :aria-label="$t('common.loading')" />
             <p v-else-if="pages[segment] === null" class="py-10 text-center text-(--ui-text-muted)">{{ segment === 'open' ? $t('flow.projectEmpty') : $t('flow.projectNothingDone') }}</p>
             <UButton v-if="pages[segment] !== null && !(reading && !projectLists[segment].length)" class="self-center" color="neutral" variant="outline" :loading="reading" @click="readMore([segment])">{{ $t('flow.more') }}</UButton>
@@ -314,10 +292,7 @@ const back = computed(() => (project.value ? '/flow?view=projects' : planning.va
           <FlowComposer v-if="canAdd" ref="composer" class="mt-5" :project="project?.id" :day="view === 'day'" />
         </div>
 
-        <aside v-if="!phone && task" ref="editor" class="self-start rounded-[22px] border border-(--ui-border) bg-(--ui-bg) p-5 xl:sticky xl:top-[calc(var(--cloudy-topbar)+24px)] xl:max-h-[calc(100dvh-var(--cloudy-topbar)-48px)] xl:overflow-y-auto" :aria-label="$t('flow.taskDetails')">
-          <FlowTaskSheet :task="task" @toggle="toggle(task)" @remove="remove(task)" @close="open(null)" @statuses="shaping = true" />
-        </aside>
-        <aside v-else-if="!phone && view === 'day' && active.length" class="flex flex-col gap-5 self-start" :aria-label="$t(active.length > 1 ? 'flow.sprint.currentAll' : 'flow.sprint.current')">
+        <aside v-if="!phone && view === 'day' && active.length" class="flex flex-col gap-5 self-start" :aria-label="$t(active.length > 1 ? 'flow.sprint.currentAll' : 'flow.sprint.current')">
           <FlowSprintSummary v-if="active.length === 1" :sprint="active[0]!" />
           <FlowSprintCard v-for="s in active.length > 1 ? active : []" :key="s.id" :sprint="s" />
           <section v-if="sprintLeft.length" aria-labelledby="flow-left">
@@ -328,8 +303,8 @@ const back = computed(() => (project.value ? '/flow?view=projects' : planning.va
       </div>
     </AppFrame>
 
-    <USlideover v-model:open="sheet" side="bottom" :title="$t('flow.taskDetails')" :ui="{ content: 'max-h-[88dvh] rounded-t-[26px]', header: 'min-h-0 py-3' }">
-      <template #body><div v-if="task" data-app="flow"><FlowTaskSheet :task="task" @toggle="toggle(task); open(null)" @remove="remove(task)" @close="open(null)" @statuses="shaping = true" /></div></template>
+    <USlideover v-model:open="sheet" :title="$t('flow.taskDetails')" :ui="{ content: 'max-w-md' }">
+      <template #body><div v-if="shown" data-app="flow"><FlowTaskSheet :task="shown" @toggle="toggle(shown); phone && open(null)" @remove="remove(shown)" @close="open(null)" @statuses="shaping = true" /></div></template>
     </USlideover>
     <UModal :open="!!choosing" :title="choosing === 'day' ? $t('flow.chooseFromSprint') : $t('flow.sprint.addTasks')" :ui="{ body: 'max-h-[60dvh] overflow-y-auto' }" @update:open="(v) => !v && (choosing = null)">
       <template #body><div data-app="flow"><LazyFlowPickTasks v-if="choosing" v-model="chosen" :tasks="candidates" :by-sprint="choosing === 'day'" :blocked="taken" :empty="choosing === 'sprint' && sprint?.person ? $t('flow.sprint.nothingGiven', { name: sprint.person.name.split(' ')[0] }) : undefined" /></div></template>
@@ -340,7 +315,7 @@ const back = computed(() => (project.value ? '/flow?view=projects' : planning.va
     </UModal>
     <LazyFlowStatusDialog v-if="shaping" v-model:open="shaping" />
     <FlowProjectDialog v-model:open="projectOpen" :project="editing ? project : null" @saved="(p) => navigateTo(`/flow?project=${p.id}`)" />
-    <UModal v-model:open="archiving" :title="$t('flow.archiveTitle', { name: project?.name })" :description="$t('flow.archiveBody')">
+    <UModal v-model:open="archiving" :title="$t('flow.archiveTitle', { name: say(project, 'name') })" :description="$t('flow.archiveBody')">
       <template #body>
         <p class="flex items-start gap-2.5 text-[15px] text-(--ui-text)"><UIcon name="i-lucide-circle" class="mt-0.5 size-4.5 shrink-0 text-(--ui-text-muted)" />{{ $t('flow.archiveOpen', { count: toFinish }, toFinish) }}</p>
       </template>
@@ -349,7 +324,7 @@ const back = computed(() => (project.value ? '/flow?view=projects' : planning.va
         <UButton color="neutral" variant="ghost" @click="archiving = false">{{ $t('common.cancel') }}</UButton>
       </template>
     </UModal>
-    <UModal v-model:open="blocked" :title="$t('flow.archiveBlockedTitle', { name: project?.name })" :description="$t('flow.archiveBlockedBody')">
+    <UModal v-model:open="blocked" :title="$t('flow.archiveBlockedTitle', { name: say(project, 'name') })" :description="$t('flow.archiveBlockedBody')">
       <template #body>
         <ul class="-my-1 flex flex-col divide-y divide-(--ui-border)">
           <li v-for="(h, i) in holding" :key="h.sprint?.id ?? i">
@@ -368,7 +343,7 @@ const back = computed(() => (project.value ? '/flow?view=projects' : planning.va
         <UButton color="neutral" @click="blocked = false">{{ $t('common.close') }}</UButton>
       </template>
     </UModal>
-    <UModal v-model:open="deleting" :title="$t('flow.deleteProjectTitle', { name: project?.name })" :description="$t('flow.deleteProjectBody')">
+    <UModal v-model:open="deleting" :title="$t('flow.deleteProjectTitle', { name: say(project, 'name') })" :description="$t('flow.deleteProjectBody')">
       <template #footer>
         <UButton color="error" @click="removeProject">{{ $t('flow.deleteProject') }}</UButton>
         <UButton color="neutral" variant="ghost" @click="deleting = false">{{ $t('common.cancel') }}</UButton>

@@ -11,7 +11,7 @@ from datetime import timedelta
 
 import frappe
 
-from cloudy_core import audit, mail, net, ratelimit
+from cloudy_core import audit, mail, net, ratelimit, translation
 from cloudy_core.api.router import ApiError, ApiRequest, ApiResponse, Route
 from cloudy_core.api.schema import EMAIL, EMAIL_FIELD, NAME_FIELD, PASSWORD_FIELD, TOKEN_FIELD, obj, string
 from cloudy_core.identity import (
@@ -84,6 +84,8 @@ def session_payload(user: str) -> dict:
 		},
 		**accounts.access(user),
 		"two_factor": bool(account.two_factor_enabled),
+		# Show what people wrote in the interface's language: the server translates and this person wants it (D-216).
+		"translate": translation.enabled() and translation.participates(user),
 		"session": sessions.current_view(),
 		"csrf_token": frappe.session.data.get("csrf_token"),
 		# Realtime events (notifications): the socket.io namespace is the site's name.

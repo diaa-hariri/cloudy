@@ -9,6 +9,7 @@ import type { Person } from '~/utils/types'
 const props = defineProps<{ project?: string | null; day?: boolean }>()
 const emit = defineEmits<{ added: [string] }>()
 const { t, locale } = useI18n()
+const { say, isTranslated } = useWords()
 const flow = useFlow()
 const toast = useToast()
 const text = useFlowText()
@@ -37,8 +38,10 @@ const choices = computed(() => flow.people.value.map((p) => ({
   onSelect: (e: Event) => e.preventDefault(), // several can be chosen before it closes
 })))
 const open = computed(() => flow.projects.value.filter((p) => !p.archived && p.access === 'full'))
+// "#home" finds a project by its own name and by the one shown here.
+const byAnyName = computed(() => open.value.flatMap((p) => (isTranslated(p, 'name') ? [p, { ...p, name: say(p, 'name') }] : [p])))
 const draft = computed(() =>
-  input.value.trim() ? parseFlow(input.value, { now: new Date(`${flow.today.value}T12:00`), lang: locale.value, projects: open.value, ignore: ignore.value }) : null,
+  input.value.trim() ? parseFlow(input.value, { now: new Date(`${flow.today.value}T12:00`), lang: locale.value, projects: byAnyName.value, ignore: ignore.value }) : null,
 )
 const date = computed(() => picked.value ?? draft.value?.date ?? null)
 const project = computed(() => {
@@ -47,7 +50,7 @@ const project = computed(() => {
 })
 const placeholder = computed(() => {
   const p = props.project ? flow.projectMap.value.get(props.project) : null
-  return p ? t('flow.addToProject', { name: p.name }) : t('flow.addTask')
+  return p ? t('flow.addToProject', { name: say(p, 'name') }) : t('flow.addTask')
 })
 function drop(part: FlowPart) {
   if (part === 'date') picked.value = null
@@ -87,8 +90,8 @@ function submit() {
 <template>
   <form class="sticky bottom-0 z-20 -mx-1 flex flex-col gap-2 bg-linear-to-t from-(--cloudy-canvas) from-75% to-transparent px-1 pb-4 pt-5 max-sm:bottom-[calc(68px+env(safe-area-inset-bottom))]" @submit.prevent="submit">
     <div v-if="draft" class="flex flex-wrap items-center gap-1.5" aria-live="polite">
-      <button v-if="project" type="button" class="flow-chip bg-(--ui-bg-elevated) text-(--ui-text)" :disabled="!draft.project" :aria-label="$t('flow.removePart', { part: project.name })" @click="drop('project')">
-        <span class="size-2 rounded-[3px]" :style="{ background: flowColor(project.color) }" aria-hidden="true" />{{ project.name }}<UIcon v-if="draft.project" name="i-lucide-x" class="size-3.5" />
+      <button v-if="project" type="button" class="flow-chip bg-(--ui-bg-elevated) text-(--ui-text)" :disabled="!draft.project" :aria-label="$t('flow.removePart', { part: say(project, 'name') })" @click="drop('project')">
+        <span class="size-2 rounded-[3px]" :style="{ background: flowColor(project.color) }" aria-hidden="true" />{{ say(project, 'name') }}<UIcon v-if="draft.project" name="i-lucide-x" class="size-3.5" />
       </button>
       <button v-if="date" type="button" class="flow-chip bg-(--app-tint) text-(--app-on-tint)" :aria-label="$t('flow.removePart', { part: text.day(date) })" @click="drop('date')">{{ text.day(date) }}<UIcon name="i-lucide-x" class="size-3.5" /></button>
       <button v-if="draft.priority" type="button" class="flow-chip" :class="draft.priority === 2 ? 'bg-(--tint-err) text-(--fg-err)' : 'bg-(--cloudy-flow-sun-tint) text-(--cloudy-flow-sun-text)'" :aria-label="$t('flow.removePart', { part: $t(`flow.priority.${draft.priority}`) })" @click="drop('priority')">{{ $t(`flow.priority.${draft.priority}`) }}<UIcon name="i-lucide-x" class="size-3.5" /></button>

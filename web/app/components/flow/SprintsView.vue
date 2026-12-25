@@ -8,6 +8,7 @@ const emit = defineEmits<{ toggle: [FlowTask]; open: [FlowTask]; day: [FlowTask]
 const { t } = useI18n()
 const flow = useFlow()
 const text = useFlowText()
+const { say } = useWords()
 const segment = ref<'open' | 'done'>('open')
 const mine = computed(() => (props.active ? flow.tasks.value.filter((x) => x.sprint === props.active!.id).sort(byDate) : []))
 const lists = computed(() => ({ open: mine.value.filter((x) => !x.done_at), done: mine.value.filter((x) => x.done_at) }))
@@ -16,7 +17,7 @@ const groups = computed(() => {
   for (const x of lists.value[segment.value]) {
     const p = x.project ? flow.projectMap.value.get(x.project) : null
     const key = p && !p.deleted ? p.id : 'none'
-    if (!out.has(key)) out.set(key, { name: key === 'none' ? t('flow.noProject') : p!.name, color: key === 'none' ? null : p!.color, tasks: [] })
+    if (!out.has(key)) out.set(key, { name: key === 'none' ? t('flow.noProject') : say(p!, 'name'), color: key === 'none' ? null : p!.color, tasks: [] })
     out.get(key)!.tasks.push(x)
   }
   return [...out.entries()]

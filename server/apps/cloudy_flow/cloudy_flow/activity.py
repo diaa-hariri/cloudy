@@ -20,7 +20,7 @@ import json
 import uuid
 
 import frappe
-from cloudy_core import collab
+from cloudy_core import collab, translation
 from cloudy_core.api.router import ApiError
 from cloudy_core.apps import enabled, when_enabled
 from cloudy_core.collab import utc_iso, utcnow
@@ -143,7 +143,7 @@ def _views(rows: list[dict], user: str) -> list[dict]:
 	def person(u: str) -> dict:
 		return {**names.get(u, flow.AWAY), "me": u == user}
 
-	return [
+	out = [
 		{
 			"id": r["id"],
 			"kind": r["kind"],
@@ -158,6 +158,7 @@ def _views(rows: list[dict], user: str) -> list[dict]:
 		}
 		for r in rows
 	]
+	return translation.attach(flow.APP, "message", out)
 
 
 def _files(messages: list[str], user: str) -> dict[str, list[dict]]:
@@ -221,6 +222,7 @@ def post(user: str, task_id: str, body: dict) -> dict:
 			raise ApiError(409, "attachment_not_ready", "A file is not on the server yet")
 	seq = collab.next_seq(flow.APP)
 	log(task_id, user, "message", seq, text, body["id"])
+	translation.refresh(flow.APP, "message", [body["id"]])
 	for n, file in enumerate(wanted):
 		frappe.db.sql(
 			f"update `{FILES}` set message = %s, position = %s where id = %s", (body["id"], n, file)

@@ -4,7 +4,8 @@ recordings, documents, memes, downloads, look-alikes and videos, kept current in
 Backend port of the classifier validated on Production in December 2026 (an external cron job), with the
 device's evidence first (`Lens Asset.origin`: PhotoKit subtypes and app albums), then container marks of
 videos (media contract 9), names, embedded tags, picture size, text read in the picture (OCR) and smart
-search (SigLIP 2 zero-shot over a prompt bank). Everything runs locally.
+search (SigLIP 2 zero-shot over a prompt bank). Where a video comes from is
+decided in `sources` (D-217). Everything runs locally.
 
 Owner decisions win, exactly as before:
 - items are only ADDED, through the album services; the one removal is an item the classifier added itself to
@@ -26,7 +27,9 @@ from cloudy_core.api.router import ApiError
 from cloudy_core.apps import when_enabled
 from frappe.utils import cint, now_datetime
 
-RULES = 1  # raise when a rule changes: every item is evaluated again
+# Part of every fingerprint since the first release. It stays as it is: changed rules never evaluate a library again by
+# themselves (owner, 2026-12-25); an administrator starts that in Administration, Photo Organiser (recheck.py).
+RULES = 1
 BATCH = 2000
 RUN_BUDGET = 6000  # items evaluated per job; the next job continues
 STATE = "cloudy_lens_organize"
@@ -70,12 +73,6 @@ TITLES = {
 }
 REVIEW = {"review", "v_review"}  # items the classifier is unsure of; taken out once settled
 APPS = ("whatsapp", "facebook", "telegram", "snapchat", "instagram", "tiktok")
-VIDEO_APPS = {
-	"instagram": "v_instagram",
-	"tiktok": "v_tiktok",
-	"facebook": "v_facebook",
-	"snapchat": "v_snapchat",
-}
 LEGACY_VIDEO = {"video/x-msvideo", "video/mpeg", "video/x-ms-wmv", "video/3gpp"}
 
 # --- smart search prompt banks (SigLIP 2) ---------------------------------------------------------------------
@@ -136,29 +133,6 @@ BANK = {
 		"a video frame",
 	],
 }
-VIDEO_BANK = {
-	"social": [
-		"a vertical social media video with text captions",
-		"a TikTok video with a username watermark",
-		"an Instagram reel",
-		"a funny viral video clip",
-		"a video with subtitles and emoji overlays",
-		"a news clip from television",
-		"a music video",
-		"a cartoon or animation",
-		"a video game recording",
-	],
-	"personal": [
-		"a home video of a family",
-		"a phone video of children playing",
-		"a phone video of friends at a party",
-		"a video recorded at a family gathering",
-		"a phone video of a trip outdoors",
-		"a phone video of a baby",
-		"a selfie video",
-		"a video of a city street recorded on a phone",
-	],
-}
 
 # --- rules ----------------------------------------------------------------------------------------------------
 SCREENS = {
@@ -166,9 +140,6 @@ SCREENS = {
 	(1125, 2436), (828, 1792), (750, 1334), (1242, 2208), (640, 1136), (1080, 2340), (1080, 2400),
 	(1080, 2220), (1440, 2960), (1440, 3040), (720, 1520), (1536, 2048), (1668, 2388), (1640, 2360),
 	(2048, 2732), (1620, 2160), (1488, 2266), (1440, 900), (2880, 1800), (2560, 1600), (1280, 800),
-}  # fmt: skip
-PHONE_SCREENS = {
-	(1284, 2778), (1242, 2688), (1170, 2532), (1179, 2556), (1290, 2796), (1125, 2436), (828, 1792), (750, 1334),
 }  # fmt: skip
 RX = {
 	"whatsapp": re.compile(
@@ -191,12 +162,6 @@ RX = {
 		re.I,
 	),
 }
-RX_PERSONAL = re.compile(
-	r"^(CIMG|MOV|MVI_|DSC|P\d{7}|VID_\d{8}|DJI_|PICT|IMG_\d{4}\.(MOV|MP4|m4v))|^\d{8}_\d{6}(_\d+)?\.(mp4|3gp)$"
-	r"|^\d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.(mov|3gp|mp4)$|^VIDEO\d{4}\.3gp$|^فيديو",
-	re.I,
-)
-RX_WA_VIDEO = re.compile(r"^VID-\d{8}-WA\d+|^VIDEO-\d{4}-\d\d-\d\d-\d\d-\d\d-\d\d", re.I)
 OCR_APP = {
 	"instagram": re.compile(r"\binstagram\b", re.I),
 	"snapchat": re.compile(r"\bsnapchat\b", re.I),
@@ -206,9 +171,7 @@ OCR_APP = {
 	"whatsapp": re.compile(r"\bwhats ?app\b", re.I),
 	"youtube": re.compile(r"\byoutube\b", re.I),
 }
-OCR_USER = re.compile(r"(^|\s)@[a-z0-9._]{3,30}\b", re.I)  # a username shown on screen (watermarks)
 STOCK = re.compile(r"\bvector\b|\bbackground\b|\billustration\b|\bstock\b|celebrates|waves to", re.I)
-DECISIVE_MARKS = {"apple_cam", "android_cam", "gps", "dji", "tiktok_id", "youtube", "snap"}
 
 
 def is_screen(w, h, sizes=SCREENS) -> bool:
@@ -253,6 +216,8 @@ def classify(r: dict, prob: dict, d: Decisions) -> None:
 
 	# Device evidence first: the phone's own subtype and app albums are the strongest signal.
 	for app in APPS:
+		if video and app == "whatsapp":
+			continue  # sources.py
 		if app in app_albums:
 			d.put(app, name, "device-album")
 		elif RX[app].search(fn):
@@ -338,79 +303,9 @@ def classify(r: dict, prob: dict, d: Decisions) -> None:
 	if r["dup_group"] and r["dup_state"] == "open":
 		d.put("similar" if r["dup_level"] == "similar" else "duplicates", name, r["dup_level"] or "group")
 
-	if video and not screenrec:
-		classify_video(r, prob, d, fn, t, marks, cam, app_albums, w, h)
-
-
-def classify_video(r, prob, d, fn, t, marks, cam, app_albums, w, h) -> None:
-	"""Platform, downloaded or personal: container marks, device evidence, names, frame text and smart search."""
-	name, ocr = r["name"], r["ocr"] or ""
-	dur = float(r["duration"] or 0)
-	vertical = h > 0 and 1.6 <= h / max(w, 1) <= 2.2
-	cam_tags = cam or bool(marks & {"apple_cam", "android_cam", "dji"})
-	personal = cam_tags or "gps" in marks or r["content_type"] in LEGACY_VIDEO  # recorded by a camera
-	camera_name = bool(RX_PERSONAL.search(fn))  # weak: iOS names every saved video IMG_1234
-	screen = not cam_tags and is_screen(w, h, PHONE_SCREENS)
-	sp = prob.get("social", 0.5)
-	seen = {app: bool(rx.search(ocr)) for app, rx in OCR_APP.items()}
-	found = {
-		"tiktok": "tiktok_id" in marks or seen["tiktok"] or RX["tiktok"].search(fn) or "tiktok" in app_albums,
-		"instagram": seen["instagram"] or RX["instagram"].search(fn) or "instagram" in app_albums,
-		"facebook": seen["facebook"]
-		or RX["facebook"].search(fn)
-		or bool(app_albums & {"facebook", "messenger"}),
-		"youtube": "youtube" in marks or seen["youtube"] or RX["youtube"].search(fn),
-		"snapchat": "snap" in marks
-		or seen["snapchat"]
-		or RX["snapchat"].search(fn)
-		or "snapchat" in app_albums,
-	}
-	platforms = [k for k, v in found.items() if v]
-	strong = {
-		"tiktok": "tiktok_id" in marks or seen["tiktok"] or "tiktok" in app_albums,
-		"youtube": "youtube" in marks or seen["youtube"],
-		"snapchat": "snap" in marks or seen["snapchat"] or "snapchat" in app_albums,
-		"instagram": seen["instagram"] or "instagram" in app_albums,
-		"facebook": seen["facebook"] or bool(app_albums & {"facebook", "messenger"}),
-	}
-	other_platform = bool(app_albums & {"threads", "x", "capcut"})
-	bytedance = "bytedance" in marks or "TEEditor" in str(t.get("software") or "")
-	user_mark = bool(OCR_USER.search(ocr))
-	downloaded = "lavf" in marks or "streaming" in marks
-
-	def put(cat, conf, why):
-		d.put(cat, name, why, confident=conf != "low")
-
-	if personal and not (platforms or other_platform or bytedance or user_mark):
-		put("v_personal", "high", "camera-metadata" if cam_tags else "camera-file")
-	elif personal:
-		put("v_review", "low", "camera+platform-mark")
-		d.maybe["v_personal"].add(name)
-	elif screen:
-		return  # screen recordings have their own album
-	elif len(platforms) == 1:
-		p = platforms[0]
-		put(VIDEO_APPS.get(p, "v_" + p), "high" if strong[p] else "medium", "marks" if strong[p] else "name")
-	elif len(platforms) > 1:
-		put("v_social", "medium", "several-platform-marks")
-	elif other_platform or bytedance:
-		put("v_social", "medium", "other-platform" if other_platform else "bytedance-editor")
-	elif user_mark and (vertical or sp >= 0.6):
-		put("v_social", "medium", "username-on-screen")
-	elif camera_name and not downloaded:
-		put("v_personal", "medium", "camera-file-name")
-	elif camera_name and not re.match(r"IMG_\d{4}\.", fn, re.I):
-		d.put("v_personal", name, "camera-name-reencoded", confident=False)
-	elif RX_WA_VIDEO.search(fn):
-		d.put("v_personal", name, "whatsapp-no-marks", confident=False)  # family video or forward
-	elif downloaded and vertical and sp >= 0.6 and 0 < dur <= 180:
-		put("v_social", "medium", "streaming+vertical+smart")
-	elif downloaded:
-		put("v_downloaded", "high", "downloader-encoder")
-	elif r["smart"] and sp <= 0.3:
-		d.put("v_personal", name, "looks-personal-no-camera-data", confident=False)
-	elif r["smart"] and sp >= 0.7:
-		d.put("v_social", name, "looks-social", confident=False)
+	if video and not screenrec and r.get("source"):
+		for cat in r["source"]["categories"]:
+			d.put(cat, name, "source:" + r["source"]["level"])
 
 
 # --- tables ---------------------------------------------------------------------------------------------------
@@ -588,44 +483,42 @@ def _enabled(module: str) -> bool:
 	return bool(s.get("enabled")) and not s.get("paused")
 
 
-def _ready(r: dict) -> bool:
-	"""Videos whose case the container does not settle wait for their frame to be read."""
-	if r["kind"] != "video" or r["ocr_done"]:
-		return True
-	marks = set(str(r["tags"].get("video_marks") or "").split(","))
-	return bool(r["camera_make"] or marks & DECISIVE_MARKS or r["content_type"] in LEGACY_VIDEO)
+def _ready(r: dict, look) -> bool:
+	"""Videos wait for the text of their picture and for the worker's look at the file (asked once)."""
+	from cloudy_lens import sources
+
+	return r["kind"] != "video" or (r["ocr_done"] and sources.looked(look))
 
 
 def _probabilities(rows: list[dict]) -> dict[str, dict]:
-	"""Zero-shot probabilities per prompt category, photos over BANK, videos over VIDEO_BANK."""
+	"""Zero-shot probabilities per prompt category, for photos."""
 	import numpy as np
 
 	from cloudy_lens import clip
 
 	out = {}
-	for kind, bank in (("photo", BANK), ("video", VIDEO_BANK)):
-		names = [r["name"] for r in rows if r["smart"] and r["kind"] == kind]
-		if not names:
+	names = [r["name"] for r in rows if r["smart"] and r["kind"] == "photo"]
+	if not names:
+		return out
+	labels, vecs = [], []
+	for cat, prompts in BANK.items():
+		for p in prompts:
+			labels.append(cat)
+			vecs.append(np.frombuffer(clip.text_embedding(p), dtype="<f4"))
+	T = np.stack(vecs)
+	cols = {c: [j for j, label in enumerate(labels) if label == c] for c in BANK}
+	for i in range(0, len(names), BATCH):
+		got = frappe.db.sql(
+			"select asset, embedding from cloudy_lens_clip where model = %s and asset in %s",
+			(clip.MODEL, tuple(names[i : i + BATCH])),
+		)
+		if not got:
 			continue
-		labels, vecs = [], []
-		for cat, prompts in bank.items():
-			for p in prompts:
-				labels.append(cat)
-				vecs.append(np.frombuffer(clip.text_embedding(p), dtype="<f4"))
-		T = np.stack(vecs)
-		cols = {c: [j for j, label in enumerate(labels) if label == c] for c in bank}
-		for i in range(0, len(names), BATCH):
-			got = frappe.db.sql(
-				"select asset, embedding from cloudy_lens_clip where model = %s and asset in %s",
-				(clip.MODEL, tuple(names[i : i + BATCH])),
-			)
-			if not got:
-				continue
-			S = (np.stack([np.frombuffer(bytes(raw), dtype="<f4") for _, raw in got]) @ T.T) * 100.0
-			Z = np.exp(S - S.max(axis=1, keepdims=True))
-			Z /= Z.sum(axis=1, keepdims=True)
-			for k, (asset, _) in enumerate(got):
-				out[asset] = {c: float(Z[k, cols[c]].sum()) for c in bank}
+		S = (np.stack([np.frombuffer(bytes(raw), dtype="<f4") for _, raw in got]) @ T.T) * 100.0
+		Z = np.exp(S - S.max(axis=1, keepdims=True))
+		Z /= Z.sum(axis=1, keepdims=True)
+		for k, (asset, _) in enumerate(got):
+			out[asset] = {c: float(Z[k, cols[c]].sum()) for c in BANK}
 	return out
 
 
@@ -633,9 +526,19 @@ def _probabilities(rows: list[dict]) -> dict[str, dict]:
 
 
 def evaluate(user: str, names: list[str]) -> tuple[Decisions, list[dict]]:
-	"""The decisions for these items (no change made): used by runs, the comparison and tests."""
-	rows = [r for r in _facts(names) if _ready(r)]
-	need_smart = any(r["smart"] for r in rows)
+	"""The decisions for these items: used by runs, re-evaluations and tests. Albums do not change here; a video that was
+	not looked at yet is asked for and left out."""
+	from cloudy_lens import sources
+
+	rows = _facts(names)
+	videos = [r["name"] for r in rows if r["kind"] == "video"]
+	looks = sources.stored(videos)
+	sources.ask(user, [n for n in videos if not (looks.get(n) and looks[n].look_state)])
+	rows = [r for r in rows if _ready(r, looks.get(r["name"]))]
+	results = sources.judge_all(user, [r for r in rows if r["kind"] == "video"])
+	for r in rows:
+		r["source"] = results.get(r["name"])
+	need_smart = any(r["smart"] and r["kind"] == "photo" for r in rows)
 	probs = _probabilities(rows) if need_smart else {}
 	d = Decisions()
 	for r in rows:
@@ -660,8 +563,9 @@ def run(user: str, apply: bool = True, budget: int = RUN_BUDGET) -> dict:
 			d, rows = evaluate(user, todo) if todo else (Decisions(), [])
 		except Unavailable:
 			return {"waiting_for": "smart search"}  # never recorded as seen without smart search
-		added = _apply(user, d, {r["name"] for r in rows}) if apply else {}
+		added = _apply(user, d, rows)["added"] if apply else {}
 		if apply:
+			record(user, d, rows)
 			_remember(user, {r["name"]: fps[r["name"]] for r in rows}, set(fps))
 			stats = {"evaluated": len(rows), "waiting": len(changed) - len(rows), "added": added}
 			frappe.db.sql(
@@ -716,19 +620,21 @@ def adopt_album(user: str, cat: str, album: str) -> None:
 	frappe.db.sql(f"insert ignore into `{ALBUMS}` (user, cat, album) values (%s, %s, %s)", (user, cat, album))
 
 
-def _album(user: str, cat: str, create: bool) -> str | None:
-	"""The album of a key, followed by id; None when the owner deleted it (never recreated)."""
+def _album(user: str, cat: str, create: bool, recreate: bool = False) -> str | None:
+	"""The album of a key, followed by id; None when the owner deleted it (made again only when a person asks)."""
 	from cloudy_lens import lens
 
 	row = frappe.db.sql(f"select album, gone from `{ALBUMS}` where user = %s and cat = %s", (user, cat))
 	if row:
 		album, gone = row[0]
-		if gone:
-			return None
-		if frappe.db.exists("Lens Album", {"name": album, "owner_user": user}):
+		if not gone and frappe.db.exists("Lens Album", {"name": album, "owner_user": user}):
 			return album
-		frappe.db.sql(f"update `{ALBUMS}` set gone = 1 where user = %s and cat = %s", (user, cat))
-		return None
+		if not gone:
+			frappe.db.sql(f"update `{ALBUMS}` set gone = 1 where user = %s and cat = %s", (user, cat))
+		if not (create and recreate):
+			return None
+		frappe.db.sql(f"delete from `{PAIRS}` where album = %s", album)
+		frappe.db.sql(f"delete from `{ALBUMS}` where user = %s and cat = %s", (user, cat))
 	if not create:
 		return None
 	album = lens.create_album(user, _title(user, cat), [])
@@ -736,18 +642,69 @@ def _album(user: str, cat: str, create: bool) -> str | None:
 	return album
 
 
-def _apply(user: str, d: Decisions, evaluated: set[str]) -> dict:
-	from cloudy_lens import lens
+GENERIC = {
+	"nocamera",
+	"nocamera_v",
+	"short",
+	"similar",
+	"duplicates",
+}  # say nothing about how sure a result is
 
-	added = {}
+
+def record(user: str, d: Decisions, rows: list[dict]) -> None:
+	"""Keep each result with how sure it is (counts in Administration, and what a re-evaluation can pick)."""
+	from cloudy_lens import sources
+
+	sources.save(user, {r["name"]: r["source"] for r in rows if r.get("source")})
+	photos = {r["name"]: "unknown" for r in rows if not r.get("source")}
+	for cat, items in d.maybe.items():
+		photos.update({n: "probable" for n in items if n in photos and cat not in GENERIC})
+	for cat, items in d.sure.items():
+		photos.update({n: "high" for n in items if n in photos and cat not in GENERIC | REVIEW})
+	sources.save(
+		user, {n: {"origin": None, "via": None, "level": v, "score": 0, "why": ()} for n, v in photos.items()}
+	)
+
+
+def _shared(album: str) -> bool:
+	return bool(
+		frappe.db.exists("Lens Album Share", {"album": album})
+		or frappe.db.exists("Cloudy Share Link", {"target_type": "lens_album", "target_id": album})
+	)
+
+
+def _apply(
+	user: str,
+	d: Decisions,
+	rows: list[dict],
+	only: set[str] | None = None,
+	rebuild: bool = False,
+	recreate: bool = False,
+	hold_shared: bool = False,
+) -> dict:
+	"""Bring the albums in line with the decisions about `rows`. Only pairs this module added are ever taken out, and
+	they are forgotten then, so they may come back; a pair the owner removed stays recorded and never does.
+	`only`: these categories; `rebuild`: take out what no longer qualifies from every category, not only from video
+	sources and review; `recreate`: make deleted albums again; `hold_shared`: add nothing to albums others can see."""
+	from cloudy_lens import lens, sources
+
+	out = {"added": {}, "removed": {}, "held": 0}
+	held = set()
+	evaluated = {r["name"] for r in rows}
+	videos = {r["name"] for r in rows if r["kind"] == "video"}
 	for cat in TITLES:
+		if only is not None and cat not in only:
+			continue
 		items = d.sure.get(cat, set())
-		album = _album(user, cat, create=bool(items))
+		album = _album(user, cat, create=bool(items), recreate=recreate)
 		if not album:
 			continue
 		done = set(frappe.db.sql_list(f"select asset from `{PAIRS}` where album = %s", album))
 		present = set(frappe.get_all("Lens Album Item", filters={"album": album}, pluck="asset"))
 		todo = sorted(items - present - done)  # never add back what the owner removed
+		if todo and hold_shared and _shared(album):
+			held.update(todo)
+			todo = []
 		todo = todo[: max(0, lens.ALBUM_LIMIT - len(present))]
 		count = 0
 		for i in range(0, len(todo), 500):
@@ -759,13 +716,37 @@ def _apply(user: str, d: Decisions, evaluated: set[str]) -> dict:
 			)
 			frappe.db.commit()
 		if count:
-			added[cat] = count
-		if cat in REVIEW:  # evaluated now, added by the classifier, no longer uncertain
-			resolved = sorted((done & present & evaluated) - items)
-			if resolved:
-				lens.remove_from_album(album, user, resolved)
-				frappe.db.commit()
-	return added
+			out["added"][cat] = count
+		judged = evaluated if rebuild or cat in REVIEW else videos if cat in sources.CATEGORIES else set()
+		resolved = sorted((done & present & judged) - items)
+		if resolved:
+			lens.remove_from_album(album, user, resolved)
+			frappe.db.sql(f"delete from `{PAIRS}` where album = %s and asset in %s", (album, tuple(resolved)))
+			frappe.db.commit()
+			out["removed"][cat] = len(resolved)
+	out["held"] = len(held)
+	return out
+
+
+def place_videos(user: str, results: dict[str, dict], answered: bool) -> None:
+	"""A person said where these videos come from: their albums follow at once (deleted ones are made again for it)."""
+	from cloudy_lens import sources
+
+	d = Decisions()
+	for name, v in results.items():
+		for cat in v["categories"]:
+			d.put(cat, name, "source:" + v["level"])
+	if answered:  # an answer counts more than an earlier removal from that album
+		for cat, items in d.sure.items():
+			if album := _album(user, cat, create=False):
+				frappe.db.sql(
+					f"""delete p from `{PAIRS}` p left join `tabLens Album Item` i
+					on i.album = p.album and i.asset = p.asset
+					where p.album = %s and p.asset in %s and i.name is null""",
+					(album, tuple(items)),
+				)
+	rows = [{"name": n, "kind": "video"} for n in results]
+	_apply(user, d, rows, only=set(sources.CATEGORIES), recreate=answered)
 
 
 # --- lifecycle hooks ------------------------------------------------------------------------------------------
@@ -775,9 +756,17 @@ def on_assets_purged(assets: list[str]) -> None:
 	if assets:
 		frappe.db.sql(f"delete from `{PAIRS}` where asset in %s", (tuple(assets),))
 		frappe.db.sql(f"delete from `{SEEN}` where asset in %s", (tuple(assets),))
+		from cloudy_lens import recheck, sources
+
+		sources.forget_assets(assets)
+		recheck.forget_assets(assets)
 
 
 def forget_user(user: str) -> None:
+	from cloudy_lens import recheck, sources
+
+	recheck.forget_user(user)
+	sources.forget_user(user)
 	albums = frappe.db.sql_list(f"select album from `{ALBUMS}` where user = %s", user)
 	if albums:
 		frappe.db.sql(f"delete from `{PAIRS}` where album in %s", (tuple(albums),))

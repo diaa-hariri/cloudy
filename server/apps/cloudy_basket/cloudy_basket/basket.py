@@ -21,7 +21,7 @@ import uuid
 from decimal import Decimal
 
 import frappe
-from cloudy_core import collab
+from cloudy_core import collab, translation
 from cloudy_core.api.router import ApiError
 from cloudy_core.apps import when_enabled
 from cloudy_core.collab import utc_iso, utcnow
@@ -253,17 +253,18 @@ def lists_for(user: str) -> dict:
 	]
 	people = collab.persons(everyone)
 	counts = _counts(ids)
+	views = [
+		list_view(
+			r,
+			"owner" if r["owner_user"] == user else shared[r["id"]],
+			people,
+			share_map[r["id"]],
+			counts[r["id"]],
+		)
+		for r in rows
+	]
 	return {
-		"lists": [
-			list_view(
-				r,
-				"owner" if r["owner_user"] == user else shared[r["id"]],
-				people,
-				share_map[r["id"]],
-				counts[r["id"]],
-			)
-			for r in rows
-		],
+		"lists": translation.attach(APP, "list", views),
 		"seq": collab.current_seq(APP),
 	}
 
@@ -289,9 +290,10 @@ def list_detail(list_id: str, user: str, since: int | None = None) -> dict:
 		[row["owner_user"], row["shopping_user"], *(s["user"] for s in share_list)]
 		+ [u for i in items for u in (i["added_by"], i["purchased_by"])]
 	)
+	head = list_view(row, role, people, share_list, _counts([list_id])[list_id])
 	return {
-		"list": list_view(row, role, people, share_list, _counts([list_id])[list_id]),
-		"items": [item_view(i, people) for i in items],
+		"list": translation.attach(APP, "list", [head])[0],
+		"items": translation.attach(APP, "item", [item_view(i, people) for i in items]),
 		"full": full,
 		"seq": collab.current_seq(APP),
 	}
@@ -322,6 +324,7 @@ def create_list(user: str, name: str, list_id: str | None = None) -> dict:
 		updated = values(updated), seq = values(seq)""",
 		(list_id, user, name, now, now, seq),
 	)
+	translation.refresh(APP, "list", [list_id])
 	return list_detail(list_id, user)["list"]
 
 
@@ -330,6 +333,7 @@ def rename_list(user: str, list_id: str, name: str) -> dict:
 	name = clean_name(name)
 	if name != row["name"]:
 		frappe.db.sql(f"update `{LISTS}` set name = %s where id = %s", (name, list_id))
+		translation.refresh(APP, "list", [list_id])
 		_announce(row, _touch_list(list_id))
 	return list_detail(list_id, user)["list"]
 
@@ -377,7 +381,11 @@ def set_shopping(user: str, list_id: str, active: bool) -> dict:
 				notify(
 					member,
 					"basket.shopping.started",
-					{"who": who, "list": row["name"], "count": remaining},
+					{
+						"who": who,
+						"list": translation.said(member, APP, "list", list_id, "name", row["name"]),
+						"count": remaining,
+					},
 					link=f"/basket?list={list_id}",
 					group_key=f"basket:shop:{list_id}",
 				)
@@ -397,7 +405,10 @@ def share(user: str, list_id: str, account_id: str, role: str) -> dict:
 		notify(
 			target,
 			"basket.list.shared",
-			{"owner": collab.persons([user]).get(user, {}).get("name", ""), "list": row["name"]},
+			{
+				"owner": collab.persons([user]).get(user, {}).get("name", ""),
+				"list": translation.said(target, APP, "list", list_id, "name", row["name"]),
+			},
 			link=f"/basket?list={list_id}",
 		)
 	return list_detail(list_id, user)["list"]
@@ -486,6 +497,7 @@ def add_items(user: str, list_id: str, items: list[dict], allow_duplicates: bool
 		total += 1
 		added.append(item_id)
 	if len(added) > 0:
+		translation.refresh(APP, "item", added)
 		seq = _touch_list(list_id)
 		_announce(row, seq)
 		if len(members_of(row)) > 1:
@@ -542,9 +554,11 @@ def update_item(user: str, item_id: str, changes: dict) -> dict:
 		sets += ["updated_by = %s", "updated = %s", "seq = %s"]
 		values += [user, utcnow(), seq, item_id]
 		frappe.db.sql(f"update `{ITEMS}` set {', '.join(sets)} where id = %s", values)
+		translation.refresh(APP, "item", [item_id])
 		_announce(lst, _touch_list(lst["id"]))
 	row = frappe.db.sql(f"select * from `{ITEMS}` where id = %s", item_id, as_dict=True)[0]
-	return item_view(row, collab.persons([row["added_by"], row["purchased_by"]]))
+	view = item_view(row, collab.persons([row["added_by"], row["purchased_by"]]))
+	return translation.attach(APP, "item", [view])[0]
 
 
 def delete_item(user: str, item_id: str) -> None:
@@ -616,7 +630,11 @@ def flush_notices(now: dt.datetime | None = None) -> int:
 				notify(
 					member,
 					"basket.items.added",
-					{"who": who, "list": r["name"], "count": int(r["count"])},
+					{
+						"who": who,
+						"list": translation.said(member, APP, "list", r["list"], "name", r["name"]),
+						"count": int(r["count"]),
+					},
 					link=f"/basket?list={r['list']}",
 					group_key=f"basket:add:{r['list']}:{r['adder']}",
 					add=int(r["count"]),
@@ -664,3 +682,4 @@ def purge_account(user: str) -> None:
 	frappe.db.sql(
 		f"update `{LISTS}` set shopping_user = null, shopping_since = null where shopping_user = %s", user
 	)
+	translation.prune(APP)

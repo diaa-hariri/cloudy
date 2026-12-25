@@ -4,6 +4,7 @@ import type { FlowSprint } from '~/utils/types'
 export function useFlowText() {
   const { t, locale } = useI18n()
   const moments = useMoments()
+  const { say } = useWords()
   const { today, statusMap } = useFlow()
   const upper = (s: string) => s.charAt(0).toLocaleUpperCase(locale.value) + s.slice(1)
   const weekday = (d: string) => new Intl.DateTimeFormat(locale.value === 'ar' ? 'ar-u-nu-latn' : locale.value, { weekday: 'long' }).format(moments.parseDay(d))
@@ -13,11 +14,11 @@ export function useFlowText() {
     if (Math.abs(n) <= 1) return upper(moments.daysFrom(n))
     return n > 1 && n < 7 ? upper(weekday(d)) : moments.day(d)
   }
-  const sprint = (s: Pick<FlowSprint, 'number' | 'name'>) => (s.name ? t('flow.sprint.named', { n: s.number, name: s.name }) : t('flow.sprint.title', { n: s.number }))
+  const sprint = (s: Pick<FlowSprint, 'number' | 'name' | 'i18n'>) => (s.name ? t('flow.sprint.named', { n: s.number, name: say(s, 'name') }) : t('flow.sprint.title', { n: s.number }))
   /** An administrator's name for it, otherwise Cloudy's own in this language. */
   const status = (id: string, name: string | null = null) => {
     const known = statusMap.value.get(id)
-    if (known?.name || name) return known?.name || name!
+    if (known?.name || name) return known?.name ? say(known, 'name') : name!
     return FLOW_STATUSES.includes(id) ? t(`flow.statuses.${id}`) : t('flow.statuses.removed')
   }
   /** With whose it is: "Sprint 2 · Holidays · Tim", "Sprint 1 · From Sam". */

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useEventListener } from '@vueuse/core'
-import type { BasketDetail, BasketItem, BasketItemOrTombstone, BasketList, NavItem } from '~/utils/types'
+import type { BasketDetail, BasketItem, BasketItemOrTombstone, BasketList, NavItem, Translatable } from '~/utils/types'
 import { parseItems } from '~/utils/quickentry'
 
 // Basket (D-190, design 09 "Basket sur ordinateur" and 06 iPhone): lists on the left, the open list in the middle
@@ -9,6 +9,7 @@ import { parseItems } from '~/utils/quickentry'
 // Other members' changes arrive by the socket (basket_changed) as changes since the last known number.
 definePageMeta({ layout: 'app' })
 const { t } = useI18n()
+const { say } = useWords()
 const api = useApi()
 const toast = useToast()
 const errorText = useErrorText()
@@ -64,7 +65,9 @@ async function loadList(full = true) {
   loading.value = full && list.value?.id !== id
   try {
     const q = !full && list.value?.id === id && seq.value ? `?since=${seq.value}` : ''
-    merge(await api.get<BasketDetail>(`/basket/lists/${id}${q}`))
+    const detail = await api.get<BasketDetail>(`/basket/lists/${id}${q}`)
+    // Two changes close together: the older answer can arrive last, or after another list was opened.
+    if (id === currentId.value && !(list.value?.id === id && detail.seq < seq.value)) merge(detail)
   } catch (e) {
     if ((e as { status?: number }).status === 404) {
       list.value = null
@@ -89,6 +92,10 @@ watch(currentId, (id, old) => {
 useAppEvent('basket_changed', (d) => {
   if (d.list === currentId.value && !d.deleted && !d.removed) loadList(false)
   else if (d.list === currentId.value) loadList()
+  loadLists()
+})
+useCatchUp(() => {
+  loadList(false)
   loadLists()
 })
 // Back online: send what failed again (same ids, so nothing is added twice).
@@ -120,11 +127,10 @@ const entry = ref('')
 const entryInput = ref<{ inputRef?: HTMLInputElement } | null>(null)
 const preview = computed(() => parseItems(entry.value))
 const shake = ref(false)
-const suggestions = ref<string[]>([])
+const suggestions = ref<(Translatable & { name: string })[]>([])
 async function loadSuggestions() {
   if (!currentId.value || !canEdit.value) return
-  suggestions.value = (await api.get<{ suggestions: { name: string }[] }>(`/basket/lists/${currentId.value}/suggestions`).catch(() => ({ suggestions: [] }))).suggestions
-    .map((s) => s.name)
+  suggestions.value = (await api.get<{ suggestions: (Translatable & { name: string })[] }>(`/basket/lists/${currentId.value}/suggestions`).catch(() => ({ suggestions: [] }))).suggestions
     .slice(0, 6)
 }
 watch(() => list.value?.id, loadSuggestions)
@@ -209,7 +215,7 @@ async function remove(i: BasketItem) {
   try {
     await api.del(`/basket/items/${i.id}`)
     toast.add({
-      title: t('basket.removedItem', { name: i.name }),
+      title: t('basket.removedItem', { name: say(i, 'name') }),
       icon: 'i-lucide-trash-2',
       actions: [{ label: t('common.undo'), onClick: () => send([{ name: i.name, quantity: i.quantity, unit: i.unit }], true, [i.id]) }],
     })
@@ -244,18 +250,24 @@ async function toggleShopping() {
 }
 
 // --- lists ---------------------------------------------------------------------------------------------------
-const naming = ref<{ mode: 'new' | 'rename'; name: string } | null>(null)
+const naming = ref<'new' | 'rename' | null>(null)
+const listName = ref('')
+const nameText = useWording(() => (naming.value === 'rename' ? list.value : null), 'name', listName)
+function openNaming(mode: 'new' | 'rename', name = '') {
+  naming.value = mode
+  nameText.fill()
+  if (mode === 'new') listName.value = name
+}
 const namingOpen = computed({ get: () => !!naming.value, set: (v) => !v && (naming.value = null) })
 async function saveName() {
-  const n = naming.value
-  if (!n?.name.trim()) return
+  if (!listName.value.trim()) return
   try {
-    if (n.mode === 'new') {
-      const created = await api.post<BasketList>('/basket/lists', { id: newId(), name: n.name.trim() })
+    if (naming.value === 'new') {
+      const created = await api.post<BasketList>('/basket/lists', { id: newId(), name: listName.value.trim() })
       await loadLists()
       router.push({ query: { list: created.id } })
     } else {
-      await api.patch(`/basket/lists/${list.value!.id}`, { name: n.name.trim() })
+      if (nameText.touched) await api.patch(`/basket/lists/${list.value!.id}`, { name: nameText.written() })
       await loadList()
       await loadLists()
     }
@@ -285,7 +297,7 @@ async function afterLeave() {
 
 const nav = computed<NavItem[]>(() => [
   ...(lists.value || []).map((l, n) => ({
-    label: l.name,
+    label: say(l, 'name'),
     icon: l.members.length || l.role !== 'owner' ? 'i-lucide-users' : 'i-lucide-list',
     to: `/basket?list=${l.id}`,
     current: l.id === currentId.value,
@@ -295,8 +307,8 @@ const nav = computed<NavItem[]>(() => [
 ])
 const menu = computed(() => [
   [
-    ...(list.value?.role === 'owner' ? [{ label: t('basket.rename'), icon: 'i-lucide-pencil', onSelect: (): void => { naming.value = { mode: 'rename', name: list.value!.name } } }] : []),
-    { label: t('basket.newList'), icon: 'i-lucide-plus', onSelect: (): void => { naming.value = { mode: 'new', name: '' } } },
+    ...(list.value?.role === 'owner' ? [{ label: t('basket.rename'), icon: 'i-lucide-pencil', onSelect: (): void => { openNaming('rename') } }] : []),
+    { label: t('basket.newList'), icon: 'i-lucide-plus', onSelect: (): void => { openNaming('new') } },
   ],
   list.value?.role === 'owner'
     ? [{ label: t('basket.deleteList'), icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: (): void => { deleting.value = true } }]
@@ -308,7 +320,7 @@ const menu = computed(() => [
   <AppGate app="basket">
     <AppFrame :title="$t('apps.basket.name')" :items="nav">
       <template #sidebar>
-        <button type="button" class="flex min-h-11 items-center gap-3 rounded-control px-3.5 text-[15px] text-(--ui-text-muted) hover:bg-(--ui-bg-elevated)" @click="naming = { mode: 'new', name: '' }">
+        <button type="button" class="flex min-h-11 items-center gap-3 rounded-control px-3.5 text-[15px] text-(--ui-text-muted) hover:bg-(--ui-bg-elevated)" @click="openNaming('new')">
           <UIcon name="i-lucide-plus" class="size-5" />{{ $t('basket.newList') }}
         </button>
       </template>
@@ -323,8 +335,9 @@ const menu = computed(() => [
       </template>
       <template #toolbar>
         <div v-if="list" class="min-w-0 flex-1">
-          <h1 class="truncate">{{ list.name }}</h1>
+          <h1 class="truncate"><bdi>{{ say(list, 'name') }}</bdi></h1>
           <p>{{ subtitle }}</p>
+          <Translation app="basket" kind="list" :row="list" field="name" :can-edit="canEdit" />
         </div>
         <h1 v-else-if="lists && !lists.length">{{ $t('apps.basket.name') }}</h1>
         <UDropdownMenu v-if="list" :items="menu">
@@ -341,7 +354,7 @@ const menu = computed(() => [
           class="flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium"
           :class="l.id === currentId ? 'bg-(--ui-primary) text-(--ui-text-inverted)' : 'bg-(--ui-bg-elevated) text-(--ui-text)'"
           :aria-current="l.id === currentId ? 'page' : undefined"
-        >{{ l.name }}<span v-if="l.remaining" class="tabular-nums opacity-70">{{ f.number(l.remaining) }}</span></NuxtLink>
+        >{{ say(l, 'name') }}<span v-if="l.remaining" class="tabular-nums opacity-70">{{ f.number(l.remaining) }}</span></NuxtLink>
       </nav>
 
       <div v-if="!lists || loading" class="flex max-w-2xl flex-col gap-2" role="status" :aria-label="$t('common.loading')">
@@ -350,7 +363,7 @@ const menu = computed(() => [
 
       <!-- No list yet (design: a simple sentence and examples). -->
       <AppEmptyState v-else-if="!list" app="basket" :title="$t('basket.emptyTitle')" :body="$t('basket.emptyBody')">
-        <UButton icon="i-lucide-plus" size="lg" color="neutral" @click="naming = { mode: 'new', name: $t('basket.firstListName') }">{{ $t('basket.newList') }}</UButton>
+        <UButton icon="i-lucide-plus" size="lg" color="neutral" @click="openNaming('new', $t('basket.firstListName'))">{{ $t('basket.newList') }}</UButton>
       </AppEmptyState>
 
       <div v-else class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
@@ -382,7 +395,7 @@ const menu = computed(() => [
             </p>
             <p v-else-if="suggestions.length" class="flex flex-wrap items-center gap-1.5 text-[13px] text-(--ui-text-muted)">
               <span>{{ $t('basket.often') }}</span>
-              <UButton v-for="s in suggestions" :key="s" size="xs" color="neutral" variant="outline" class="rounded-full" icon="i-lucide-plus" @click="send([{ name: s, quantity: null, unit: null }])">{{ s }}</UButton>
+              <UButton v-for="s in suggestions" :key="s.name" size="xs" color="neutral" variant="outline" class="rounded-full" icon="i-lucide-plus" @click="send([{ name: s.name, quantity: null, unit: null }])">{{ say(s, 'name') }}</UButton>
             </p>
           </form>
 
@@ -394,18 +407,19 @@ const menu = computed(() => [
                 :aria-checked="false"
                 class="flex size-11 shrink-0 items-center justify-center rounded-full"
                 :disabled="!canEdit || !!i.state"
-                :aria-label="$t('basket.markBought', { name: i.name })"
+                :aria-label="$t('basket.markBought', { name: say(i, 'name') })"
                 @click="setPurchased(i, true)"
               ><span class="size-6 rounded-full border-2 border-(--ui-border-accented) transition-colors group-hover:border-(--app-accent)" /></button>
               <span class="min-w-0 flex-1">
-                <span class="block truncate text-[16px] font-medium text-(--ui-text-highlighted)">{{ i.name }}</span>
+                <span class="block truncate text-[16px] font-medium text-(--ui-text-highlighted)"><bdi>{{ say(i, 'name') }}</bdi></span>
                 <span v-if="i.state === 'pending'" class="text-[12.5px] text-(--ui-text-muted)">{{ $t('basket.sending') }}</span>
                 <span v-else-if="i.state === 'failed'" class="text-[12.5px] text-(--fg-err)">{{ $t('basket.notSent') }}</span>
               </span>
+              <Translation v-if="!i.state" app="basket" kind="item" :row="i" field="name" :can-edit="canEdit" icon />
               <span v-if="i.quantity !== null" class="rounded-full bg-(--app-tint) px-2 py-0.5 text-[12.5px] font-semibold tabular-nums text-(--app-on-tint)">{{ qty(i) }}</span>
               <UButton v-if="i.state === 'failed'" size="sm" color="neutral" variant="soft" icon="i-lucide-rotate-cw" @click="retry(i)">{{ $t('common.retry') }}</UButton>
               <CollabAvatar v-else-if="others.length" :person="i.added_by" size="xs" />
-              <UButton v-if="canEdit && !i.state" icon="i-lucide-x" size="sm" color="neutral" variant="ghost" class="opacity-0 focus:opacity-100 group-hover:opacity-100 max-sm:opacity-100" :aria-label="$t('basket.removeItem', { name: i.name })" @click="remove(i)" />
+              <UButton v-if="canEdit && !i.state" icon="i-lucide-x" size="sm" color="neutral" variant="ghost" class="opacity-0 focus:opacity-100 group-hover:opacity-100 max-sm:opacity-100" :aria-label="$t('basket.removeItem', { name: say(i, 'name') })" @click="remove(i)" />
             </li>
           </ul>
           <p v-else class="rounded-2xl border border-dashed border-(--ui-border) px-4 py-8 text-center text-(--ui-text-muted)">
@@ -427,10 +441,10 @@ const menu = computed(() => [
                   :aria-checked="true"
                   class="flex size-11 shrink-0 items-center justify-center rounded-full"
                   :disabled="!canEdit"
-                  :aria-label="$t('basket.markNotBought', { name: i.name })"
+                  :aria-label="$t('basket.markNotBought', { name: say(i, 'name') })"
                   @click="setPurchased(i, false)"
                 ><span class="mi-cb flex size-6 items-center justify-center rounded-full bg-(--app-accent) text-white"><UIcon name="i-lucide-check" class="size-4" /></span></button>
-                <span class="min-w-0 flex-1 truncate text-(--ui-text-muted) line-through">{{ i.name }}</span>
+                <span class="min-w-0 flex-1 truncate text-(--ui-text-muted) line-through"><bdi>{{ say(i, 'name') }}</bdi></span>
                 <span v-if="i.quantity !== null" class="text-[12.5px] tabular-nums text-(--ui-text-muted)">{{ qty(i) }}</span>
                 <CollabAvatar v-if="others.length" :person="i.purchased_by" size="xs" />
               </li>
@@ -446,20 +460,21 @@ const menu = computed(() => [
       </template>
     </AppFrame>
 
-    <UModal v-model:open="namingOpen" :title="naming?.mode === 'rename' ? $t('basket.rename') : $t('basket.newList')">
+    <UModal v-model:open="namingOpen" :title="naming === 'rename' ? $t('basket.rename') : $t('basket.newList')">
       <template #body>
         <form v-if="naming" class="flex flex-col gap-4" @submit.prevent="saveName">
           <UFormField :label="$t('basket.listName')">
-            <UInput v-model="naming.name" autofocus class="w-full" maxlength="140" />
+            <UInput v-model="listName" :dir="listName ? 'auto' : undefined" autofocus class="w-full" maxlength="140" />
+            <Translation v-if="naming === 'rename' && list" app="basket" kind="list" :row="list" field="name" can-edit :edit="nameText" class="mt-1" />
           </UFormField>
           <div class="flex justify-end gap-2">
             <UButton color="neutral" variant="ghost" @click="naming = null">{{ $t('common.cancel') }}</UButton>
-            <UButton type="submit" color="neutral" :disabled="!naming.name.trim()">{{ naming.mode === 'rename' ? $t('common.save') : $t('basket.create') }}</UButton>
+            <UButton type="submit" color="neutral" :disabled="!listName.trim()">{{ naming === 'rename' ? $t('common.save') : $t('basket.create') }}</UButton>
           </div>
         </form>
       </template>
     </UModal>
-    <UModal v-model:open="deleting" :title="$t('basket.deleteTitle', { name: list?.name })" :description="$t('basket.deleteBody')">
+    <UModal v-model:open="deleting" :title="$t('basket.deleteTitle', { name: say(list, 'name') })" :description="$t('basket.deleteBody')">
       <template #footer>
         <div class="flex w-full justify-end gap-2">
           <UButton color="neutral" variant="ghost" @click="deleting = false">{{ $t('common.cancel') }}</UButton>
@@ -472,7 +487,7 @@ const menu = computed(() => [
       v-model:open="sharing"
       app="basket"
       :base="`/basket/lists/${list.id}`"
-      :title="list.name"
+      :title="say(list, 'name')"
       :owner="list.owner"
       :members="list.members"
       :role="list.role"

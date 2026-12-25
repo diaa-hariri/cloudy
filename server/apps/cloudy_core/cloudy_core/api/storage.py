@@ -32,6 +32,8 @@ INLINE_TYPES = re.compile(
 )
 MEDIA_TYPES = re.compile(r"^(video|audio)/")
 CONTENT_TYPE = re.compile(r"^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}$")
+# Other names of a type Cloudy already stores, kept under the one name it uses everywhere. iOS calls AVI "video/avi".
+TYPE_ALIASES = {"video/avi": "video/x-msvideo", "video/msvideo": "video/x-msvideo"}
 
 
 def clean_filename(value: str) -> str:
@@ -44,7 +46,7 @@ def clean_filename(value: str) -> str:
 
 def clean_content_type(value: str | None) -> str:
 	value = (value or "").split(";")[0].strip().lower()
-	return value if CONTENT_TYPE.match(value) else "application/octet-stream"
+	return TYPE_ALIASES.get(value, value) if CONTENT_TYPE.match(value) else "application/octet-stream"
 
 
 def _device_epoch() -> tuple[str | None, int]:
@@ -237,7 +239,7 @@ def download_link(user: str, ref, attachment: bool = False, filename: str | None
 	"""A signed download link for `user`. The caller has authorised access to `ref` (an app may grant
 	it to someone other than the owner; transfer re-checks through `cloudy_ref_readable`)."""
 	blob = frappe.db.get_value(
-		"Cloudy Blob", ref.blob, ["state", "object_key", "storage_path", "size"], as_dict=True
+		"Cloudy Blob", ref.blob, ["state", "object_key", "storage_path", "size", "sha256"], as_dict=True
 	)
 	if blob.state not in engine.LIVE_BLOB_STATES:
 		raise ApiError(409, "object_unavailable", "The file is not available")
@@ -269,7 +271,13 @@ def download_link(user: str, ref, attachment: bool = False, filename: str | None
 			**link_claim(),
 		}
 	)
-	return {"url": DOWNLOADS_PATH + token, "expires_at": expires}
+	# Size and SHA-256 let a client that resumed a long download prove the file is whole.
+	return {
+		"url": DOWNLOADS_PATH + token,
+		"expires_at": expires,
+		"size": cint(blob.size),
+		"sha256": blob.sha256,
+	}
 
 
 def create_download(request: ApiRequest):

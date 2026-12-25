@@ -28,6 +28,7 @@ These steps are part of every release's automated test (tests/release/verify_ins
 | Cloudy Server | API | Native apps |
 |---|---|---|
 | 0.1.0, 0.1.1 | v1 | none released yet (iPhone app in development) |
+| 1.5.0 | v1 | iPhone app 1.1 unchanged: it shows the originals. Records of Flow, Basket, Agenda and Tempo gain `i18n`; the session gains `translate`. Links to originals gain `size` and `sha256`; AVI videos are accepted as `video/avi` |
 | 1.4.0 | v1 | iPhone app 1.1 unchanged: it does not show Flow, which is used on the web. New endpoints and fields only |
 | 1.3.2 | v1 | iPhone app 1.1 unchanged. Security correction and web corrections, no API change (1.3.1 was never packaged) |
 | 1.3.0 | v1 | iPhone app 1.1 unchanged. Manual double-sided scanning is administration only; new scanner fields are additions |

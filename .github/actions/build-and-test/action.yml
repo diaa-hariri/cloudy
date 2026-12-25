@@ -1,6 +1,6 @@
 name: Build images and run the release scenario
 description: >
-  Builds the seven Cloudy images on this runner, then installs Cloudy from the release package and runs
+  Builds the eight Cloudy images on this runner, then installs Cloudy from the release package and runs
   tests/release/install-scenario.sh (fresh install, first owner, functional suite, recreation, backup and
   restore after a complete loss, update, doctor). Images stay local; publishing is a separate step.
 inputs:
@@ -45,7 +45,7 @@ runs:
         set -euo pipefail
         bash tests/release/build-images.sh "$VERSION" "$PREFIX"
         f="$RUNNER_TEMP/images.env"
-        for n in SERVER EDGE TRANSFER MEDIA OFFICE ML SCANNER; do
+        for n in SERVER EDGE TRANSFER MEDIA OFFICE ML SCANNER TRANSLATE; do
           echo "CLOUDY_IMAGE_$n=$PREFIX/cloudy-${n,,}:$VERSION"
         done > "$f"
         docker image ls "$PREFIX/*"

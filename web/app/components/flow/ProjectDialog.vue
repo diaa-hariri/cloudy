@@ -6,6 +6,7 @@ const emit = defineEmits<{ saved: [FlowProject] }>()
 const open = defineModel<boolean>('open', { default: false })
 const flow = useFlow()
 const name = ref('')
+const wording = useWording(() => props.project, 'name', name)
 const color = ref<FlowColor>('orange')
 const members = shallowRef<Person[]>([])
 // Who can be chosen: everybody but the owner, who is always in it; and members who could no longer be added.
@@ -19,7 +20,7 @@ const put = (p: Person) => { members.value = isIn(p) ? members.value.filter((x) 
 watch(open, (v) => {
   if (!v) return
   flow.loadPeople()
-  name.value = props.project?.name ?? ''
+  wording.fill()
   members.value = props.project?.members.filter((p) => (props.project!.owner ? p.id !== props.project!.owner.id : !p.me)) ?? []
   // The least used colour first.
   const used = (c: FlowColor) => flow.projects.value.filter((p) => p.color === c).length
@@ -33,11 +34,12 @@ function withOwner() {
 function save() {
   const clean = name.value.replace(/\s+/g, ' ').trim()
   if (!clean) return
+  const renamed = wording.touched
   open.value = false
   if (!props.project) return emit('saved', flow.addProject(clean, color.value, withOwner()))
   const before = props.project.members.map((p) => p.id).sort().join()
   const after = withOwner()
-  flow.patchProject(props.project.id, { name: clean, color: color.value, ...(before === after.map((p) => p.id).sort().join() ? {} : { members: after }) })
+  flow.patchProject(props.project.id, { ...(renamed ? { name: clean } : {}), color: color.value, ...(before === after.map((p) => p.id).sort().join() ? {} : { members: after }) })
 }
 </script>
 
@@ -49,6 +51,7 @@ function save() {
           <FlowInitial :name="name || '?'" :color="color" size="lg" />
           <UInput v-model="name" size="xl" class="flex-1" maxlength="140" autofocus :placeholder="$t('flow.projectName')" :aria-label="$t('flow.projectName')" :dir="name ? 'auto' : undefined" />
         </div>
+        <Translation v-if="project" app="flow" kind="project" :row="project" field="name" :can-edit="project.manage" :edit="wording" class="-mt-3" />
         <div role="radiogroup" :aria-label="$t('flow.color')" class="flex flex-wrap gap-2">
           <label v-for="c in FLOW_COLORS" :key="c" class="relative flex size-11 cursor-pointer items-center justify-center rounded-full has-focus-visible:outline-2 has-focus-visible:outline-offset-2">
             <input v-model="color" type="radio" name="flow-color" :value="c" class="sr-only" :aria-label="$t(`flow.colors.${c}`)">

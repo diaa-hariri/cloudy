@@ -1,6 +1,6 @@
 {
-  "private_repository_commit": "332182f2f3fef91ba290244c41e210f65714a626",
-  "version": "1.4.0",
+  "private_repository_commit": "2529aecbb7192177fceefaadf0798417a752c974",
+  "version": "1.5.0",
   "paths": [
     "server",
     "web",
@@ -8,6 +8,8 @@
     "tools/faces",
     "tools/geo",
     "tools/scanner",
+    "tools/translate",
+    "tests/translate",
     "tests/integration",
     "tests/ruff.toml",
     "docs/api/openapi.json",
@@ -20,5 +22,5 @@
     "transfer/Dockerfile: one comment no longer names a private host",
     "server/apps/cloudy_drive/cloudy_drive/backfill.py, server/apps/cloudy_core/cloudy_core/storage/dedupe.py, tests/integration/test_transfer.py: one comment each no longer describes the maintainer's own data migration"
   ],
-  "public_changes_since_snapshot": "Outside the exported paths the public repository keeps its own package, images, workflows, release tests and documentation (CHANGELOG.md, 1.4.0). The application code is the private commit above with the listed modifications; __version__ is 1.4.0 upstream."
+  "public_changes_since_snapshot": "Outside the exported paths the public repository keeps its own package, images, workflows, release tests and documentation (CHANGELOG.md, 1.5.0). The application code is the private commit above with the listed modifications; __version__ is 1.5.0 upstream."
 }

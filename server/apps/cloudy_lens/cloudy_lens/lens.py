@@ -220,6 +220,10 @@ def detail(a, user: str) -> dict:
 		from cloudy_lens import ocr
 
 		view["text"] = ocr.text_of(user, a.name)  # lines read in the picture or video frame (owner only)
+	if view["mine"] and a.kind == "video":
+		from cloudy_lens import sources
+
+		view["video_source"] = sources.view_of(a.name)
 	view["live_video"] = a.live_video or None
 	# Videos: "original" plays as stored; otherwise a converted copy is "pending"/"processing", "ready"
 	# (link in `play`), "failed" or "skipped" (too long), and the original is the fallback.

@@ -8,6 +8,10 @@ def after_migrate():
 
 	devicesync.ensure_tables()
 	organize.ensure_tables()  # library organisation (D-175 part 4)
+	from cloudy_lens import recheck, sources
+
+	sources.ensure_tables()  # where videos come from (D-217); nothing already in a library is evaluated here
+	recheck.ensure_tables()
 	from cloudy_lens import pins
 
 	pins.ensure_tables()  # pinned albums (D-196)

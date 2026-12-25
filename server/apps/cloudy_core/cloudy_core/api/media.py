@@ -56,6 +56,10 @@ def i_done(r: ApiRequest):
 		from cloudy_core.storage import doctext
 
 		doctext.done(b["job"], {"rendered": b.get("rendered")})
+	elif b["task"] == "looks":
+		from cloudy_core.storage import doctext
+
+		doctext.done(b["job"], {"rendered": b.get("rendered"), "look": b.get("look")})
 	elif b["task"] == "meta":
 		media.meta_done(b["job"], b.get("meta") or {})
 	elif b.get("result"):
@@ -76,7 +80,7 @@ def i_failed(r: ApiRequest):
 
 TASK = {
 	"type": "string",
-	"enum": ["derive", "play", "doc", "motion", "meta", "tile", "recolour", "doctext", "docpages"],
+	"enum": ["derive", "play", "doc", "motion", "meta", "tile", "recolour", "doctext", "docpages", "looks"],
 }
 # Full metadata of an original: short strings and numbers under known keys (media.META_KEYS).
 META = {
@@ -152,6 +156,11 @@ ROUTES = (
 				"placeholder": PLACEHOLDER,
 				"layout": LAYOUT,
 				"rendered": {"type": "integer", "minimum": 0, "maximum": 8},
+				"look": {
+					"type": "object",
+					"additionalProperties": True,
+					"description": "How a video file was written (known keys only are kept, cloudy_lens.sources.clean_look)",
+				},
 			},
 			("job", "task"),
 		),

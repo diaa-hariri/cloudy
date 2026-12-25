@@ -59,7 +59,7 @@
  },
  "info": {
   "title": "Cloudy API",
-  "version": "1.4.0"
+  "version": "1.5.0"
  },
  "openapi": "3.1.0",
  "paths": {
@@ -151,6 +151,9 @@
             "maxLength": 64,
             "minLength": 1,
             "type": "string"
+           },
+           "translate": {
+            "type": "boolean"
            }
           },
           "type": "object"
@@ -2604,6 +2607,200 @@
     ]
    }
   },
+  "/admin/lens/organizer": {
+   "get": {
+    "operationId": "get_admin_lens_organizer",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "user",
+      "required": false,
+      "schema": {
+       "maxLength": 140,
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {}
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      },
+      "description": "Error (problem+json with a stable `code`)"
+     }
+    },
+    "security": [
+     {
+      "csrf": [],
+      "session": []
+     },
+     {
+      "bearer": []
+     }
+    ],
+    "summary": "Photo Organiser: counts of one account and the open re-evaluation",
+    "tags": [
+     "admin"
+    ],
+    "x-cloudy-access": "admin",
+    "x-cloudy-error-codes": [
+     "authentication_required",
+     "csrf_token_invalid",
+     "forbidden",
+     "session_ended"
+    ]
+   },
+   "post": {
+    "operationId": "post_admin_lens_organizer",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": false,
+        "properties": {
+         "category": {
+          "maxLength": 32,
+          "nullable": true,
+          "type": "string"
+         },
+         "kind": {
+          "enum": [
+           "photo",
+           "video"
+          ],
+          "nullable": true,
+          "type": "string"
+         },
+         "recreate": {
+          "type": "boolean"
+         },
+         "scope": {
+          "enum": [
+           "all",
+           "album",
+           "unclassified",
+           "uncertain"
+          ],
+          "type": "string"
+         },
+         "user": {
+          "maxLength": 140,
+          "type": "string"
+         }
+        },
+        "required": [
+         "user",
+         "scope"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {}
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      },
+      "description": "Error (problem+json with a stable `code`)"
+     }
+    },
+    "security": [
+     {
+      "csrf": [],
+      "session": []
+     },
+     {
+      "bearer": []
+     }
+    ],
+    "summary": "Start a re-evaluation of intelligent albums (one at a time)",
+    "tags": [
+     "admin"
+    ],
+    "x-cloudy-access": "admin",
+    "x-cloudy-error-codes": [
+     "authentication_required",
+     "csrf_token_invalid",
+     "forbidden",
+     "session_ended"
+    ]
+   }
+  },
+  "/admin/lens/organizer/{action}": {
+   "post": {
+    "operationId": "post_admin_lens_organizer_action",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "action",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {}
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      },
+      "description": "Error (problem+json with a stable `code`)"
+     }
+    },
+    "security": [
+     {
+      "csrf": [],
+      "session": []
+     },
+     {
+      "bearer": []
+     }
+    ],
+    "summary": "Pause, resume or cancel the open re-evaluation (action)",
+    "tags": [
+     "admin"
+    ],
+    "x-cloudy-access": "admin",
+    "x-cloudy-error-codes": [
+     "authentication_required",
+     "csrf_token_invalid",
+     "forbidden",
+     "session_ended"
+    ]
+   }
+  },
   "/admin/maintenance": {
    "get": {
     "operationId": "get_admin_maintenance",
@@ -4339,6 +4536,185 @@
     ]
    }
   },
+  "/admin/translation": {
+   "get": {
+    "operationId": "get_admin_translation",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {}
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      },
+      "description": "Error (problem+json with a stable `code`)"
+     }
+    },
+    "security": [
+     {
+      "csrf": [],
+      "session": []
+     },
+     {
+      "bearer": []
+     }
+    ],
+    "summary": "Translation: settings, queue, engine",
+    "tags": [
+     "admin"
+    ],
+    "x-cloudy-access": "admin",
+    "x-cloudy-error-codes": [
+     "authentication_required",
+     "csrf_token_invalid",
+     "forbidden",
+     "session_ended"
+    ]
+   },
+   "patch": {
+    "operationId": "patch_admin_translation",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": false,
+        "properties": {
+         "daily": {
+          "maximum": 100000,
+          "minimum": 0,
+          "type": "integer"
+         },
+         "enabled": {
+          "type": "boolean"
+         },
+         "everyone": {
+          "type": "boolean"
+         },
+         "history": {
+          "type": "boolean"
+         },
+         "idle_unload": {
+          "maximum": 3600,
+          "minimum": 30,
+          "type": "integer"
+         },
+         "paused": {
+          "type": "boolean"
+         },
+         "threads": {
+          "maximum": 16,
+          "minimum": 1,
+          "type": "integer"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {}
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      },
+      "description": "Error (problem+json with a stable `code`)"
+     }
+    },
+    "security": [
+     {
+      "csrf": [],
+      "session": []
+     },
+     {
+      "bearer": []
+     }
+    ],
+    "summary": "Turn translation on or off, pause it, or change its limits",
+    "tags": [
+     "admin"
+    ],
+    "x-cloudy-access": "admin",
+    "x-cloudy-error-codes": [
+     "authentication_required",
+     "csrf_token_invalid",
+     "forbidden",
+     "session_ended"
+    ]
+   }
+  },
+  "/admin/translation/retry": {
+   "post": {
+    "operationId": "post_admin_translation_retry",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "queued": {
+           "type": "integer"
+          }
+         },
+         "required": [
+          "queued"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      },
+      "description": "Error (problem+json with a stable `code`)"
+     }
+    },
+    "security": [
+     {
+      "csrf": [],
+      "session": []
+     },
+     {
+      "bearer": []
+     }
+    ],
+    "summary": "Try the failed texts again",
+    "tags": [
+     "admin"
+    ],
+    "x-cloudy-access": "admin",
+    "x-cloudy-error-codes": [
+     "authentication_required",
+     "csrf_token_invalid",
+     "forbidden",
+     "session_ended"
+    ]
+   }
+  },
   "/admin/users": {
    "get": {
     "operationId": "get_admin_users",
@@ -5327,6 +5703,57 @@
                }
               ]
              },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
+             },
              "id": {
               "type": "string"
              },
@@ -5662,6 +6089,57 @@
                 "type": "null"
                }
               ]
+             },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
              },
              "id": {
               "type": "string"
@@ -6120,6 +6598,57 @@
               }
              ]
             },
+            "i18n": {
+             "additionalProperties": {
+              "properties": {
+               "lang": {
+                "anyOf": [
+                 {
+                  "description": "Language of the original: en, fr, ar or other",
+                  "type": "string"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "manual": {
+                "description": "Languages worded by a person",
+                "items": {
+                 "enum": [
+                  "en",
+                  "fr",
+                  "ar"
+                 ],
+                 "type": "string"
+                },
+                "type": "array"
+               },
+               "state": {
+                "enum": [
+                 "pending",
+                 "done",
+                 "failed"
+                ],
+                "type": "string"
+               },
+               "text": {
+                "additionalProperties": {
+                 "type": "string"
+                },
+                "description": "Translations by language; one that is missing was not reliable: show the original",
+                "type": "object"
+               }
+              },
+              "required": [
+               "lang",
+               "state",
+               "text"
+              ],
+              "type": "object"
+             },
+             "type": "object"
+            },
             "id": {
              "type": "string"
             },
@@ -6498,6 +7027,57 @@
              "type": "null"
             }
            ]
+          },
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
           },
           "id": {
            "type": "string"
@@ -6947,6 +7527,57 @@
                "type": "null"
               }
              ]
+            },
+            "i18n": {
+             "additionalProperties": {
+              "properties": {
+               "lang": {
+                "anyOf": [
+                 {
+                  "description": "Language of the original: en, fr, ar or other",
+                  "type": "string"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "manual": {
+                "description": "Languages worded by a person",
+                "items": {
+                 "enum": [
+                  "en",
+                  "fr",
+                  "ar"
+                 ],
+                 "type": "string"
+                },
+                "type": "array"
+               },
+               "state": {
+                "enum": [
+                 "pending",
+                 "done",
+                 "failed"
+                ],
+                "type": "string"
+               },
+               "text": {
+                "additionalProperties": {
+                 "type": "string"
+                },
+                "description": "Translations by language; one that is missing was not reliable: show the original",
+                "type": "object"
+               }
+              },
+              "required": [
+               "lang",
+               "state",
+               "text"
+              ],
+              "type": "object"
+             },
+             "type": "object"
             },
             "id": {
              "type": "string"
@@ -7461,6 +8092,57 @@
                }
               ]
              },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
+             },
              "id": {
               "type": "string"
              },
@@ -7725,6 +8407,57 @@
                 "type": "null"
                }
               ]
+             },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
              },
              "id": {
               "type": "string"
@@ -8061,6 +8794,57 @@
                 "type": "null"
                }
               ]
+             },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
              },
              "id": {
               "type": "string"
@@ -9314,6 +10098,57 @@
           "deleted": {
            "type": "boolean"
           },
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
+          },
           "id": {
            "type": "string"
           },
@@ -9455,6 +10290,57 @@
           "lists": {
            "items": {
             "properties": {
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
+             },
              "id": {
               "type": "string"
              },
@@ -9671,6 +10557,57 @@
        "application/json": {
         "schema": {
          "properties": {
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
+          },
           "id": {
            "type": "string"
           },
@@ -9962,6 +10899,57 @@
              "deleted": {
               "type": "boolean"
              },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
+             },
              "id": {
               "type": "string"
              },
@@ -10055,6 +11043,57 @@
           },
           "list": {
            "properties": {
+            "i18n": {
+             "additionalProperties": {
+              "properties": {
+               "lang": {
+                "anyOf": [
+                 {
+                  "description": "Language of the original: en, fr, ar or other",
+                  "type": "string"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "manual": {
+                "description": "Languages worded by a person",
+                "items": {
+                 "enum": [
+                  "en",
+                  "fr",
+                  "ar"
+                 ],
+                 "type": "string"
+                },
+                "type": "array"
+               },
+               "state": {
+                "enum": [
+                 "pending",
+                 "done",
+                 "failed"
+                ],
+                "type": "string"
+               },
+               "text": {
+                "additionalProperties": {
+                 "type": "string"
+                },
+                "description": "Translations by language; one that is missing was not reliable: show the original",
+                "type": "object"
+               }
+              },
+              "required": [
+               "lang",
+               "state",
+               "text"
+              ],
+              "type": "object"
+             },
+             "type": "object"
+            },
             "id": {
              "type": "string"
             },
@@ -10278,6 +11317,57 @@
        "application/json": {
         "schema": {
          "properties": {
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
+          },
           "id": {
            "type": "string"
           },
@@ -10643,6 +11733,57 @@
              "deleted": {
               "type": "boolean"
              },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
+             },
              "id": {
               "type": "string"
              },
@@ -10736,6 +11877,57 @@
           },
           "list": {
            "properties": {
+            "i18n": {
+             "additionalProperties": {
+              "properties": {
+               "lang": {
+                "anyOf": [
+                 {
+                  "description": "Language of the original: en, fr, ar or other",
+                  "type": "string"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "manual": {
+                "description": "Languages worded by a person",
+                "items": {
+                 "enum": [
+                  "en",
+                  "fr",
+                  "ar"
+                 ],
+                 "type": "string"
+                },
+                "type": "array"
+               },
+               "state": {
+                "enum": [
+                 "pending",
+                 "done",
+                 "failed"
+                ],
+                "type": "string"
+               },
+               "text": {
+                "additionalProperties": {
+                 "type": "string"
+                },
+                "description": "Translations by language; one that is missing was not reliable: show the original",
+                "type": "object"
+               }
+              },
+              "required": [
+               "lang",
+               "state",
+               "text"
+              ],
+              "type": "object"
+             },
+             "type": "object"
+            },
             "id": {
              "type": "string"
             },
@@ -11033,6 +12225,57 @@
        "application/json": {
         "schema": {
          "properties": {
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
+          },
           "id": {
            "type": "string"
           },
@@ -11247,6 +12490,57 @@
        "application/json": {
         "schema": {
          "properties": {
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
+          },
           "id": {
            "type": "string"
           },
@@ -11439,6 +12733,64 @@
        "application/json": {
         "schema": {
          "properties": {
+          "i18n": {
+           "items": {
+            "anyOf": [
+             {
+              "properties": {
+               "lang": {
+                "anyOf": [
+                 {
+                  "description": "Language of the original: en, fr, ar or other",
+                  "type": "string"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "manual": {
+                "description": "Languages worded by a person",
+                "items": {
+                 "enum": [
+                  "en",
+                  "fr",
+                  "ar"
+                 ],
+                 "type": "string"
+                },
+                "type": "array"
+               },
+               "state": {
+                "enum": [
+                 "pending",
+                 "done",
+                 "failed"
+                ],
+                "type": "string"
+               },
+               "text": {
+                "additionalProperties": {
+                 "type": "string"
+                },
+                "description": "Translations by language; one that is missing was not reliable: show the original",
+                "type": "object"
+               }
+              },
+              "required": [
+               "lang",
+               "state",
+               "text"
+              ],
+              "type": "object"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "type": "array"
+          },
           "names": {
            "items": {
             "type": "string"
@@ -14657,6 +16009,57 @@
              "deleted": {
               "type": "boolean"
              },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
+             },
              "id": {
               "type": "string"
              },
@@ -14818,6 +16221,57 @@
              "ends_on": {
               "type": "string"
              },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
+             },
              "id": {
               "type": "string"
              },
@@ -14930,6 +16384,57 @@
               ],
               "type": "string"
              },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
+             },
              "id": {
               "type": "string"
              },
@@ -15010,6 +16515,57 @@
                 "type": "null"
                }
               ]
+             },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
              },
              "id": {
               "type": "string"
@@ -15348,6 +16904,57 @@
           "deleted": {
            "type": "boolean"
           },
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
+          },
           "id": {
            "type": "string"
           },
@@ -15613,6 +17220,57 @@
           "deleted": {
            "type": "boolean"
           },
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
+          },
           "id": {
            "type": "string"
           },
@@ -15859,6 +17517,57 @@
                  },
                  "ends_on": {
                   "type": "string"
+                 },
+                 "i18n": {
+                  "additionalProperties": {
+                   "properties": {
+                    "lang": {
+                     "anyOf": [
+                      {
+                       "description": "Language of the original: en, fr, ar or other",
+                       "type": "string"
+                      },
+                      {
+                       "type": "null"
+                      }
+                     ]
+                    },
+                    "manual": {
+                     "description": "Languages worded by a person",
+                     "items": {
+                      "enum": [
+                       "en",
+                       "fr",
+                       "ar"
+                      ],
+                      "type": "string"
+                     },
+                     "type": "array"
+                    },
+                    "state": {
+                     "enum": [
+                      "pending",
+                      "done",
+                      "failed"
+                     ],
+                     "type": "string"
+                    },
+                    "text": {
+                     "additionalProperties": {
+                      "type": "string"
+                     },
+                     "description": "Translations by language; one that is missing was not reliable: show the original",
+                     "type": "object"
+                    }
+                   },
+                   "required": [
+                    "lang",
+                    "state",
+                    "text"
+                   ],
+                   "type": "object"
+                  },
+                  "type": "object"
                  },
                  "id": {
                   "type": "string"
@@ -16150,6 +17859,57 @@
           },
           "ends_on": {
            "type": "string"
+          },
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
           },
           "id": {
            "type": "string"
@@ -16459,6 +18219,57 @@
           "ends_on": {
            "type": "string"
           },
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
+          },
           "id": {
            "type": "string"
           },
@@ -16685,6 +18496,57 @@
             "ends_on": {
              "type": "string"
             },
+            "i18n": {
+             "additionalProperties": {
+              "properties": {
+               "lang": {
+                "anyOf": [
+                 {
+                  "description": "Language of the original: en, fr, ar or other",
+                  "type": "string"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "manual": {
+                "description": "Languages worded by a person",
+                "items": {
+                 "enum": [
+                  "en",
+                  "fr",
+                  "ar"
+                 ],
+                 "type": "string"
+                },
+                "type": "array"
+               },
+               "state": {
+                "enum": [
+                 "pending",
+                 "done",
+                 "failed"
+                ],
+                "type": "string"
+               },
+               "text": {
+                "additionalProperties": {
+                 "type": "string"
+                },
+                "description": "Translations by language; one that is missing was not reliable: show the original",
+                "type": "object"
+               }
+              },
+              "required": [
+               "lang",
+               "state",
+               "text"
+              ],
+              "type": "object"
+             },
+             "type": "object"
+            },
             "id": {
              "type": "string"
             },
@@ -16794,6 +18656,57 @@
                 "type": "null"
                }
               ]
+             },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
              },
              "id": {
               "type": "string"
@@ -16975,6 +18888,57 @@
             "ends_on": {
              "type": "string"
             },
+            "i18n": {
+             "additionalProperties": {
+              "properties": {
+               "lang": {
+                "anyOf": [
+                 {
+                  "description": "Language of the original: en, fr, ar or other",
+                  "type": "string"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ]
+               },
+               "manual": {
+                "description": "Languages worded by a person",
+                "items": {
+                 "enum": [
+                  "en",
+                  "fr",
+                  "ar"
+                 ],
+                 "type": "string"
+                },
+                "type": "array"
+               },
+               "state": {
+                "enum": [
+                 "pending",
+                 "done",
+                 "failed"
+                ],
+                "type": "string"
+               },
+               "text": {
+                "additionalProperties": {
+                 "type": "string"
+                },
+                "description": "Translations by language; one that is missing was not reliable: show the original",
+                "type": "object"
+               }
+              },
+              "required": [
+               "lang",
+               "state",
+               "text"
+              ],
+              "type": "object"
+             },
+             "type": "object"
+            },
             "id": {
              "type": "string"
             },
@@ -17084,6 +19048,57 @@
                 "type": "null"
                }
               ]
+             },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
              },
              "id": {
               "type": "string"
@@ -17284,6 +19299,57 @@
           },
           "ends_on": {
            "type": "string"
+          },
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
           },
           "id": {
            "type": "string"
@@ -17502,6 +19568,57 @@
              "deleted": {
               "type": "boolean"
              },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
+             },
              "id": {
               "type": "string"
              },
@@ -17663,6 +19780,57 @@
              "ends_on": {
               "type": "string"
              },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
+             },
              "id": {
               "type": "string"
              },
@@ -17775,6 +19943,57 @@
               ],
               "type": "string"
              },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
+             },
              "id": {
               "type": "string"
              },
@@ -17855,6 +20074,57 @@
                 "type": "null"
                }
               ]
+             },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
              },
              "id": {
               "type": "string"
@@ -18100,6 +20370,57 @@
               ],
               "type": "string"
              },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
+             },
              "id": {
               "type": "string"
              },
@@ -18220,6 +20541,57 @@
               ],
               "type": "string"
              },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
+             },
              "id": {
               "type": "string"
              },
@@ -18322,6 +20694,57 @@
                "slate"
               ],
               "type": "string"
+             },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
              },
              "id": {
               "type": "string"
@@ -18456,6 +20879,57 @@
                "slate"
               ],
               "type": "string"
+             },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
              },
              "id": {
               "type": "string"
@@ -18745,6 +21219,57 @@
             }
            ]
           },
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
+          },
           "id": {
            "type": "string"
           },
@@ -19026,6 +21551,57 @@
                 "type": "null"
                }
               ]
+             },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
              },
              "id": {
               "type": "string"
@@ -19393,6 +21969,57 @@
             }
            ]
           },
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
+          },
           "id": {
            "type": "string"
           },
@@ -19722,6 +22349,57 @@
                "initials",
                "me"
               ],
+              "type": "object"
+             },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
               "type": "object"
              },
              "id": {
@@ -20129,6 +22807,57 @@
            ],
            "type": "object"
           },
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
+          },
           "id": {
            "type": "string"
           },
@@ -20454,6 +23183,57 @@
              "type": "null"
             }
            ]
+          },
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
           },
           "id": {
            "type": "string"
@@ -28266,6 +31046,92 @@
     ]
    }
   },
+  "/lens/video-sources": {
+   "post": {
+    "operationId": "post_lens_video_sources",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": false,
+        "properties": {
+         "ids": {
+          "items": {
+           "format": "uuid",
+           "type": "string"
+          },
+          "maxItems": 200,
+          "minItems": 1,
+          "type": "array"
+         },
+         "source": {
+          "enum": [
+           "instagram",
+           "whatsapp",
+           "tiktok",
+           "facebook",
+           "youtube",
+           "snapchat",
+           "social",
+           "camera",
+           "download",
+           "unknown"
+          ],
+          "nullable": true,
+          "type": "string"
+         }
+        },
+        "required": [
+         "ids"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {}
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      },
+      "description": "Error (problem+json with a stable `code`)"
+     }
+    },
+    "security": [
+     {
+      "csrf": [],
+      "session": []
+     },
+     {
+      "bearer": []
+     }
+    ],
+    "summary": "Say where videos come from (none: let Cloudy decide again); their intelligent albums follow",
+    "tags": [
+     "lens"
+    ],
+    "x-cloudy-access": "user",
+    "x-cloudy-app": "lens",
+    "x-cloudy-error-codes": [
+     "app_access_denied",
+     "authentication_required",
+     "csrf_token_invalid",
+     "not_found",
+     "session_ended"
+    ]
+   }
+  },
   "/links": {
    "get": {
     "operationId": "get_links",
@@ -31285,6 +34151,57 @@
              "finished": {
               "type": "boolean"
              },
+             "i18n": {
+              "additionalProperties": {
+               "properties": {
+                "lang": {
+                 "anyOf": [
+                  {
+                   "description": "Language of the original: en, fr, ar or other",
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "manual": {
+                 "description": "Languages worded by a person",
+                 "items": {
+                  "enum": [
+                   "en",
+                   "fr",
+                   "ar"
+                  ],
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                "state": {
+                 "enum": [
+                  "pending",
+                  "done",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "text": {
+                 "additionalProperties": {
+                  "type": "string"
+                 },
+                 "description": "Translations by language; one that is missing was not reliable: show the original",
+                 "type": "object"
+                }
+               },
+               "required": [
+                "lang",
+                "state",
+                "text"
+               ],
+               "type": "object"
+              },
+              "type": "object"
+             },
              "id": {
               "type": "string"
              },
@@ -31847,6 +34764,57 @@
            },
            "type": "array"
           },
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
+          },
           "id": {
            "type": "string"
           },
@@ -32354,6 +35322,57 @@
             "type": "object"
            },
            "type": "array"
+          },
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
           },
           "id": {
            "type": "string"
@@ -32905,6 +35924,57 @@
            },
            "type": "array"
           },
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
+          },
           "id": {
            "type": "string"
           },
@@ -33392,6 +36462,57 @@
             "type": "object"
            },
            "type": "array"
+          },
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
           },
           "id": {
            "type": "string"
@@ -33941,6 +37062,57 @@
            },
            "type": "array"
           },
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
+          },
           "id": {
            "type": "string"
           },
@@ -34420,6 +37592,57 @@
             "type": "object"
            },
            "type": "array"
+          },
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
           },
           "id": {
            "type": "string"
@@ -34903,6 +38126,57 @@
             "type": "object"
            },
            "type": "array"
+          },
+          "i18n": {
+           "additionalProperties": {
+            "properties": {
+             "lang": {
+              "anyOf": [
+               {
+                "description": "Language of the original: en, fr, ar or other",
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "manual": {
+              "description": "Languages worded by a person",
+              "items": {
+               "enum": [
+                "en",
+                "fr",
+                "ar"
+               ],
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "state": {
+              "enum": [
+               "pending",
+               "done",
+               "failed"
+              ],
+              "type": "string"
+             },
+             "text": {
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Translations by language; one that is missing was not reliable: show the original",
+              "type": "object"
+             }
+            },
+            "required": [
+             "lang",
+             "state",
+             "text"
+            ],
+            "type": "object"
+           },
+           "type": "object"
           },
           "id": {
            "type": "string"
@@ -35474,6 +38748,312 @@
      "csrf_token_invalid",
      "session_ended",
      "upload_not_found"
+    ]
+   }
+  },
+  "/translation/{app}/{kind}/{id}": {
+   "put": {
+    "operationId": "put_translation_app_kind_id",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "app",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "kind",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": false,
+        "properties": {
+         "field": {
+          "enum": [
+           "name",
+           "note",
+           "notes",
+           "text",
+           "title"
+          ],
+          "type": "string"
+         },
+         "lang": {
+          "enum": [
+           "en",
+           "fr",
+           "ar"
+          ],
+          "type": "string"
+         },
+         "text": {
+          "maxLength": 6000,
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "field",
+         "lang",
+         "text"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "lang": {
+           "anyOf": [
+            {
+             "description": "Language of the original: en, fr, ar or other",
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "manual": {
+           "description": "Languages worded by a person",
+           "items": {
+            "enum": [
+             "en",
+             "fr",
+             "ar"
+            ],
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "state": {
+           "enum": [
+            "pending",
+            "done",
+            "failed"
+           ],
+           "type": "string"
+          },
+          "text": {
+           "additionalProperties": {
+            "type": "string"
+           },
+           "description": "Translations by language; one that is missing was not reliable: show the original",
+           "type": "object"
+          }
+         },
+         "required": [
+          "lang",
+          "state",
+          "text"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      },
+      "description": "Error (problem+json with a stable `code`)"
+     }
+    },
+    "security": [
+     {
+      "csrf": [],
+      "session": []
+     },
+     {
+      "bearer": []
+     }
+    ],
+    "summary": "Word a translation yourself (who can change the record). The original is not touched; a new original replaces it",
+    "tags": [
+     "translation"
+    ],
+    "x-cloudy-access": "user",
+    "x-cloudy-error-codes": [
+     "authentication_required",
+     "csrf_token_invalid",
+     "not_found",
+     "not_translated",
+     "read_only",
+     "session_ended"
+    ]
+   }
+  },
+  "/translation/{app}/{kind}/{id}/again": {
+   "post": {
+    "operationId": "post_translation_app_kind_id_again",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "app",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "kind",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": false,
+        "properties": {
+         "field": {
+          "enum": [
+           "name",
+           "note",
+           "notes",
+           "text",
+           "title"
+          ],
+          "type": "string"
+         }
+        },
+        "required": [
+         "field"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "lang": {
+           "anyOf": [
+            {
+             "description": "Language of the original: en, fr, ar or other",
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "manual": {
+           "description": "Languages worded by a person",
+           "items": {
+            "enum": [
+             "en",
+             "fr",
+             "ar"
+            ],
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "state": {
+           "enum": [
+            "pending",
+            "done",
+            "failed"
+           ],
+           "type": "string"
+          },
+          "text": {
+           "additionalProperties": {
+            "type": "string"
+           },
+           "description": "Translations by language; one that is missing was not reliable: show the original",
+           "type": "object"
+          }
+         },
+         "required": [
+          "lang",
+          "state",
+          "text"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      },
+      "description": "Error (problem+json with a stable `code`)"
+     }
+    },
+    "security": [
+     {
+      "csrf": [],
+      "session": []
+     },
+     {
+      "bearer": []
+     }
+    ],
+    "summary": "Translate a text once more (who can change the record)",
+    "tags": [
+     "translation"
+    ],
+    "x-cloudy-access": "user",
+    "x-cloudy-error-codes": [
+     "authentication_required",
+     "csrf_token_invalid",
+     "not_found",
+     "read_only",
+     "session_ended"
     ]
    }
   }

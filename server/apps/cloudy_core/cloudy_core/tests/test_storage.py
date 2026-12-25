@@ -674,6 +674,22 @@ class TestReferencesAndGarbageCollection(StorageCase):
 			engine.check_access(ref, key, self.user, "", 2)  # older session epoch
 		self.assertEqual(e.exception.code, "download_revoked")
 
+	def test_download_links_say_size_and_checksum(self):
+		_, ref = self.committed()
+		status_code, body = call("POST", f"storage/refs/{ref}/download", {}, as_user=self.user)
+		self.assertEqual((status_code, body["size"], body["sha256"]), (200, 1000, SHA))
+
+	def test_other_names_of_a_type_are_kept_under_one(self):
+		from cloudy_core.api.storage import clean_content_type
+
+		for name in ("video/avi", "Video/AVI; x=1", "video/msvideo", "video/x-msvideo"):
+			self.assertEqual(clean_content_type(name), "video/x-msvideo", name)
+			self.assertEqual(media.kind_of(clean_content_type(name)), "video", name)
+		# Only these names: nothing else becomes a video.
+		for name in ("application/avi", "video/avi2", "video/avi/x", "avi", "text/html", None):
+			self.assertNotEqual(media.kind_of(clean_content_type(name)), "video", name)
+		self.assertEqual(clean_content_type("video/avi\r\nX: 1"), "application/octet-stream")
+
 	def test_other_users_references_are_invisible(self):
 		_, ref = self.committed()
 		other = make_user("peer")

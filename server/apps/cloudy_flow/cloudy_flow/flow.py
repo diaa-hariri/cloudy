@@ -36,7 +36,7 @@ import datetime as dt
 import re
 
 import frappe
-from cloudy_core import collab
+from cloudy_core import collab, translation
 from cloudy_core.api.router import ApiError
 from cloudy_core.apps import when_enabled
 from cloudy_core.collab import utc_iso, utcnow
@@ -426,12 +426,10 @@ def _leave(item: str, user: str, kind: str, seq: int) -> None:
 
 
 def statuses() -> list[dict]:
-	return [
-		{"id": r["id"], "name": r["name"], "color": r["color"]}
-		for r in frappe.db.sql(
-			f"select id, name, color from `{STATUSES}` where deleted = 0 order by position, id", as_dict=True
-		)
-	]
+	rows = frappe.db.sql(
+		f"select id, name, color from `{STATUSES}` where deleted = 0 order by position, id", as_dict=True
+	)
+	return translation.attach(APP, "status", [dict(r) for r in rows])
 
 
 def _administrator(user: str) -> None:
@@ -471,6 +469,7 @@ def create_status(user: str, body: dict) -> dict:
 		frappe.db.sql(f"update `{STATUSES}` set position = position + 1 where id = %s", DONE)
 	name = _line(body["name"], "name", 60)
 	_insert(STATUSES, {"id": body["id"], "name": name, "color": body["color"], "position": position})
+	translation.refresh(APP, "status", [body["id"]])
 	return _statuses_changed(seq)
 
 
@@ -486,6 +485,7 @@ def update_status(user: str, status: str, body: dict) -> dict:
 		frappe.db.sql(
 			f"update `{STATUSES}` set name = %s where id = %s", (name and _line(name, "name", 60), status)
 		)
+		translation.refresh(APP, "status", [status])
 	if "color" in body:
 		frappe.db.sql(f"update `{STATUSES}` set color = %s where id = %s", (body["color"], status))
 	return _statuses_changed(seq)
@@ -610,7 +610,7 @@ def task_views(rows: list[dict], user: str) -> list[dict]:
 				"deleted": bool(r["deleted"]),
 			}
 		)
-	return out
+	return translation.attach(APP, "task", out)
 
 
 def _task_view(task_id: str, user: str) -> dict:
@@ -666,7 +666,7 @@ def project_views(rows: list[dict], user: str) -> list[dict]:
 				"deleted": bool(r["deleted"]),
 			}
 		)
-	return out
+	return translation.attach(APP, "project", out)
 
 
 def projects(user: str) -> list[dict]:
@@ -693,6 +693,7 @@ def _project_view(project_id: str, user: str) -> dict:
 	return seen or {
 		**project_views([row], user)[0],
 		"name": "",
+		"i18n": {},
 		"owner": None,
 		"members": [],
 		"deleted": True,
@@ -702,7 +703,7 @@ def _project_view(project_id: str, user: str) -> dict:
 def sprint_views(rows: list[dict], user: str) -> list[dict]:
 	names = _known(u for r in rows for u in (r["owner_user"], r["created_by"]) if u != user)
 	may_plan = any(r["created_by"] == user for r in rows) and planner(user)
-	return [
+	out = [
 		{
 			"id": r["id"],
 			"number": int(r["number"]),
@@ -725,6 +726,7 @@ def sprint_views(rows: list[dict], user: str) -> list[dict]:
 		}
 		for r in rows
 	]
+	return translation.attach(APP, "sprint", out)
 
 
 def _sprint_view(sprint_id: str, user: str) -> dict:
@@ -973,6 +975,7 @@ def create_task(user: str, body: dict) -> dict:
 	}
 	_insert(TASKS, row)
 	_give(row, [], others, user)
+	translation.refresh(APP, "task", [body["id"]])
 	_announce(_audience({"project": None, **row}, others), seq)
 	return _task_view(body["id"], user)
 
@@ -1046,6 +1049,7 @@ def update_task(user: str, task_id: str, body: dict) -> dict:
 		for person in seen_by - will_see:
 			_leave(task_id, person, "task", seq)
 		_record(row, others, values, after, user, seq)
+		translation.refresh(APP, "task", [task_id])
 		if day_changed:
 			frappe.db.sql(
 				f"""insert into `{PERSONS}` (item, user, kind, day_on) values (%s, %s, 'task', %s)
@@ -1148,8 +1152,10 @@ def search_tasks(user: str, body: dict) -> dict:
 		where.append(ACTIVE)
 	text = re.sub(r"\s+", " ", body.get("text") or "").strip()
 	if text:
-		where.append("(title like %s or note like %s)")
-		values += ["%" + re.sub(r"([\\%_])", r"\\\1", text) + "%"] * 2
+		like = "%" + re.sub(r"([\\%_])", r"\\\1", text) + "%"
+		found, words = translation.matching(APP, "task", like)
+		where.append(f"(title like %s or note like %s or {found})")
+		values += [like, like, *words]
 	if body.get("after"):
 		stamp, _, last = body["after"].partition("~")
 		try:
@@ -1281,6 +1287,7 @@ def create_project(user: str, body: dict) -> dict:
 	)
 	for person in members:
 		collab.set_share(MEMBERS, body["id"], user, person, "editor", user)
+	translation.refresh(APP, "project", [body["id"]])
 	_announce({user, *members}, seq)
 	return _project_view(body["id"], user)
 
@@ -1322,6 +1329,7 @@ def update_project(user: str, project_id: str, body: dict) -> dict:
 			)
 		_settle(before, seq)
 	_update(PROJECTS, project_id, values, seq)
+	translation.refresh(APP, "project", [project_id])
 	_announce(told, seq)
 	return _project_view(project_id, user)
 
@@ -1436,6 +1444,7 @@ def create_sprint(user: str, body: dict) -> dict:
 		"seq": seq,
 	}
 	_insert(SPRINTS, row)
+	translation.refresh(APP, "sprint", [body["id"]])
 	_announce(_involved(row), seq)
 	return _sprint_view(body["id"], user)
 
@@ -1461,6 +1470,7 @@ def update_sprint(user: str, sprint_id: str, body: dict) -> dict:
 	if values:
 		seq = collab.next_seq(APP)
 		_update(SPRINTS, sprint_id, values, seq)
+		translation.refresh(APP, "sprint", [sprint_id])
 		_announce(_involved(row), seq)
 	return _sprint_view(sprint_id, user)
 
@@ -1661,6 +1671,8 @@ def sprint_result(user: str, sprint_id: str) -> dict:
 		):
 			if row["owner_user"] in _doers(t, given[t["id"]]) and not _held(t):
 				free.add(t["id"])
+	titles = translation.of_texts(user, APP, "task", "title", [r["title"] for r in copies])
+	names = translation.of_texts(user, APP, "project", "name", [r["project_name"] or "" for r in copies])
 	return {
 		"sprint": sprint_views([row], user)[0],
 		"tasks": [
@@ -1672,8 +1684,9 @@ def sprint_result(user: str, sprint_id: str) -> dict:
 				"done": bool(r["done"]),
 				"done_at": utc_iso(r["done_at"]),
 				"open": r["task"] in free,
+				"i18n": {k: v for k, v in (("title", title), ("project_name", name)) if v},
 			}
-			for r in copies
+			for r, title, name in zip(copies, titles, names, strict=True)
 		],
 	}
 
@@ -1789,4 +1802,5 @@ def purge_account(user: str) -> None:
 	)
 	for table in (TASKS, PROJECTS, SPRINTS):
 		frappe.db.sql(f"delete from `{table}` where owner_user = %s", user)
+	translation.prune(APP)
 	_announce(told - {user}, seq)

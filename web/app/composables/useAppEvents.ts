@@ -14,3 +14,8 @@ export function useAppEvent(event: 'basket_changed' | 'agenda_changed' | 'tempo_
   })
   onBeforeUnmount(() => listeners.get(event)?.delete(fn))
 }
+
+/** Reads again what changed while the live connection was not there yet, or was lost. */
+export function useCatchUp(fn: () => void) {
+  watch(useNotifications().live, (on) => on && fn())
+}

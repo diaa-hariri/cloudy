@@ -8,6 +8,7 @@ from cloudy_core.api.schema import BOOLEAN, obj, result, string
 from cloudy_core.storage import status as storage_status
 
 from cloudy_lens import lens, placement
+from cloudy_lens.sources import CHOICES as VIDEO_SOURCES
 
 ID = {"type": "string", "pattern": r"[0-9a-f-]{36}", "minLength": 36, "maxLength": 36}
 IDS = {"type": "array", "items": ID, "minItems": 1, "maxItems": 500}
@@ -1013,6 +1014,38 @@ def organize_run(request: ApiRequest):
 	return {"scheduled": True}
 
 
+def video_sources(request: ApiRequest):
+	from cloudy_lens import sources
+
+	return sources.answer(request.user, request.body["ids"], request.body.get("source"))
+
+
+def admin_recheck(request: ApiRequest):
+	from cloudy_lens import recheck
+
+	return recheck.overview((request.query or {}).get("user") or request.user)
+
+
+def admin_recheck_start(request: ApiRequest):
+	from cloudy_core import audit
+
+	from cloudy_lens import recheck
+
+	out = recheck.start(request.user, request.body)
+	audit.record("lens.recheck_start", target=request.body["user"], scope=request.body["scope"])
+	return out
+
+
+def admin_recheck_control(request: ApiRequest):
+	from cloudy_core import audit
+
+	from cloudy_lens import recheck
+
+	out = recheck.control(request.params["action"])
+	audit.record("lens.recheck_" + request.params["action"])
+	return out
+
+
 def backup_evidence(request: ApiRequest):
 	from cloudy_lens import devicesync, importer
 
@@ -1724,6 +1757,20 @@ ROUTES = (
 	_r("POST", "lens/organize/run", organize_run, "Organise the library now (in the background)"),
 	_r(
 		"POST",
+		"lens/video-sources",
+		video_sources,
+		"Say where videos come from (none: let Cloudy decide again); their intelligent albums follow",
+		body=obj(
+			{
+				"ids": {"type": "array", "items": UUID_FIELD, "minItems": 1, "maxItems": 200},
+				"source": {"type": "string", "enum": list(VIDEO_SOURCES), "nullable": True},
+			},
+			("ids",),
+		),
+		errors=("not_found",),
+	),
+	_r(
+		"POST",
 		"lens/backup/evidence",
 		backup_evidence,
 		"Origin evidence for items already backed up, by backup source (no re-upload)",
@@ -2003,6 +2050,38 @@ ROUTES = (
 		),
 	),
 	Route(
+		"GET",
+		"admin/lens/organizer",
+		admin_recheck,
+		access="admin",
+		query=obj({"user": {"type": "string", "maxLength": 140}}),
+		summary="Photo Organiser: counts of one account and the open re-evaluation",
+	),
+	Route(
+		"POST",
+		"admin/lens/organizer",
+		admin_recheck_start,
+		access="admin",
+		body=obj(
+			{
+				"user": {"type": "string", "maxLength": 140},
+				"scope": {"type": "string", "enum": ["all", "album", "unclassified", "uncertain"]},
+				"category": {"type": "string", "maxLength": 32, "nullable": True},
+				"kind": {"type": "string", "enum": ["photo", "video"], "nullable": True},
+				"recreate": BOOLEAN,
+			},
+			("user", "scope"),
+		),
+		summary="Start a re-evaluation of intelligent albums (one at a time)",
+	),
+	Route(
+		"POST",
+		"admin/lens/organizer/{action}",
+		admin_recheck_control,
+		access="admin",
+		summary="Pause, resume or cancel the open re-evaluation (action)",
+	),
+	Route(
 		"GET", "admin/lens/ocr", admin_ocr, access="admin", summary="Text recognition: state, model, worker"
 	),
 	Route(
@@ -2055,10 +2134,11 @@ ROUTES = (
 					"items": obj(
 						{
 							# A Lens asset, a Smart Scan page "scan:<analysis>:<page>" (D-192), or a rendered page
-							# of a PDF without a text layer "scan:<analysis>:<file>:<page>" (D-194).
+							# of a PDF without a text layer "scan:<analysis>:<file>:<page>" (D-194), or a frame of a
+							# video "look:<asset>:<frame>" (D-217).
 							"asset": {
 								"type": "string",
-								"pattern": r"^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|scan:[0-9a-f-]{36}:[0-9](:[0-7])?)$",
+								"pattern": r"^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|scan:[0-9a-f-]{36}:[0-9](:[0-7])?|look:[0-9a-f-]{36}:[1-8])$",
 							},
 							"lines": {
 								"type": "array",

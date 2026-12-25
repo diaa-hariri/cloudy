@@ -1,6 +1,6 @@
 # Installing Cloudy Server
 
-This guide installs Cloudy Server v1.4.0 from its release package on a Linux server. It takes about
+This guide installs Cloudy Server v1.5.0 from its release package on a Linux server. It takes about
 15 minutes, most of it downloading container images (about 5 GB).
 
 ## 1. Prerequisites
@@ -20,10 +20,10 @@ This guide installs Cloudy Server v1.4.0 from its release package on a Linux ser
 
 ```bash
 sudo mkdir -p /opt/cloudy && cd /opt/cloudy
-sudo curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.4.0/cloudy-server-v1.4.0.tar.gz
-sudo curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.4.0/cloudy-server-v1.4.0.tar.gz.sha256
-sha256sum -c cloudy-server-v1.4.0.tar.gz.sha256        # must print: OK
-sudo tar -xzf cloudy-server-v1.4.0.tar.gz && cd cloudy-server
+sudo curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.5.0/cloudy-server-v1.5.0.tar.gz
+sudo curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.5.0/cloudy-server-v1.5.0.tar.gz.sha256
+sha256sum -c cloudy-server-v1.5.0.tar.gz.sha256        # must print: OK
+sudo tar -xzf cloudy-server-v1.5.0.tar.gz && cd cloudy-server
 ```
 
 The package contains `compose.yaml`, `images.env` (the container images of this release, pinned by digest),
@@ -89,7 +89,7 @@ Then open your address in a browser, sign in, upload a photo in Lens and a file 
 ## 6. Next steps
 
 - **Backups**: set up copies to another machine now. See [BACKUP.md](BACKUP.md).
-- **Optional features**: `sudo ./cloudy ml enable` (smart search and text in photos, needs about 3 GB more memory)
+- **Optional features**: `sudo ./cloudy translate enable` (reading each other in English, French or Arabic; 8 GB of memory), `sudo ./cloudy ml enable` (smart search and text in photos, needs about 3 GB more memory)
   and `sudo ./cloudy places` (offline place names). See [CONFIGURATION.md](CONFIGURATION.md).
 - **Apps**: administrators choose which apps (Lens, Drive, Basket, Agenda, Tempo, Flow) are offered, in Administration. Flow is off after installation.
 - **Network scanners**: the scanner services run idle until you turn the integration on in

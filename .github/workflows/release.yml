@@ -54,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/reports
-          for i in server edge transfer media office ml scanner; do
+          for i in server edge transfer media office ml scanner translate; do
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/dist/reports:/out" -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
               aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL \
               --format table --output "/out/trivy-cloudy-$i.txt" "cloudy-local/cloudy-$i:$VERSION"
@@ -78,7 +78,7 @@ jobs:
           set -euo pipefail
           echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
           : > "$RUNNER_TEMP/images.release.env"
-          for i in server edge transfer media office ml scanner; do
+          for i in server edge transfer media office ml scanner translate; do
             docker tag "cloudy-local/cloudy-$i:$VERSION" "$REGISTRY/cloudy-$i:$VERSION"
             docker push --quiet "$REGISTRY/cloudy-$i:$VERSION"
             digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/cloudy-$i:$VERSION")"
@@ -95,7 +95,7 @@ jobs:
           set -euo pipefail
           deploy/package/build-package.sh "$VERSION" "$RUNNER_TEMP/images.release.env" dist >/dev/null
           git archive --format=tar.gz --prefix="cloudy-$VERSION/" -o "dist/cloudy-source-v$VERSION.tar.gz" HEAD
-          for i in server edge transfer media office ml scanner; do
+          for i in server edge transfer media office ml scanner translate; do
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a \
               "cloudy-local/cloudy-$i:$VERSION" -o spdx-json > "dist/sbom-cloudy-$i-v$VERSION.spdx.json"
           done

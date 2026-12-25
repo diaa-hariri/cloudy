@@ -34,9 +34,10 @@ CONTRACTS: dict[str, dict] = {
 	# profile, for photos processed before contract 10 (D-181); nothing else about the photo changes.
 	# 12: "doctext" reads the text layer of a PDF (lines with position and size) for an app, in the office
 	# worker's sandbox (scanned document names, D-182). 13: "docpages" renders the pages of a PDF without a text
-	# layer as pictures for the OCR worker, in the office worker's sandbox (Smart Scan, D-194).
+	# layer as pictures for the OCR worker, in the office worker's sandbox (Smart Scan, D-194). 14: "looks" reports how
+	# a video file was written and publishes a few of its frames for the OCR worker (video sources in Lens, D-217).
 	"media": {
-		"contract": 13,
+		"contract": 14,
 		"min": 7,
 		"tasks": {
 			"derive": 10,
@@ -48,6 +49,7 @@ CONTRACTS: dict[str, dict] = {
 			"recolour": 11,
 			"doctext": 12,
 			"docpages": 13,
+			"looks": 14,
 		},
 	},
 	# 2: thumbnails for drawn faces ("crop"), and scans keep the thumbnails Core lists (older images pruned them).
@@ -61,6 +63,8 @@ CONTRACTS: dict[str, dict] = {
 	# ocr 3: a Smart Scan job may name a rendered PDF page (`image`, D-194) instead of the item's preview; such
 	# jobs go only to contract-3 workers, the rest to every compatible one.
 	"ocr": {"contract": 3, "min": 2, "tasks": {"ocr": 1}},
+	# What people write in Flow, Basket, Agenda and Tempo (D-216).
+	"translate": {"contract": 1, "min": 1, "tasks": {"translate": 1}},
 }
 REGISTRY = "cloudy:workers"
 SEEN_SECONDS = 15 * 60  # a worker not heard from for this long is no longer listed

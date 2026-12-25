@@ -33,6 +33,7 @@ run `sudo ./cloudy install`. The storage marker is updated for the new filesyste
 
 | Feature | Enable | Notes |
 |---|---|---|
+| Translation in Flow, Basket, Agenda and Tempo | `sudo ./cloudy translate enable` | Downloads a 3.4 GB Apache-2.0 model from its publisher (checksum verified) and starts one worker. Needs 8 GB of memory. `translate disable` stops it; see [Translation](#translation). |
 | Smart search and text in photos | `sudo ./cloudy ml enable` | Downloads about 1 GB of Apache-2.0 models from their publishers (checksums verified), starts two workers, indexes in the background. `ml disable` stops them. |
 | Offline place names | `sudo ./cloudy places` | GeoNames data (CC BY 4.0), about 30 MB. |
 | Detailed world map | manual | Lens shows a basic world map out of the box. Detailed OpenStreetMap tiles (several GB) can be placed in `$CLOUDY_DATA_DIR/maps`; documentation will follow. |
@@ -43,6 +44,26 @@ run `sudo ./cloudy install`. The storage marker is updated for the new filesyste
 | Push notifications (iPhone) | `sudo ./cloudy apns set ...` | See below. Off by default. |
 | Face recognition | not available | No model with redistribution rights is shipped in this release. |
 | E-mail | not available | Invitation, activation and recovery links are shown to administrators. |
+
+## Translation
+
+`sudo ./cloudy translate enable` lets each person read what others write in Flow, Basket, Agenda and Tempo in their own
+language: English, French or Arabic. Lens and Drive are not translated.
+
+- **Private**: the model (Gemma 4 E2B by Google, Apache-2.0, run by llama.cpp) works on your server's processor. No text is
+  sent anywhere. The model is not part of the package: it is downloaded once from Hugging Face and its checksum verified.
+- **Originals stay**: what was written is saved at once and never changed. The translation appears by itself, usually
+  within 5 to 15 seconds on a small server (longer for the first text after a pause), and a note opens the original.
+  Editors show the same language; saving other changes never replaces the original.
+  Anyone who may change the text can also word its translation.
+- **Resources**: about 1.3 GB of memory while it works (3 GB with the model file the system keeps in its cache), next to
+  nothing when idle. `CLOUDY_TRANSLATE_MEMORY` and `CLOUDY_TRANSLATE_CPUS` in `.env` limit it. Older texts wait while files are
+  transferred or photos prepared.
+- **Settings**: Administration › Translation (for everyone or only those who choose it, pause, daily limit, state of the
+  queue). Each person can turn it off for themselves in their account.
+- **Backups** contain the translations, not the model: after a restore on a new server, run `translate enable` again.
+
+A small model makes mistakes, above all with single words. Answers that lose a number, an amount or a link are not shown.
 
 ## Integrated network scanners
 

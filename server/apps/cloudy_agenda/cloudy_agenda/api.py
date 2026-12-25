@@ -7,6 +7,7 @@ import datetime as dt
 from cloudy_core import collab
 from cloudy_core.api.router import ApiError, ApiRequest, ApiResponse, Route
 from cloudy_core.api.schema import BOOLEAN, nullable, obj, result, string
+from cloudy_core.api.translation import translatable
 
 from cloudy_agenda import agenda
 
@@ -44,44 +45,46 @@ FIELDS = {
 	"document": {**string(1, 140), "nullable": True},
 }
 PERSON = result({"id": _STR, "name": _STR, "initials": _STR})
-EVENT = result(
-	{
-		"id": _STR,
-		"title": _STR,
-		"location": nullable(_STR),
-		"notes": nullable(_STR),
-		"all_day": BOOLEAN,
-		"start_at": nullable(_STR),
-		"end_at": nullable(_STR),
-		"start_local": nullable(_STR),
-		"end_local": nullable(_STR),
-		"start_date": nullable(_STR),
-		"end_date": nullable(_STR),
-		"time_zone": _STR,
-		"reminders": {"type": "array", "items": _INT},
-		"role": {"type": "string", "enum": ["owner", *collab.ROLES]},
-		"owner": nullable(PERSON),
-		"people": {"type": "array", "items": PERSON},
-		"updated_at": _STR,
-		"seq": _INT,
-		"draft": BOOLEAN,
-		"document": nullable(
-			result(
-				{
-					"id": _STR,
-					"available": BOOLEAN,
-					"name": _STR,
-					"content_type": nullable(_STR),
-					"size": _INT,
-					"parent_id": nullable(_STR),
-					"thumb": nullable(_STR),
-					"preview": nullable(_STR),
-				},
-				("id", "available"),
-			)
-		),
-		"admin_view": BOOLEAN,
-	}
+EVENT = translatable(
+	result(
+		{
+			"id": _STR,
+			"title": _STR,
+			"location": nullable(_STR),
+			"notes": nullable(_STR),
+			"all_day": BOOLEAN,
+			"start_at": nullable(_STR),
+			"end_at": nullable(_STR),
+			"start_local": nullable(_STR),
+			"end_local": nullable(_STR),
+			"start_date": nullable(_STR),
+			"end_date": nullable(_STR),
+			"time_zone": _STR,
+			"reminders": {"type": "array", "items": _INT},
+			"role": {"type": "string", "enum": ["owner", *collab.ROLES]},
+			"owner": nullable(PERSON),
+			"people": {"type": "array", "items": PERSON},
+			"updated_at": _STR,
+			"seq": _INT,
+			"draft": BOOLEAN,
+			"document": nullable(
+				result(
+					{
+						"id": _STR,
+						"available": BOOLEAN,
+						"name": _STR,
+						"content_type": nullable(_STR),
+						"size": _INT,
+						"parent_id": nullable(_STR),
+						"thumb": nullable(_STR),
+						"preview": nullable(_STR),
+					},
+					("id", "available"),
+				)
+			),
+			"admin_view": BOOLEAN,
+		}
+	)
 )
 CONFLICT = result({"id": _STR, "title": nullable(_STR), "start_at": _STR, "end_at": _STR})
 SAVED = result({"event": EVENT, "conflicts": {"type": "array", "items": CONFLICT}})

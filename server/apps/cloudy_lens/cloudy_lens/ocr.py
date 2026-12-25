@@ -284,6 +284,10 @@ def claim(b: dict) -> dict:
 		{"max": MAX_ATTEMPTS, "now": now, "limit": cint(s["batch"])},
 		as_dict=True,
 	)
+	if not rows and cint(b.get("contract")) >= 3:  # frames of videos, to tell where they come from (D-217)
+		from cloudy_lens import sources
+
+		return {"jobs": sources.ocr_claim(), "paused": False, "config": _config(s)}
 	leased = add_to_date(now, minutes=LEASE_MINUTES)
 	for r in rows:
 		frappe.db.sql(
@@ -324,6 +328,11 @@ def report(b: dict) -> dict:
 			from cloudy_core.docintel import service as scans
 
 			accepted += 1 if scans.ocr_report(item) else 0
+			continue
+		if str(item.get("asset") or "").startswith("look:"):
+			from cloudy_lens import sources
+
+			accepted += 1 if sources.ocr_report(item) else 0
 			continue
 		row = frappe.db.sql(
 			"select name, owner_user, ocr_state, ocr_attempts from `tabLens Asset` where name = %s for update",

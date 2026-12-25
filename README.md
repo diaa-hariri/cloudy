@@ -9,8 +9,8 @@ Cloudy is an independent, personal, non-commercial, self-hosted cloud. You insta
 machine you control; it keeps your photos, videos and documents in your own storage, with your own accounts,
 and nothing is sent to anyone else. There is no hosted Cloudy service and no subscription.
 
-> **Status: v1.4.0.** Adds Cloudy Flow, an app for tasks, shared projects and sprints
-> (see the [release notes](docs/releases/v1.4.0.md)). Cloudy is used and tested, but it is maintained by one
+> **Status: v1.5.0.** Optional translation in Flow, Basket, Agenda and Tempo, on your own server, and corrections to Lens
+> (see the [release notes](docs/releases/v1.5.0.md)). Cloudy is used and tested, but it is maintained by one
 > person: keep independent backups.
 
 ![Cloudy Lens](docs/images/lens-photos-light-1440.webp)
@@ -69,10 +69,10 @@ On a server with Docker installed, as root:
 
 ```bash
 mkdir -p /opt/cloudy && cd /opt/cloudy
-curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.4.0/cloudy-server-v1.4.0.tar.gz
-curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.4.0/cloudy-server-v1.4.0.tar.gz.sha256
-sha256sum -c cloudy-server-v1.4.0.tar.gz.sha256
-tar -xzf cloudy-server-v1.4.0.tar.gz && cd cloudy-server
+curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.5.0/cloudy-server-v1.5.0.tar.gz
+curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.5.0/cloudy-server-v1.5.0.tar.gz.sha256
+sha256sum -c cloudy-server-v1.5.0.tar.gz.sha256
+tar -xzf cloudy-server-v1.5.0.tar.gz && cd cloudy-server
 less cloudy                 # read what you are about to run
 sudo ./cloudy install
 ```
@@ -91,7 +91,7 @@ the database migrations. See [docs/UPGRADE.md](docs/UPGRADE.md). Watch the repos
 
 The Cloudy iPhone app connects to your own server's address; it is distributed separately through Apple, and
 availability is announced on [cloudy.hariri.ch](https://cloudy.hariri.ch). Its 1.1 version uses the new apps
-of server 1.1.0 and works with 1.2.0 and 1.3.x. Lock-screen notifications reach it only from servers configured with its publisher's key
+of server 1.1.0 and works with every release since. Lock-screen notifications reach it only from servers configured with its publisher's key
 (`./cloudy apns`, see [CONFIGURATION.md](docs/CONFIGURATION.md)); other installations show notifications in the
 app. The web app works in mobile browsers; an Android app is planned for later.
 

@@ -13,6 +13,7 @@ import { intlLocale } from '~~/i18n/plurals'
 definePageMeta({ layout: 'app' })
 type View = 'upcoming' | 'day' | 'week' | 'month'
 const { t, locale } = useI18n()
+const { say } = useWords()
 const api = useApi()
 const toast = useToast()
 const errorText = useErrorText()
@@ -80,11 +81,12 @@ async function loadPeople() {
   const res = await api.get<{ people: Person[] }>('/agenda/people').catch(() => null)
   if (res) people.value = res.people
 }
+let firstPeople: Promise<void> | null = null
 const smartScan = useSmartScan()
 onMounted(async () => {
   load()
   loadDrafts()
-  await loadPeople()
+  await (firstPeople = loadPeople())
   const id = route.query.event as string | undefined
   if (id) openEvent(id)
   // A scan started on Home or in Drive continues here.
@@ -96,10 +98,12 @@ onMounted(async () => {
 })
 watch(() => [view.value, range.value[0].getTime()], load)
 watch(() => route.query.event, (id) => id && openEvent(id as string))
-useAppEvent('agenda_changed', () => {
+function follow() {
   load()
   loadDrafts()
-})
+}
+useAppEvent('agenda_changed', follow)
+useCatchUp(follow)
 
 // People filters (design: a colour per person in the left column).
 const hidden = ref<Set<string>>(new Set())
@@ -225,13 +229,14 @@ function swapped(day: string) {
   if (v < startOfDay(new Date())) v = new Date(y! + 1, d! - 1, m!)
   return isoDay(v)
 }
-function submit() {
+async function submit() {
   const text = entry.value.trim()
   if (!text) {
     shake.value = true
     setTimeout(() => (shake.value = false), 400)
     return
   }
+  if (!people.value.length) await firstPeople // a sentence sent at once still finds the person it names
   const d = parseAgenda(text, { now: new Date(), lang: locale.value, people: people.value.filter((p) => !p.me) })
   if (!d.title) d.title = text
   draft.value = { ...d, alt: d.ambiguous.includes('order') && d.date ? swapped(d.date) : null }
@@ -264,7 +269,7 @@ function saved(e: AgendaEvent, created: boolean) {
   else if (created || scanned.value) {
     if (created) entry.value = ''
     stamped.value = e.id
-    toast.add({ title: t('agenda.saved', { title: e.title, when: e.all_day ? moments.day(e.start_date!) : moments.instant(e.start_at) }), icon: 'i-lucide-calendar-check' })
+    toast.add({ title: t('agenda.saved', { title: say(e, 'title'), when: e.all_day ? moments.day(e.start_date!) : moments.instant(e.start_at) }), icon: 'i-lucide-calendar-check' })
   }
   scanned.value = null
   loadDrafts()
@@ -282,7 +287,7 @@ function deleted(e: AgendaEvent) {
         loadDrafts()
       }
     : null
-  toast.add({ title: e.role === 'owner' ? t('agenda.deleted', { title: e.title }) : t('agenda.removed', { title: e.title }), icon: 'i-lucide-trash-2', actions: restore ? [{ label: t('common.undo'), onClick: restore }] : [] })
+  toast.add({ title: e.role === 'owner' ? t('agenda.deleted', { title: say(e, 'title') }) : t('agenda.removed', { title: say(e, 'title') }), icon: 'i-lucide-trash-2', actions: restore ? [{ label: t('common.undo'), onClick: restore }] : [] })
 }
 
 const nav = computed<NavItem[]>(() => [
@@ -349,7 +354,7 @@ const weekdayNames = computed(() => days.value.slice(0, 7).map((d) => moments.we
             <button type="button" class="flex min-h-14 w-full items-center gap-3 px-4 py-2 text-start hover:bg-(--ui-bg-elevated)" @click="openEvent(e.id)">
               <UIcon name="i-lucide-file-pen-line" class="size-5 shrink-0 text-(--fg-mem)" />
               <span class="min-w-0 flex-1">
-                <span class="block truncate font-medium text-(--ui-text-highlighted)">{{ e.title || $t('scan.untitled') }}</span>
+                <span class="block truncate font-medium text-(--ui-text-highlighted)">{{ say(e, 'title') || $t('scan.untitled') }}</span>
                 <span class="block truncate text-[13px] text-(--ui-text-muted)">{{ e.start_date ? moments.day(e.start_date, true) : e.start_at ? moments.instant(e.start_at) : $t('scan.noDateYet') }}<template v-if="e.location"> · {{ e.location }}</template></span>
               </span>
               <UIcon v-if="e.document" name="i-lucide-paperclip" class="size-4 shrink-0 text-(--ui-text-muted)" :aria-label="$t('scan.hasDocument')" />
@@ -372,7 +377,7 @@ const weekdayNames = computed(() => days.value.slice(0, 7).map((d) => moments.we
           @click="openEvent(next.id)"
         >
           <span class="flex flex-col"><span class="text-[12px] font-semibold uppercase tracking-[0.06em]">{{ $t('agenda.nextUp') }}</span>
-            <span class="font-title text-xl font-semibold">{{ next.title }}</span>
+            <span class="font-title text-xl font-semibold">{{ say(next, 'title') }}</span>
             <span class="text-sm">{{ moments.instant(next.start_at) }}<template v-if="next.location"> · {{ next.location }}</template></span></span>
           <span class="ms-auto flex -space-x-1.5 rtl:space-x-reverse"><CollabAvatar v-for="p in [next.owner, ...next.people]" :key="p?.id" :person="p" /></span>
         </button>
@@ -383,7 +388,7 @@ const weekdayNames = computed(() => days.value.slice(0, 7).map((d) => moments.we
               <button type="button" class="flex min-h-16 w-full items-center gap-4 px-4 py-2 text-start hover:bg-(--ui-bg-elevated)" :class="stamped === e.id ? 'mi-rise' : ''" @click="openEvent(e.id)">
                 <span class="w-14 shrink-0 text-sm font-semibold tabular-nums text-(--ui-text-highlighted)">{{ e.all_day ? $t('agenda.allDayShort') : hm(e.start_at) }}</span>
                 <span class="min-w-0 flex-1">
-                  <span class="block truncate font-medium text-(--ui-text-highlighted)">{{ e.title }}</span>
+                  <span class="block truncate font-medium text-(--ui-text-highlighted)">{{ say(e, 'title') }}</span>
                   <span v-if="e.location || !e.all_day" class="block truncate text-[13px] text-(--ui-text-muted)">
                     <template v-if="!e.all_day">{{ hm(e.start_at) }}–{{ hm(e.end_at) }}</template><template v-if="e.location"> · {{ e.location }}</template>
                   </span>
@@ -408,7 +413,7 @@ const weekdayNames = computed(() => days.value.slice(0, 7).map((d) => moments.we
               type="button"
               class="w-[calc(100%-8px)] truncate rounded-md bg-(--app-tint) px-1.5 py-0.5 text-start text-[12px] font-medium text-(--app-on-tint)"
               @click="openEvent(e.id)"
-            >{{ e.title }}</button>
+            >{{ say(e, 'title') }}</button>
           </div>
         </div>
         <div ref="grid" class="relative max-h-[calc(100dvh-300px)] min-h-[420px] overflow-y-auto">
@@ -442,7 +447,7 @@ const weekdayNames = computed(() => days.value.slice(0, 7).map((d) => moments.we
                 :style="{ top: `${(p.s / 60) * HOUR}px`, height: `${Math.max(22, ((p.end - p.s) / 60) * HOUR - 2)}px`, insetInlineStart: `calc(${(p.col / p.cols) * 100}% + 2px)`, width: `calc(${100 / p.cols}% - 4px)` }"
                 @click="openEvent(p.e.id)"
               >
-                <span class="block truncate font-semibold">{{ p.e.title }}</span>
+                <span class="block truncate font-semibold">{{ say(p.e, 'title') }}</span>
                 <span class="block truncate">{{ hm(p.e.start_at) }}<template v-if="p.e.location"> · {{ p.e.location }}</template></span>
               </button>
             </div>
@@ -475,7 +480,7 @@ const weekdayNames = computed(() => days.value.slice(0, 7).map((d) => moments.we
               type="button"
               class="truncate rounded-md bg-(--app-tint) px-1.5 py-0.5 text-start text-[11.5px] font-medium text-(--app-on-tint) max-sm:hidden"
               @click="openEvent(e.id)"
-            ><template v-if="!e.all_day">{{ hm(e.start_at) }} </template>{{ e.title }}</button>
+            ><template v-if="!e.all_day">{{ hm(e.start_at) }} </template>{{ say(e, 'title') }}</button>
             <span v-if="shown.filter((x) => onDay(x, d)).length > 3" class="px-1.5 text-[11.5px] text-(--ui-text-muted) max-sm:hidden">{{ $t('agenda.more', { n: shown.filter((x) => onDay(x, d)).length - 3 }) }}</span>
             <span v-if="shown.some((x) => onDay(x, d))" class="mx-auto size-1.5 rounded-full bg-(--app-accent) sm:hidden" aria-hidden="true" />
           </div>

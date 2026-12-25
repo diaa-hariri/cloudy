@@ -18,7 +18,14 @@ export interface Session {
   two_factor: boolean
   session: { device_id: string; authenticated_at: string; expires_at: string; idle_timeout_seconds: number }
   realtime?: { path: string; namespace: string }
+  /** Show what people wrote in the interface language (D-216). */
+  translate?: boolean
 }
+
+/** The server's translations of one text (D-216): `lang` is what it was written in; a missing language was not reliable. */
+export interface TextTranslation { lang: string | null; state: 'pending' | 'done' | 'failed'; text: Partial<Record<string, string>>; manual?: string[] }
+/** A record whose texts may come with translations, by field. */
+export interface Translatable { i18n?: Record<string, TextTranslation> }
 
 export type NotificationCategory = 'transfers' | 'sharing' | 'memories' | 'processing' | 'storage' | 'security' | 'system' | 'lists' | 'appointments' | 'reminders'
 
@@ -49,7 +56,9 @@ export interface Account {
   id: string
   email: string
   full_name: string
-  preferences: { language: string | null; time_zone: string | null; theme: Theme; start_app: StartApp; hover_video: boolean; hover_live: boolean }
+  preferences: { language: string | null; time_zone: string | null; theme: Theme; start_app: StartApp; hover_video: boolean; hover_live: boolean; translate?: boolean }
+  /** This server translates what people write (D-216). */
+  translation?: boolean
   two_factor: boolean
   apps: AppsMap
   admin: boolean
@@ -503,7 +512,36 @@ export interface AdminDuplicates {
   dismissed: number
 }
 
+export type VideoSourceChoice = 'instagram' | 'whatsapp' | 'tiktok' | 'facebook' | 'youtube' | 'snapchat' | 'social' | 'camera' | 'download' | 'unknown'
+export type SourceLevel = 'confirmed' | 'high' | 'probable' | 'unknown'
+export interface LensVideoSource {
+  origin: Exclude<VideoSourceChoice, 'whatsapp' | 'unknown'> | null
+  via: string | null
+  level: SourceLevel
+  by: 'auto' | 'person'
+  why: string[]
+}
+
+export interface OrganizerRun {
+  id: string; user: string; scope: 'all' | 'album' | 'unclassified' | 'uncertain'; category: string | null; kind: 'photo' | 'video' | null; recreate: boolean
+  state: 'running' | 'paused' | 'done' | 'cancelled'; waiting: string | null
+  total: number; done: number; failed: number; left: number
+  changes: { added?: Record<string, number>; removed?: Record<string, number>; held?: number }
+  started: string; finished: string | null
+}
+interface OrganizerCounts { total: number; evaluated: number; levels: Record<SourceLevel, number>; unclassified: number; uncertain: number; last: string | null }
+export interface AdminOrganizer {
+  accounts: { id: string; name: string }[]
+  user: string | null
+  run: OrganizerRun | null
+  last: OrganizerRun | null
+  albums: { key: string; kind: 'photo' | 'video' | null; state: 'none' | 'deleted' | 'there'; items: number }[]
+  photos: OrganizerCounts | null
+  videos: (OrganizerCounts & { origins: Record<string, number>; whatsapp: number; unknown: number; answered: number; looking: number; unread: number }) | null
+}
+
 export interface LensAssetDetail extends LensAsset {
+  video_source?: LensVideoSource | null
   description?: string | null
   folder?: string | null
   text?: { lines: { text: string; box: number[] }[] } | null
@@ -945,7 +983,7 @@ export type ShareRole = 'viewer' | 'editor'
 export interface Member extends Person { role: ShareRole }
 export type ItemRole = 'owner' | ShareRole
 
-export interface BasketList {
+export interface BasketList extends Translatable {
   id: string
   name: string
   role: ItemRole
@@ -957,7 +995,7 @@ export interface BasketList {
   updated_at: string
   seq: number
 }
-export interface BasketItem {
+export interface BasketItem extends Translatable {
   id: string
   name: string
   quantity: number | null
@@ -977,7 +1015,7 @@ export interface BasketItem {
 export type BasketItemOrTombstone = BasketItem | { id: string; deleted: true; seq: number }
 export interface BasketDetail { list: BasketList; items: BasketItemOrTombstone[]; full: boolean; seq: number }
 
-export interface AgendaEvent {
+export interface AgendaEvent extends Translatable {
   id: string
   title: string
   location: string | null
@@ -1003,10 +1041,10 @@ export interface AgendaEvent {
   /** Seen only through the administrators' view (D-201): read-only, not shared with this person. */
   admin_view?: boolean
 }
-export interface AgendaConflict { id: string; title: string | null; start_at: string; end_at: string }
+export interface AgendaConflict extends Translatable { id: string; title: string | null; start_at: string; end_at: string }
 
 export interface TempoDone { occurrence: string; status: 'done' | 'paid'; at: string; by: Person | null }
-export interface TempoItem {
+export interface TempoItem extends Translatable {
   id: string
   title: string
   notes: string | null
@@ -1036,7 +1074,7 @@ export interface TempoItem {
 
 // --- Flow (D-206) ----------------------------------------------------------------------------------------
 export type FlowColor = 'orange' | 'blue' | 'violet' | 'teal' | 'yellow' | 'pink' | 'cyan' | 'slate'
-export interface FlowTask {
+export interface FlowTask extends Translatable {
   id: string
   /** Written by this person; otherwise given to them by `owner`. */
   mine: boolean
@@ -1066,7 +1104,7 @@ export interface FlowTask {
   deleted: boolean
 }
 /** Without a name: one of the first six, named in the interface language. */
-export interface FlowStatus { id: string; name: string | null; color: FlowColor }
+export interface FlowStatus extends Translatable { id: string; name: string | null; color: FlowColor }
 export interface FlowFile {
   id: string
   filename: string
@@ -1080,7 +1118,7 @@ export interface FlowFile {
   doc: string | null
   preparing: boolean
 }
-export interface FlowEntry {
+export interface FlowEntry extends Translatable {
   id: string
   kind: 'message' | 'status' | 'done' | 'reopened' | 'assigned' | 'unassigned'
   author: Person
@@ -1092,7 +1130,7 @@ export interface FlowEntry {
   people: Person[]
   attachments: FlowFile[]
 }
-export interface FlowProject {
+export interface FlowProject extends Translatable {
   id: string
   name: string
   color: FlowColor
@@ -1109,7 +1147,7 @@ export interface FlowProject {
   seq: number
   deleted: boolean
 }
-export interface FlowSprint {
+export interface FlowSprint extends Translatable {
   id: string
   /** Whose work it is, and who prepared it, when that is somebody else. */
   person: Person | null
@@ -1133,6 +1171,20 @@ export interface FlowSprint {
 /** An open sprint that keeps a project from being archived; `sprint` is null for one this person does not see. */
 export interface FlowHolding { sprint: FlowSprint | null; person: Person | null; state: 'draft' | 'active'; tasks: number }
 export interface FlowChanges { tasks: FlowTask[]; projects: FlowProject[]; sprints: FlowSprint[]; statuses: FlowStatus[]; full: boolean; seq: number }
-export interface FlowResultTask { id: string; title: string; project_name: string | null; project_color: FlowColor | null; done: boolean; done_at: string | null; open: boolean }
+export interface FlowResultTask extends Translatable { id: string; title: string; project_name: string | null; project_color: FlowColor | null; done: boolean; done_at: string | null; open: boolean }
 export interface FlowResult { sprint: FlowSprint; tasks: FlowResultTask[] }
 export interface FlowSummary { open: number; done: number; earlier: number }
+
+// --- Translation (D-216) -----------------------------------------------------------------------------------
+export interface AdminTranslation {
+  settings: { enabled: boolean; paused: boolean; history: boolean; everyone: boolean; threads: number; idle_unload: number; daily: number }
+  participants: number
+  counts: Record<'pending' | 'processing' | 'done' | 'failed' | 'skipped', number>
+  last_day: { done: number; average_ms: number | null; longest_ms: number | null }
+  waiting_since: string | null
+  errors: { error: string | null; count: number }[]
+  worker: {
+    seen: boolean; age: number | null; version?: string; engine?: string; model?: string; model_bytes?: number; model_ready?: boolean; loaded?: boolean
+    waiting?: string | null; rss?: number; peak_rss?: number; available_memory?: number; load_ms?: number | null
+  }
+}

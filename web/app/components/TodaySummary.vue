@@ -5,6 +5,7 @@ import type { AgendaEvent, BasketList, FlowSummary, TempoItem } from '~/utils/ty
 // the next appointment, what is due or late, what is left to buy. Nothing when none of them is usable, so a
 // Lens and Drive home stays as it was. Each line opens its app.
 const { t } = useI18n()
+const { say } = useWords()
 const { session } = useSession()
 const api = useApi()
 const moments = useMoments()
@@ -26,8 +27,8 @@ async function load() {
     out.push({
       app: 'agenda',
       text: todays.length
-        ? t('today.agendaToday', { count: todays.length, next: next && isoDay(new Date(next.start_at)) === today ? t('today.agendaNext', { title: next.title, time: moments.time(toLocal(next.start_at)) }) : '' }, todays.length).trim()
-        : next ? t('today.agendaLater', { title: next.title, when: moments.instant(next.start_at) }) : t('today.agendaNone'),
+        ? t('today.agendaToday', { count: todays.length, next: next && isoDay(new Date(next.start_at)) === today ? t('today.agendaNext', { title: say(next, 'title'), time: moments.time(toLocal(next.start_at)) }) : '' }, todays.length).trim()
+        : next ? t('today.agendaLater', { title: say(next, 'title'), when: moments.instant(next.start_at) }) : t('today.agendaNone'),
       to: `/agenda${next ? `?event=${next.id}` : ''}`,
     })
   }
@@ -51,7 +52,7 @@ async function load() {
       app: 'basket',
       text: shopping
         ? t('basket.isShopping', { name: shopping.shopping!.person!.name.split(' ')[0] })
-        : withItems.length === 1 ? t('today.basketOne', { count: withItems[0]!.remaining, list: withItems[0]!.name }, withItems[0]!.remaining)
+        : withItems.length === 1 ? t('today.basketOne', { count: withItems[0]!.remaining, list: say(withItems[0]!, 'name') }, withItems[0]!.remaining)
           : withItems.length ? t('today.basketMany', { count: withItems.reduce((n, l) => n + l.remaining, 0), lists: withItems.length }, withItems.reduce((n, l) => n + l.remaining, 0))
             : t('today.basketNone'),
       to: shopping ? `/basket?list=${shopping.id}` : withItems[0] ? `/basket?list=${withItems[0].id}` : '/basket',

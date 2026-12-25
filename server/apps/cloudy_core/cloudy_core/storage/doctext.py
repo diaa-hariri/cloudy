@@ -9,6 +9,9 @@ kept (a name, never the text).
 The same queue renders the pages of a PDF without a text layer as pictures (task "docpages", contract 13, D-194),
 for Smart Scan to read with the OCR worker: the office worker publishes them under derived/.scanpages/<job>/ for
 an hour and the asking app receives how many there are through the `cloudy_docpages_ready` hook.
+
+Lens asks the media worker how a video was written, with a few of its frames, the same way (task "looks", contract 14,
+D-217, hook `cloudy_looks_ready`); those jobs go to idle thumbnail lanes only.
 """
 
 from __future__ import annotations
@@ -26,7 +29,8 @@ LEASE_MINUTES = 3
 MAX_PAGES = 8
 MAX_LINES = 400  # per page
 MAX_TEXT = 300
-TASKS = ("doctext", "docpages")
+TASKS = ("doctext", "docpages", "looks")
+HOOKS = {t: f"cloudy_{t}_ready" for t in TASKS}
 
 
 def ensure_table() -> None:
@@ -95,8 +99,8 @@ def claim(now, allowed=TASKS) -> list[dict]:
 			"task": r.task,
 			"object_key": r.object_key,
 			"object_path": storage_layout.effective(r.object_key, r.storage_path),
-			"kind": "document",
-			"content_type": "application/pdf",
+			"kind": "video" if r.task == "looks" else "document",
+			"content_type": "video/mp4" if r.task == "looks" else "application/pdf",
 			"size": cint(r.size),
 		}
 		for r in rows
@@ -139,7 +143,7 @@ def _row(job: str):
 
 
 def _hand_over(row, result: dict | None) -> None:
-	hook = "cloudy_docpages_ready" if row.task == "docpages" else "cloudy_doctext_ready"
+	hook = HOOKS[row.task]
 	for path in frappe.get_hooks(hook) or []:
 		try:
 			frappe.get_attr(path)(row.app, row.subject, row.owner_user, result)
@@ -156,6 +160,9 @@ def done(job: str, raw) -> None:
 		# The pages' folder is named by the job: the app reads them from there.
 		rendered = max(0, min(cint((raw or {}).get("rendered")), MAX_PAGES))
 		_hand_over(row, {"job": row.name, "rendered": rendered})
+	elif row.task == "looks":
+		rendered = max(0, min(cint((raw or {}).get("rendered")), MAX_PAGES))
+		_hand_over(row, {"job": row.name, "rendered": rendered, "look": (raw or {}).get("look")})
 	else:
 		_hand_over(row, clean(raw or {}))
 

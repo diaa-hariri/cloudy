@@ -6,7 +6,7 @@ import zoneinfo
 
 import frappe
 
-from cloudy_core import audit, notifications, push
+from cloudy_core import audit, notifications, push, translation
 from cloudy_core.api.auth import limit
 from cloudy_core.api.router import ApiError, ApiRequest, ApiResponse, Route
 from cloudy_core.api.schema import BOOLEAN, NAME_FIELD, PASSWORD_FIELD, obj, string
@@ -32,7 +32,10 @@ def _profile(user: str) -> dict:
 			# Lens: hover previews of videos and Live Photos (on unless turned off).
 			"hover_video": account.hover_video is None or bool(account.hover_video),
 			"hover_live": account.hover_live is None or bool(account.hover_live),
+			# Show what others wrote in the interface's language, where this server translates (D-216).
+			"translate": translation.participates(user),
 		},
+		"translation": translation.enabled(),
 		"two_factor": bool(account.two_factor_enabled),
 		**accounts.access(user),
 	}
@@ -85,7 +88,10 @@ def update_profile(request: ApiRequest):
 		if key in prefs:
 			account.set(key, int(prefs[key]) if isinstance(prefs[key], bool) else prefs[key])
 			changed.append(key)
-	if {"theme", "start_app", "hover_video", "hover_live"} & set(changed):
+	if "translate" in prefs:
+		account.translate = "on" if prefs["translate"] else "off"
+		changed.append("translate")
+	if {"theme", "start_app", "hover_video", "hover_live", "translate"} & set(changed):
 		account.save(ignore_permissions=True)
 	if changed:
 		audit.record("account.profile_updated", subject=request.user, fields=sorted(changed))
@@ -264,6 +270,7 @@ ROUTES = (
 						"start_app": {"type": "string", "enum": list(START_APPS)},
 						"hover_video": {"type": "boolean"},
 						"hover_live": {"type": "boolean"},
+						"translate": {"type": "boolean"},
 					}
 				),
 			}

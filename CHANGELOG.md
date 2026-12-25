@@ -3,6 +3,34 @@
 All notable changes to Cloudy Server. Versions follow [Semantic Versioning](https://semver.org); during the
 0.x preview a minor version may contain breaking changes, always stated here and in the release notes.
 
+## [1.5.0] - 2026-12-25
+
+Adds optional translation of what people write, the source of videos in Lens, and a Photo Organiser for administrators.
+Four new tables and one new account setting; no existing table changes its columns. Update with `./cloudy update`; see [docs/releases/v1.5.0.md](docs/releases/v1.5.0.md).
+
+### Added
+- **Translation** in Flow, Basket, Agenda and Tempo between English, French and Arabic: each person reads tasks, lists,
+  appointments and reminders in their own language, whoever wrote them. The original is kept unchanged and one tap away;
+  search finds both. The model runs on your server and no text leaves it. Off until `./cloudy translate enable`; needs 8 GB
+  of memory. Lens and Drive are not translated. See [CONFIGURATION.md](docs/CONFIGURATION.md#translation).
+- Administration › Translation: state, queue, pause, daily limit. Everyone can turn translation off for themselves.
+- Lens says where a video comes from, how sure it is and why, and takes corrections, which always win. Everything is worked
+  out on the server.
+- Administration › Photo Organiser: evaluate intelligent albums again, by hand only, with pause, resume and stop.
+- Links to originals say the file's size and SHA-256 checksum, so that an app can continue an interrupted download and
+  check the result.
+
+### Changed
+- Flow and Tempo on the web show details in the same full-height side panel as Agenda.
+
+### Fixed
+- AVI videos sent by an iPhone (`video/avi`) were refused. They are accepted and their originals kept unchanged.
+- Live changes could stop on open pages when another tab closed or reloaded, until they were reloaded themselves. A live
+  connection the server refused was not tried again.
+- The Tempo panel slid unevenly in Safari.
+- Basket and Tempo on the web could go back to an older state when two changes came within moments of each other.
+- Day titles in the Lens timeline of the web app could lie over each other.
+
 ## [1.4.0] - 2026-12-25
 
 Adds Cloudy Flow. The API only gains endpoints and fields; no existing table changes its columns. Update with

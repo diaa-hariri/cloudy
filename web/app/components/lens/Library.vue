@@ -225,6 +225,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 const chosen = computed(() => flat.value.filter((a) => selected.value.has(a.id)))
 const allFavorite = computed(() => chosen.value.length > 0 && chosen.value.every((a) => a.favorite))
+const videoSource = useVideoSource() // several videos at once: where they come from (D-217)
 const ownSelection = computed(() => chosen.value.every((a) => a.mine !== false))
 // One photo or video downloads as itself; several, a Live Photo or a whole album as one ZIP.
 const downloading = ref(false)
@@ -447,6 +448,9 @@ const empty = computed(() => ({
             <UButton color="neutral" variant="ghost" square :aria-label="allFavorite ? $t('lens.actions.unfavorite') : $t('lens.actions.favorite')" @click="bulk(allFavorite ? 'unfavorite' : 'favorite')"><LensHeart :filled="allFavorite" class="size-5" /></UButton>
             <UButton icon="i-lucide-book-plus" color="neutral" variant="ghost" :aria-label="$t('lens.actions.addToAlbum')" @click="picking = [...selected]"><span class="hidden xl:inline">{{ $t('lens.actions.addToAlbum') }}</span></UButton>
             <UButton icon="i-lucide-map-pin-pen" color="neutral" variant="ghost" :aria-label="$t('lens.location.setForSelection')" @click="locating = [...selected]" />
+            <UDropdownMenu v-if="chosen.length && chosen.every((a) => a.kind === 'video')" :items="videoSource.items(null, async (s) => { if (await videoSource.answer([...selected], s)) clear() })">
+              <UButton icon="i-lucide-map-pinned" color="neutral" variant="ghost" :aria-label="$t('lens.source.set')" />
+            </UDropdownMenu>
             <UButton v-if="selected.size > 1" icon="i-lucide-layers" color="neutral" variant="ghost" :aria-label="$t('lens.stack.create')" @click="stackSelection" />
             <UButton v-if="selectedStacks.length" icon="i-lucide-ungroup" color="neutral" variant="ghost" :aria-label="$t('lens.stack.unstack')" @click="unstackSelection"><span class="hidden lg:inline">{{ $t('lens.stack.unstack') }}</span></UButton>
             <UButton icon="i-lucide-lock" color="neutral" variant="ghost" :aria-label="$t('lens.locked.moveIn')" @click="moveLocked(true)" />

@@ -6,7 +6,7 @@
                                                  ├─ /socket.io ──────> realtime (Frappe socket.io)
                                                  └─ /transfer ───────> transfer (Go, tus uploads, streamed downloads)
  web, worker, scheduler, realtime ──> db (MariaDB 11.8), valkey-cache, valkey-queue
- transfer, media, office, clip, ocr, scanner ──> web (internal API, signed tickets)      storage: ext4 folder
+ transfer, media, office, clip, ocr, translate, scanner ──> web (internal API, signed tickets)      storage: ext4 folder
  scanner ──(outbound NAT)──> eSCL scanners on the local network;  scanner <── spool volume ──> scanner-ocr (no network)
 ```
 
@@ -18,6 +18,7 @@
 | `worker`, `scheduler` | `cloudy-server` | Background jobs (thumbnail queue, indexing, clean-up, retention, reminders, optional push notifications). |
 | `transfer` | `cloudy-transfer` | Resumable uploads (tus) and downloads, authorised by short-lived tickets signed by Core; writes stored files and checks the storage volume before every write. |
 | `media`, `office` | `cloudy-media`, `cloudy-office` | Thumbnails, video and document previews, metadata. Read-only access to stored files, write access to `derived/` only. |
+| `translate` | `cloudy-translate` | Optional. Translates what people write in Flow, Basket, Agenda and Tempo (llama.cpp, CPU). Never sees the storage; no route to the internet. |
 | `scanner` | `cloudy-scanner` | Integrated network scanners (eSCL): feeder watch, scans, upload of verified PDFs into Drive. Idle until enabled in Administration. Never sees the storage. |
 | `scanner-ocr` | `cloudy-scanner` | Searchable PDFs from scanned pages (OCRmyPDF, Tesseract). No network; shares only the spool volume with `scanner`. |
 | `clip`, `ocr` | `cloudy-ml` | Optional smart search and text recognition (photos, and Smart Scan of pictures and PDFs without text). |
@@ -51,6 +52,7 @@ the MariaDB root password reaches the one-off setup container on standard input 
 | `web/` | Web app (Nuxt 4, Vue, Nuxt UI) |
 | `transfer/` | Transfer service and media worker (Go) |
 | `tools/faces/` | ML workers (Python, ONNX Runtime) |
+| `tools/translate/` | Translation worker (Python standard library on llama.cpp) |
 | `tools/scanner/` | Scanner worker and its OCR service (Python standard library on the OCRmyPDF image) |
 | `tools/geo/` | Offline place-name builder (GeoNames) |
 | `deploy/` | Container images, edge configuration, installation package, release tooling |

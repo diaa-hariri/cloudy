@@ -80,6 +80,13 @@ export function startRealtime() {
         n.refreshCount()
       })
       socket.on('disconnect', () => (n.live.value = false))
+      // The server refused the connection (busy or restarting): the library does not try again by itself.
+      let refused = 0
+      let ended = false
+      socket.on('connect', () => (refused = 0))
+      socket.on('connect_error', () => {
+        if (!socket.active) setTimeout(() => started && !ended && socket.connect(), Math.min(1000 * 2 ** refused++, 30_000))
+      })
       // An administrator turned an app on or off (D-189): the session's apps follow without a reload.
       socket.on('cloudy_apps_changed', () => {
         loadSession().catch(() => {})
@@ -94,6 +101,7 @@ export function startRealtime() {
       // Signed out: close the socket and stop polling.
       watch(() => session.value, (s) => {
         if (!s) {
+          ended = true
           socket.close()
           if (timer) clearInterval(timer)
           timer = undefined

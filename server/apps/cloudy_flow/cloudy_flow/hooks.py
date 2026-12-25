@@ -43,3 +43,6 @@ cloudy_upload_committed = ["cloudy_flow.activity.on_upload_committed"]
 cloudy_ref_readable = ["cloudy_flow.activity.ref_readable"]
 cloudy_media_ready = ["cloudy_flow.activity.on_media_ready"]
 cloudy_logical_usage = ["cloudy_flow.activity.logical_usage"]
+
+# Translated by Core, at the person's choice (D-216).
+cloudy_translation_sources = ["cloudy_flow.translated.SOURCES"]

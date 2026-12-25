@@ -7,6 +7,7 @@ const props = defineProps<{ id: string }>()
 const emit = defineEmits<{ plan: [string[], Person | null] }>()
 const flow = useFlow()
 const text = useFlowText()
+const { say } = useWords()
 const res = ref<FlowResult | null>(null)
 const failed = ref(false)
 async function load() {
@@ -54,8 +55,8 @@ const mood = computed(() => (pct.value >= 85 ? 'great' : pct.value >= 60 ? 'good
         <ul class="rounded-[22px] border border-(--ui-border) bg-(--ui-bg) px-4 py-2">
           <li v-for="x in p.tasks" :key="x.id" class="flex min-h-12 items-center gap-3 py-1.5">
             <UIcon :name="p.key === 'done' ? 'i-lucide-circle-check' : 'i-lucide-circle'" class="size-5 shrink-0" :class="p.key === 'done' ? 'text-(--app-on-tint)' : 'text-(--ui-text-dimmed)'" />
-            <span class="min-w-0 flex-1 text-[15px] text-(--ui-text) [overflow-wrap:anywhere]"><bdi>{{ x.title }}</bdi></span>
-            <span v-if="x.project_name" class="flex max-w-[40%] shrink-0 items-center gap-1.5 text-[13px] text-(--ui-text-muted)"><span class="size-2 shrink-0 rounded-[3px]" :style="{ background: flowColor(x.project_color) }" aria-hidden="true" /><span class="truncate"><bdi>{{ x.project_name }}</bdi></span></span>
+            <span class="min-w-0 flex-1 text-[15px] text-(--ui-text) [overflow-wrap:anywhere]"><bdi>{{ say(x, 'title') }}</bdi></span>
+            <span v-if="x.project_name" class="flex max-w-[40%] shrink-0 items-center gap-1.5 text-[13px] text-(--ui-text-muted)"><span class="size-2 shrink-0 rounded-[3px]" :style="{ background: flowColor(x.project_color) }" aria-hidden="true" /><span class="truncate"><bdi>{{ say(x, 'project_name') }}</bdi></span></span>
           </li>
         </ul>
       </section>

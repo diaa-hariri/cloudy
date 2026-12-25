@@ -14,6 +14,8 @@ const items = computed<NavItem[]>(() => [
   { label: t('admin.nav.scanners'), icon: 'i-lucide-scan-line', to: '/admin/scanners' },
   { label: t('admin.nav.faces'), icon: 'i-lucide-scan-face', to: '/admin/faces' },
   { label: t('admin.nav.search'), icon: 'i-lucide-sparkles', to: '/admin/search' },
+  { label: t('admin.nav.organizer'), icon: 'i-lucide-wand-sparkles', to: '/admin/organizer' },
+  { label: t('admin.nav.translation'), icon: 'i-lucide-languages', to: '/admin/translation' },
   { label: t('admin.nav.system'), icon: 'i-lucide-server', to: '/admin/system' },
   { label: t('admin.nav.maintenance'), icon: 'i-lucide-wrench', to: '/admin/maintenance' },
   { label: t('admin.nav.settings'), icon: 'i-lucide-sliders-horizontal', to: '/admin/settings', section: t('shell.sections.configuration') },

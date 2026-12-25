@@ -38,7 +38,7 @@ import (
 // Contract is the version of the job contract between Core and this worker (Core's
 // storage/workers.py). Core hands out only the Tasks a worker declares under a compatible contract, and
 // the worker gives back, untouched, any job whose task or contract it does not know.
-const Contract = 13
+const Contract = 14
 
 // Tasks this worker implements: thumbnails and metadata, playback copies, hover previews, PDF renditions,
 // the full metadata shown when comparing copies (contract 3), gallery tiles (contract 4) and their ThumbHash
@@ -46,8 +46,10 @@ const Contract = 13
 // from contract 10 images with a colour profile keep their colours (Display P3) and HDR posters are mapped to SDR;
 // "recolour" (contract 11) makes those three images again for photos processed before contract 10;
 // "doctext" (contract 12, office worker) returns the text layer of a PDF with positions (scan names);
-// "docpages" (contract 13, office worker) renders the pages of a PDF without one for the OCR worker (Smart Scan).
-var Tasks = []string{"derive", "play", "motion", "doc", "meta", "tile", "recolour", "doctext", "docpages"}
+// "docpages" (contract 13, office worker) renders the pages of a PDF without one for the OCR worker (Smart Scan);
+// "looks" (contract 14) reports how a video file was written and publishes a few of its frames for the OCR worker (Lens
+// video sources).
+var Tasks = []string{"derive", "play", "motion", "doc", "meta", "tile", "recolour", "doctext", "docpages", "looks"}
 
 type Job struct {
 	ID          string  `json:"job"`
@@ -190,6 +192,7 @@ func (w *Worker) handle(ctx context.Context, job Job, lane string) {
 	var meta map[string]any
 	var hash string
 	var layout *TextLayout
+	var look *Look
 	rendered := -1
 	var err error
 	switch task {
@@ -201,6 +204,8 @@ func (w *Worker) handle(ctx context.Context, job Job, lane string) {
 		hash, err = w.Recolour(ctx, job)
 	case "doctext":
 		layout, err = w.DocText(ctx, job)
+	case "looks":
+		look, rendered, err = w.Looks(ctx, job)
 	case "docpages":
 		rendered, err = w.DocPages(ctx, job)
 	case "play":
@@ -230,6 +235,9 @@ func (w *Worker) handle(ctx context.Context, job Job, lane string) {
 	}
 	if layout != nil {
 		body["layout"] = layout
+	}
+	if look != nil {
+		body["look"] = look
 	}
 	if rendered >= 0 {
 		body["rendered"] = rendered

@@ -79,17 +79,10 @@ class TestOrganizeRules(unittest.TestCase):
 		self.assertIn("a1", d.sure["screenshot"])
 		self.assertNotIn("a1", d.sure["review"])
 
-	def test_videos_by_container_marks(self):
-		self.assertIn("a1", decide(**video("apple_cam,gps")).sure["v_personal"])
-		self.assertIn("a1", decide(**video("tiktok_id,lavf")).sure["v_tiktok"])
-		self.assertIn("a1", decide(**video("lavf", width=1920, height=1080)).sure["v_downloaded"])
-		self.assertIn("a1", decide(**video("", ocr="follow @someone.here on instagram")).sure["v_instagram"])
-		self.assertIn("a1", decide(**video("", ocr="tiktok youtube")).sure["v_social"])
-
-	def test_a_camera_video_with_a_platform_mark_is_reviewed(self):
-		d = decide(**video("apple_cam", ocr="tiktok"))
-		self.assertIn("a1", d.sure["v_review"])
-		self.assertNotIn("a1", d.sure["v_personal"])
+	def test_videos_follow_their_source(self):
+		d = decide(**video("", source={"categories": ["v_instagram", "whatsapp"], "level": "high"}))
+		self.assertTrue("a1" in d.sure["v_instagram"] and "a1" in d.sure["whatsapp"])
+		self.assertFalse(d.sure["review"] | d.sure["v_review"])
 
 	def test_screen_recordings(self):
 		d = decide(**video("", origin={"subtypes": ["screen_recording"]}))

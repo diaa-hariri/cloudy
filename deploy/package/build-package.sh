@@ -3,14 +3,14 @@
 #
 #   deploy/package/build-package.sh VERSION IMAGES_ENV OUTPUT_DIR
 #
-# IMAGES_ENV lists CLOUDY_IMAGE_SERVER, _EDGE, _TRANSFER, _MEDIA, _OFFICE, _ML and _SCANNER. Releases pin each image by
+# IMAGES_ENV lists CLOUDY_IMAGE_SERVER, _EDGE, _TRANSFER, _MEDIA, _OFFICE, _ML, _SCANNER and _TRANSLATE. Releases pin each image by
 # digest (ghcr.io/diaa-hariri/cloudy-server:0.1.0@sha256:...); CI uses local tags. The archive is
 # reproducible: sorted entries, fixed owner and modification time (the release commit's date).
 set -euo pipefail
 VERSION="${1:?version}"; IMAGES="${2:?images.env}"; OUT="${3:?output dir}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "invalid version $VERSION" >&2; exit 1; }
-for k in SERVER EDGE TRANSFER MEDIA OFFICE ML SCANNER; do
+for k in SERVER EDGE TRANSFER MEDIA OFFICE ML SCANNER TRANSLATE; do
 	grep -q "^CLOUDY_IMAGE_$k=." "$IMAGES" || { echo "$IMAGES: CLOUDY_IMAGE_$k missing" >&2; exit 1; }
 done
 

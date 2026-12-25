@@ -291,7 +291,10 @@ class TestAdministratorsView(IntegrationTestCase):
 		mine = self.create(self.me, people=[{"id": account_id(self.partner), "role": "viewer"}])
 		private = self.create(self.me, title="Private")
 		draft = call(
-			"POST", "agenda/events", {"id": uid(), "title": "Draft", "time_zone": ZONE, "draft": True}, as_user=self.me
+			"POST",
+			"agenda/events",
+			{"id": uid(), "title": "Draft", "time_zone": ZONE, "draft": True},
+			as_user=self.me,
 		)[1]["event"]
 		shares = {s["user"]: s["role"] for s in agenda.collab.shares("agenda", [mine["id"]])[mine["id"]]}
 		pending = {(r.user, r.due_at) for r in reminders.pending("agenda", mine["id"])}
@@ -329,18 +332,27 @@ class TestAdministratorsView(IntegrationTestCase):
 		ranged = call(
 			"GET",
 			"agenda/events",
-			query={"from": utcnow().isoformat() + "+00:00", "to": (utcnow() + dt.timedelta(days=7)).isoformat() + "+00:00"},
+			query={
+				"from": utcnow().isoformat() + "+00:00",
+				"to": (utcnow() + dt.timedelta(days=7)).isoformat() + "+00:00",
+			},
 			as_user=self.admin,
 		)
 		self.assertIn(private["id"], {e["id"] for e in ranged[1]["events"]})
 
 		# Never more than seeing: no change, no deletion, no leaving.
 		self.assertEqual(
-			call("PATCH", f"agenda/events/{private['id']}", {"title": "Changed"}, as_user=self.admin)[1]["code"],
+			call("PATCH", f"agenda/events/{private['id']}", {"title": "Changed"}, as_user=self.admin)[1][
+				"code"
+			],
 			"read_only",
 		)
-		self.assertEqual(call("DELETE", f"agenda/events/{private['id']}", as_user=self.admin)[1]["code"], "read_only")
-		self.assertEqual(call("GET", f"agenda/events/{private['id']}", as_user=self.me)[1]["title"], "Private")
+		self.assertEqual(
+			call("DELETE", f"agenda/events/{private['id']}", as_user=self.admin)[1]["code"], "read_only"
+		)
+		self.assertEqual(
+			call("GET", f"agenda/events/{private['id']}", as_user=self.me)[1]["title"], "Private"
+		)
 		self.assertEqual(
 			{s["user"]: s["role"] for s in agenda.collab.shares("agenda", [mine["id"]])[mine["id"]]}, shares
 		)
@@ -351,10 +363,14 @@ class TestAdministratorsView(IntegrationTestCase):
 		self.assertNotIn(private["id"], self.seen(self.partner))
 		self.assertEqual(call("GET", f"agenda/events/{private['id']}", as_user=self.partner)[0], 404)
 		self.assertNotIn(private["id"], self.seen(self.unenrolled))
-		self.assertEqual(call("GET", "agenda/upcoming", as_user=self.admin_no_agenda)[1]["code"], "app_access_denied")
+		self.assertEqual(
+			call("GET", "agenda/upcoming", as_user=self.admin_no_agenda)[1]["code"], "app_access_denied"
+		)
 
 		# A real share keeps its own role.
-		shared = self.create(self.me, title="Shared", people=[{"id": account_id(self.admin), "role": "editor"}])
+		shared = self.create(
+			self.me, title="Shared", people=[{"id": account_id(self.admin), "role": "editor"}]
+		)
 		self.assertEqual(
 			(self.seen(self.admin)[shared["id"]]["role"], self.seen(self.admin)[shared["id"]]["admin_view"]),
 			("editor", False),

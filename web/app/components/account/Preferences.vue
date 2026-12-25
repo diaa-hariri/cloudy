@@ -23,6 +23,8 @@ const language = ref<string>(props.account.preferences.language?.slice(0, 2) || 
 const theme = ref<Theme>(props.account.preferences.theme)
 const startApp = ref<StartApp>(props.account.preferences.start_app)
 const hoverVideo = ref(props.account.preferences.hover_video !== false)
+// This server translates what people write (D-216); each person chooses to see it.
+const translate = ref(!!props.account.preferences.translate)
 const hoverLive = ref(props.account.preferences.hover_live !== false)
 // This device only (plugins/motion.client.ts).
 const reduceMotion = ref(false)
@@ -47,6 +49,8 @@ async function save(change: Partial<Account['preferences']>) {
 
 watch(language, (value) => save({ language: value }))
 watch(theme, (value) => save({ theme: value }))
+const { load: loadSession } = useSession()
+watch(translate, async (value) => { await save({ translate: value }); await loadSession() })
 watch(startApp, (value) => save({ start_app: value }))
 watch([hoverVideo, hoverLive], ([video, live]) => {
   hover.set({ video, live })
@@ -60,6 +64,7 @@ watch([hoverVideo, hoverLive], ([video, live]) => {
       <UFormField :label="$t('account.language')" name="language">
         <USelect v-model="language" :items="languageItems" icon="i-lucide-languages" class="w-full" />
       </UFormField>
+      <USwitch v-if="account.translation" v-model="translate" :label="$t('account.translate.label')" :description="$t('account.translate.hint')" />
       <UFormField :label="$t('account.theme')" name="theme">
         <URadioGroup v-model="theme" :items="themeItems" variant="table" orientation="horizontal" />
       </UFormField>

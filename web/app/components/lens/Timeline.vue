@@ -74,12 +74,15 @@ const SPACING_REF = computed(() => (phone.value ? SPACING_PHONE : SPACING_WIDE))
 interface Day {
   key: string
   label: string
+  short: boolean // little room: the date alone, without weekday, year (the month title has it) or note
   meta: string // "9 items · Algarve" (design 10)
   items: LensAsset[]
   ids: string[]
   layout: Justified
   top: number // within the month
   start: number // inline start within the row
+  room: number // width its title may take, up to the next day beside it
+  wide: number // width its title takes
 }
 interface Month {
   month: string
@@ -111,6 +114,34 @@ function dayLabel(key: string) {
   }).format(date)
 }
 
+// The date alone, for a day too narrow for its whole title.
+const shortFormat = computed(() => new Intl.DateTimeFormat(locale.value, { day: 'numeric', month: 'short' }))
+function shortLabel(key: string) {
+  const [y, m, d] = key.split('-').map(Number)
+  return shortFormat.value.format(new Date(y!, m! - 1, d!))
+}
+// Width of a day title's date in its own font (see the template's h3).
+let pen: CanvasRenderingContext2D | null = null
+const widths = new Map<string, number>()
+// Web fonts arrive after the first layout (the Arabic one above all): measured again then.
+const fontsSeen = ref(0)
+function fontsLoaded() {
+  widths.clear()
+  fontsSeen.value++
+}
+function textWidth(text: string) {
+  const font = `600 ${phone.value ? 15 : 17}px ${getComputedStyle(root.value!).fontFamily}`
+  const key = `${font}|${text}`
+  let w = widths.get(key)
+  if (w === undefined) {
+    pen ??= document.createElement('canvas').getContext('2d')
+    if (pen) pen.font = font
+    w = Math.ceil(pen?.measureText(text).width ?? text.length * 9)
+    widths.set(key, w)
+  }
+  return w
+}
+
 // The day line's note: the item count and the place most of them were taken.
 function dayMeta(items: LensAsset[]) {
   const n = t('lens.itemsCount', items.length)
@@ -129,10 +160,10 @@ function monthLabel(month: string) {
 }
 
 // A loaded month's days, laid out for the current width and row height (cached per month).
-const cache = new Map<string, { items: LensAsset[]; width: number; row: number; field: string; days: Day[]; height: number }>()
+const cache = new Map<string, { items: LensAsset[]; width: number; row: number; field: string; lang: string; fonts: number; days: Day[]; height: number }>()
 function layoutMonth(month: string, items: LensAsset[]) {
   const hit = cache.get(month)
-  if (hit && hit.items === items && hit.width === width.value && hit.row === rowHeight.value && hit.field === field.value) return hit
+  if (hit && hit.items === items && hit.width === width.value && hit.row === rowHeight.value && hit.field === field.value && hit.lang === locale.value && hit.fonts === fontsSeen.value) return hit
   const groups: { key: string; items: LensAsset[] }[] = []
   for (const a of items) {
     const key = dayKey(a[field.value] ?? a.taken_at)
@@ -147,18 +178,28 @@ function layoutMonth(month: string, items: LensAsset[]) {
   let rowTall = 0
   for (const g of groups) {
     const layout = justify(Float32Array.from(g.items, ratioOf), { rowWidth: width.value, rowHeight: rowHeight.value, spacing })
-    const need = layout.width + (x > 0 ? DAY_GAP.value : 0)
+    // A day of one upright photo is narrower than its date: the next day starts after both.
+    const label = dayLabel(g.key)
+    const slot = Math.min(width.value, Math.max(layout.width, textWidth(shortLabel(g.key)) + 2))
+    const need = slot + (x > 0 ? DAY_GAP.value : 0)
     if (x > 0 && x + need > width.value) {
       y += rowTall
       x = 0
       rowTall = 0
     }
     const start = x > 0 ? x + DAY_GAP.value : 0
-    days.push({ key: g.key, label: dayLabel(g.key), meta: dayMeta(g.items), items: g.items, ids: g.items.map((a) => a.id), layout, top: y, start })
-    x = start + layout.width
+    const before = days.at(-1)
+    if (x > 0 && before) before.room = start - DAY_GAP.value - before.start
+    days.push({ key: g.key, label, short: false, meta: dayMeta(g.items), items: g.items, ids: g.items.map((a) => a.id), layout, top: y, start, room: width.value - start, wide: 0 })
+    x = start + slot
     rowTall = Math.max(rowTall, HEADER.value + layout.height + spacing)
   }
-  const result = { items, width: width.value, row: rowHeight.value, field: field.value, days, height: y + rowTall + DAY_GAP.value }
+  for (const d of days) {
+    const full = textWidth(d.label) + 2
+    d.short = full > d.room
+    d.wide = Math.min(d.room, Math.max(d.layout.width, 140, d.short ? 0 : full))
+  }
+  const result = { items, width: width.value, row: rowHeight.value, field: field.value, lang: locale.value, fonts: fontsSeen.value, days, height: y + rowTall + DAY_GAP.value }
   cache.set(month, result)
   return result
 }
@@ -242,7 +283,7 @@ const visible = computed(() => {
   const margin = afloat.value ? 0 : EXPAND // shifted content must not lengthen the page
   const lo = windowTop.value - margin
   const hi = windowTop.value + STEP + viewport.value + margin
-  const headers: { key: string; label: string; meta: string; x: number; y: number; w: number; ids: string[] }[] = []
+  const headers: { key: string; label: string; short: string; meta: string; x: number; y: number; w: number; ids: string[] }[] = []
   const monthHeads: { key: string; label: string; y: number }[] = []
   const tiles: { asset: LensAsset; x: number; y: number; w: number; h: number; soon: boolean }[] = []
   // Items on screen are fetched first; those in the margin (rendered ahead of scrolling) after them.
@@ -260,7 +301,7 @@ const visible = computed(() => {
     for (const d of m.days) {
       const dayTop = m.top + d.top
       if (dayTop > hi || dayTop + HEADER.value + d.layout.height < lo) continue
-      headers.push({ key: `${m.month}:${d.key}`, label: d.label, meta: d.meta, x: d.start, y: dayTop, w: d.layout.width, ids: d.ids })
+      headers.push({ key: `${m.month}:${d.key}`, label: d.label, short: d.short ? shortLabel(d.key) : '', meta: d.meta, x: d.start, y: dayTop, w: d.wide, ids: d.ids })
       const base = dayTop + HEADER.value
       const first = firstBelow(d.layout.boxes, lo - base)
       const last = firstStartingBelow(d.layout.boxes, hi - base)
@@ -450,6 +491,7 @@ const onMedia = () => {
   touch.value = !!touchMedia?.matches
 }
 onMounted(() => {
+  document.fonts?.addEventListener('loadingdone', fontsLoaded)
   // Phone-sized touch screens get the drag handle (mobile design); tablets and desktops the month column.
   media = window.matchMedia('(pointer: coarse) and (max-width: 767px)')
   touchMedia = window.matchMedia('(pointer: coarse)')
@@ -473,6 +515,7 @@ onMounted(() => {
   for (const type of TOUCHES) window.addEventListener(type, onTouch, { passive: true, capture: true })
 })
 onBeforeUnmount(() => {
+  document.fonts?.removeEventListener('loadingdone', fontsLoaded)
   observer?.disconnect()
   cancelAnimationFrame(resizeFrame)
   media?.removeEventListener('change', onMedia)
@@ -551,11 +594,12 @@ defineExpose({ goTo })
         v-for="h in visible.headers"
         :key="`h:${h.key}`"
         class="group/day absolute flex items-end gap-2 overflow-clip pb-2"
-        :style="{ insetInlineStart: `${h.x}px`, top: `${h.y}px`, width: `${Math.max(h.w, 140)}px`, maxWidth: `calc(100% - ${h.x}px)`, height: `${HEADER}px` }"
+        :style="{ insetInlineStart: `${h.x}px`, top: `${h.y}px`, width: `${h.w}px`, height: `${HEADER}px` }"
       >
         <h3 class="flex min-w-0 items-baseline gap-2 truncate">
-          <span class="text-[15px] font-semibold text-(--ui-text-highlighted) sm:text-[17px]">{{ h.label }}</span>
-          <span class="truncate text-[13px] text-(--ui-text-dimmed) sm:text-sm">{{ h.meta }}</span>
+          <span class="text-[15px] font-semibold text-(--ui-text-highlighted) sm:text-[17px]" :aria-hidden="h.short ? true : undefined">{{ h.short || h.label }}</span>
+          <span v-if="h.short" class="sr-only">{{ h.label }}, {{ h.meta }}</span>
+          <span v-else class="truncate text-[13px] text-(--ui-text-dimmed) sm:text-sm">{{ h.meta }}</span>
         </h3>
         <button
           type="button"

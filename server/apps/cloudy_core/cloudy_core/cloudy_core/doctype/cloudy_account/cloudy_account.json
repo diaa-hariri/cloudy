@@ -19,6 +19,7 @@
   "start_app",
   "hover_video",
   "hover_live",
+  "translate",
   "notification_prefs",
   "deletion_section",
   "deletion_due_at",
@@ -117,6 +118,13 @@
    "default": "1"
   },
   {
+   "fieldname": "translate",
+   "fieldtype": "Select",
+   "label": "Translate what others wrote",
+   "options": "\non\noff",
+   "description": "Empty: as the server's translation settings say"
+  },
+  {
    "fieldname": "notification_prefs",
    "fieldtype": "Small Text",
    "label": "Notification preferences (JSON)"
@@ -139,7 +147,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-07 00:00:00.000000",
+ "modified": "2026-12-25 16:30:00.000000",
  "modified_by": "Administrator",
  "module": "Cloudy Core",
  "name": "Cloudy Account",

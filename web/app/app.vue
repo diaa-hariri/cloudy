@@ -11,6 +11,10 @@ useHead({
   titleTemplate: (title) => (title ? `${title} · ${t('brand.name')}` : t('brand.name')),
 })
 
+// A dialog or side panel hides the rest of the page from screen readers, but not live regions. Messages with Undo stay
+// reachable while one is open; "off" adds no second announcement.
+onMounted(() => nextTick(() => document.querySelector('[role=region] > ol[data-slot=viewport]')?.setAttribute('aria-live', 'off')))
+
 // After sign-in (or on load with a session) the account's theme and language win over local defaults.
 const { session } = useSession()
 const api = useApi()

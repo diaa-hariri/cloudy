@@ -28,7 +28,9 @@ const length = ref<Length>(days === 6 ? 'week' : days === 13 ? 'twoWeeks' : addD
 const custom = ref(addDays(start.value, days))
 const end = computed(() => (length.value === 'custom' ? custom.value : endOf(length.value)))
 watch(length, (now, before) => now === 'custom' && (custom.value = endOf(before)))
-const name = ref(existing?.name ?? '')
+const name = ref('')
+const wording = useWording(() => existing, 'name', name)
+wording.fill()
 const candidates = computed(() => flow.tasks.value.filter((x) => !x.done_at && doneBy(x, person.value)).sort(byDate))
 // Already in another open sprint: shown, with the sprint it is in.
 const blocked = (x: FlowTask) => {
@@ -47,7 +49,7 @@ async function save(go: boolean) {
   if (!valid.value || busy.value) return
   busy.value = true
   await flow.retry()
-  const body = { name: name.value.replace(/\s+/g, ' ').trim() || null, starts_on: start.value, ends_on: end.value, time_zone: deviceZone() }
+  const body = { name: wording.written().replace(/\s+/g, ' ').trim() || null, starts_on: start.value, ends_on: end.value, time_zone: deviceZone() }
   const s = existing ? await flow.sprint.update(existing.id, body) : await flow.sprint.create({ id: made ?? (made = newId()), person: person.value?.id ?? null, ...body })
   let ok = !!s
   if (s) {
@@ -80,6 +82,7 @@ async function discard() {
       <p v-else-if="person" class="flex items-center gap-2 text-[15px] font-medium text-(--ui-text)"><CollabAvatar :person="person" size="xs" aria-hidden="true" /><bdi>{{ $t('flow.sprint.forPerson', { name: person.name }) }}</bdi></p>
       <UFormField :label="$t('flow.sprint.name')" :hint="$t('common.optional')">
         <UInput v-model="name" size="lg" class="w-full" maxlength="140" :placeholder="$t('flow.sprint.namePlaceholder')" :dir="name ? 'auto' : undefined" />
+        <Translation v-if="existing" app="flow" kind="sprint" :row="existing" field="name" can-edit :edit="wording" class="mt-1" />
       </UFormField>
       <fieldset>
         <legend class="mb-2 text-sm font-medium text-(--ui-text)">{{ $t('flow.sprint.length') }}</legend>

@@ -6,6 +6,7 @@ import type { FlowTask } from '~/utils/types'
 const props = defineProps<{ query: string; selected?: string | null }>()
 const emit = defineEmits<{ toggle: [FlowTask]; open: [FlowTask]; day: [FlowTask]; count: [{ open: number; done: number }]; clear: [] }>()
 const { t, locale } = useI18n()
+const { say } = useWords()
 const flow = useFlow()
 const text = useFlowText()
 const api = useApi()
@@ -19,7 +20,7 @@ const status = ref('all')
 const state = ref('all')
 const sort = ref<'date' | 'priority' | 'project'>('date')
 const options = {
-  project: computed(() => [{ value: 'all', label: t('flow.filter.allProjects') }, ...flow.projects.value.filter((p) => !p.archived).map((p) => ({ value: p.id, label: p.name })), { value: 'none', label: t('flow.noProject') }]),
+  project: computed(() => [{ value: 'all', label: t('flow.filter.allProjects') }, ...flow.projects.value.filter((p) => !p.archived).map((p) => ({ value: p.id, label: say(p, 'name') })), { value: 'none', label: t('flow.noProject') }]),
   priority: computed(() => [{ value: 'all', label: t('flow.filter.allPriorities') }, ...[2, 1, 0].map((p) => ({ value: String(p), label: t(`flow.priority.${p}`) }))]),
   date: computed(() => ['all', 'today', 'week', 'none'].map((value) => ({ value, label: t(`flow.filter.date.${value}`) }))),
   status: computed(() => [{ value: 'all', label: t('flow.filter.allStatuses') }, ...flow.statuses.value.map((s) => ({ value: s.id, label: text.status(s.id) }))]),
@@ -44,7 +45,7 @@ const matching = computed(() => {
     if (date.value === 'today' ? !(x.scheduled_on && x.scheduled_on <= day) : date.value === 'week' ? !(x.scheduled_on && x.scheduled_on <= week) : date.value === 'none' && x.scheduled_on) return false
     if (state.value === 'late' ? x.done_at || !(x.scheduled_on && x.scheduled_on < day) : state.value === 'sprint' ? !openSprints.value.has(x.sprint!) : state.value === 'nosprint' && (x.in_other_sprint || openSprints.value.has(x.sprint!))) return false
     if (!words.length) return true
-    const hay = fold(`${x.title} ${x.note ?? ''} ${(x.project && flow.projectMap.value.get(x.project)?.name) || ''}`)
+    const hay = fold(`${everyWording(x, 'title', 'note')} ${everyWording((x.project && flow.projectMap.value.get(x.project)) || {}, 'name')}`)
     return words.every((w) => hay.includes(w))
   }
 })
@@ -88,7 +89,7 @@ const groups = computed(() => {
   if (sort.value === 'priority') {
     for (const p of [2, 1, 0]) for (const x of found.value) if (x.priority === p) put(String(p), t(`flow.priority.${p}`), x)
   } else if (sort.value === 'project') {
-    for (const p of flow.projects.value) for (const x of found.value) if (x.project === p.id) put(p.id, p.name, x)
+    for (const p of flow.projects.value) for (const x of found.value) if (x.project === p.id) put(p.id, say(p, 'name'), x)
     for (const x of found.value) if (!x.project || !flow.projectMap.value.get(x.project) || flow.projectMap.value.get(x.project)!.deleted) put('none', t('flow.noProject'), x)
   } else {
     for (const x of found.value) {

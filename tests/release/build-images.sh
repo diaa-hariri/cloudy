@@ -19,8 +19,13 @@ docker build "${labels[@]}" -f transfer/Dockerfile.media -t "$PREFIX/cloudy-medi
 docker build "${labels[@]}" -f transfer/Dockerfile.office -t "$PREFIX/cloudy-office:$VERSION" transfer
 docker build "${labels[@]}" -t "$PREFIX/cloudy-ml:$VERSION" tools/faces
 docker build "${labels[@]}" -t "$PREFIX/cloudy-scanner:$VERSION" tools/scanner
+docker build "${labels[@]}" -t "$PREFIX/cloudy-translate:$VERSION" tools/translate
 # Distribution security updates on top of each image (cloudy-transfer is FROM scratch: nothing to update).
-for i in server edge media office ml scanner; do
+for i in server edge media office ml scanner translate; do
 	img="$PREFIX/cloudy-$i:$VERSION"; user="$(docker image inspect --format '{{.Config.User}}' "$img")"
 	docker build --pull=false --build-arg "BASE=$img" --build-arg "RUNAS=${user:-root}" -t "$img" -f deploy/images/os-updates/Containerfile deploy/images/os-updates
 done
+# The translation worker is optional and its model is not downloaded here: its own tests, and proof that the image starts.
+python3 -I -m unittest discover -s tests/translate -p 'test_*.py'
+docker run --rm --network none "$PREFIX/cloudy-translate:$VERSION" --version-json
+docker run --rm --network none --entrypoint /app/llama-server "$PREFIX/cloudy-translate:$VERSION" --version

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from cloudy_core.api.router import ApiRequest, ApiResponse, Route
 from cloudy_core.api.schema import BOOLEAN, nullable, obj, result, string
+from cloudy_core.api.translation import translatable
 
 from cloudy_flow import activity, flow
 
@@ -38,67 +39,73 @@ _STR = {"type": "string"}
 _INT = {"type": "integer"}
 PERSON = result({"id": _STR, "name": _STR, "initials": _STR})
 ASSIGNEE = result({"id": _STR, "name": _STR, "initials": _STR, "me": BOOLEAN})
-TASK = result(
-	{
-		"id": _STR,
-		"title": _STR,
-		"note": nullable(_STR),
-		"project": nullable(_STR),
-		"sprint": nullable(_STR),
-		"in_other_sprint": BOOLEAN,
-		"scheduled_on": nullable(_STR),
-		"day_on": nullable(_STR),
-		"priority": _INT,
-		"status": _STR,
-		"open_status": _STR,
-		"messages": _INT,
-		"activity": _INT,
-		"mine": BOOLEAN,
-		"owner": nullable(PERSON),
-		"assignees": {"type": "array", "items": ASSIGNEE},
-		"done_at": nullable(_STR),
-		"created_at": _STR,
-		"updated_at": _STR,
-		"seq": _INT,
-		"deleted": BOOLEAN,
-	}
+TASK = translatable(
+	result(
+		{
+			"id": _STR,
+			"title": _STR,
+			"note": nullable(_STR),
+			"project": nullable(_STR),
+			"sprint": nullable(_STR),
+			"in_other_sprint": BOOLEAN,
+			"scheduled_on": nullable(_STR),
+			"day_on": nullable(_STR),
+			"priority": _INT,
+			"status": _STR,
+			"open_status": _STR,
+			"messages": _INT,
+			"activity": _INT,
+			"mine": BOOLEAN,
+			"owner": nullable(PERSON),
+			"assignees": {"type": "array", "items": ASSIGNEE},
+			"done_at": nullable(_STR),
+			"created_at": _STR,
+			"updated_at": _STR,
+			"seq": _INT,
+			"deleted": BOOLEAN,
+		}
+	)
 )
-PROJECT = result(
-	{
-		"id": _STR,
-		"name": _STR,
-		"color": COLOR,
-		"archived": BOOLEAN,
-		"access": {"type": "string", "enum": ["full", "limited"]},
-		"mine": BOOLEAN,
-		"manage": BOOLEAN,
-		"owner": nullable(PERSON),
-		"members": {"type": "array", "items": ASSIGNEE},
-		"created_at": _STR,
-		"seq": _INT,
-		"deleted": BOOLEAN,
-	}
+PROJECT = translatable(
+	result(
+		{
+			"id": _STR,
+			"name": _STR,
+			"color": COLOR,
+			"archived": BOOLEAN,
+			"access": {"type": "string", "enum": ["full", "limited"]},
+			"mine": BOOLEAN,
+			"manage": BOOLEAN,
+			"owner": nullable(PERSON),
+			"members": {"type": "array", "items": ASSIGNEE},
+			"created_at": _STR,
+			"seq": _INT,
+			"deleted": BOOLEAN,
+		}
+	)
 )
-SPRINT = result(
-	{
-		"id": _STR,
-		"number": _INT,
-		"name": nullable(_STR),
-		"starts_on": _STR,
-		"ends_on": _STR,
-		"time_zone": _STR,
-		"ends_at": _STR,
-		"state": {"type": "string", "enum": ["draft", "active", "ended"]},
-		"person": nullable(PERSON),
-		"by": nullable(PERSON),
-		"manage": BOOLEAN,
-		"closed_at": nullable(_STR),
-		"closed_by": nullable({"type": "string", "enum": ["auto", "manual"]}),
-		"total": nullable(_INT),
-		"done": nullable(_INT),
-		"seq": _INT,
-		"deleted": BOOLEAN,
-	}
+SPRINT = translatable(
+	result(
+		{
+			"id": _STR,
+			"number": _INT,
+			"name": nullable(_STR),
+			"starts_on": _STR,
+			"ends_on": _STR,
+			"time_zone": _STR,
+			"ends_at": _STR,
+			"state": {"type": "string", "enum": ["draft", "active", "ended"]},
+			"person": nullable(PERSON),
+			"by": nullable(PERSON),
+			"manage": BOOLEAN,
+			"closed_at": nullable(_STR),
+			"closed_by": nullable({"type": "string", "enum": ["auto", "manual"]}),
+			"total": nullable(_INT),
+			"done": nullable(_INT),
+			"seq": _INT,
+			"deleted": BOOLEAN,
+		}
+	)
 )
 HOLDING = result(
 	{
@@ -110,7 +117,7 @@ HOLDING = result(
 )
 STATUSES = {
 	"type": "array",
-	"items": result({"id": _STR, "name": nullable(_STR), "color": COLOR}),
+	"items": translatable(result({"id": _STR, "name": nullable(_STR), "color": COLOR})),
 }
 STATUS_LIST = result({"statuses": STATUSES})
 CHANGES = result(
@@ -128,16 +135,18 @@ RESULT = result(
 		"sprint": SPRINT,
 		"tasks": {
 			"type": "array",
-			"items": result(
-				{
-					"id": _STR,
-					"title": _STR,
-					"project_name": nullable(_STR),
-					"project_color": nullable(_STR),
-					"done": BOOLEAN,
-					"done_at": nullable(_STR),
-					"open": BOOLEAN,
-				}
+			"items": translatable(
+				result(
+					{
+						"id": _STR,
+						"title": _STR,
+						"project_name": nullable(_STR),
+						"project_color": nullable(_STR),
+						"done": BOOLEAN,
+						"done_at": nullable(_STR),
+						"open": BOOLEAN,
+					}
+				)
 			),
 		},
 	}
@@ -157,22 +166,24 @@ FILE = result(
 		"preparing": BOOLEAN,
 	}
 )
-ENTRY = result(
-	{
-		"id": _STR,
-		"kind": {
-			"type": "string",
-			"enum": ["message", "status", "done", "reopened", "assigned", "unassigned"],
-		},
-		"author": ASSIGNEE,
-		"text": nullable(_STR),
-		"at": _STR,
-		"seq": _INT,
-		"status": nullable(_STR),
-		"status_name": nullable(_STR),
-		"people": {"type": "array", "items": ASSIGNEE},
-		"attachments": {"type": "array", "items": FILE},
-	}
+ENTRY = translatable(
+	result(
+		{
+			"id": _STR,
+			"kind": {
+				"type": "string",
+				"enum": ["message", "status", "done", "reopened", "assigned", "unassigned"],
+			},
+			"author": ASSIGNEE,
+			"text": nullable(_STR),
+			"at": _STR,
+			"seq": _INT,
+			"status": nullable(_STR),
+			"status_name": nullable(_STR),
+			"people": {"type": "array", "items": ASSIGNEE},
+			"attachments": {"type": "array", "items": FILE},
+		}
+	)
 )
 
 

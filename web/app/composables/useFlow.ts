@@ -47,7 +47,7 @@ function overlay<T extends FlowTask | FlowProject>(kind: Kind, base: Map<string,
   const next = new Map(base)
   for (const w of mine) {
     // An old completed task reopened from its page is not known here until the server answers.
-    if (next.has(w.id) || w.fields.created_at) next.set(w.id, { ...next.get(w.id), ...w.fields } as T)
+    if (next.has(w.id) || w.fields.created_at) next.set(w.id, { ...(next.has(w.id) ? withoutStale(next.get(w.id)!, w.fields) : {}), ...w.fields } as T)
   }
   return next
 }

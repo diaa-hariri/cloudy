@@ -6,6 +6,7 @@ from __future__ import annotations
 from cloudy_core import collab
 from cloudy_core.api.router import ApiRequest, ApiResponse, Route
 from cloudy_core.api.schema import BOOLEAN, nullable, obj, result, string
+from cloudy_core.api.translation import translatable
 
 from cloudy_tempo import tempo
 
@@ -51,46 +52,48 @@ DONE = result(
 		"by": nullable(PERSON),
 	}
 )
-ITEM = result(
-	{
-		"id": _STR,
-		"title": _STR,
-		"notes": nullable(_STR),
-		"amount": nullable({"type": "number"}),
-		"currency": nullable(_STR),
-		"anchor": nullable(_STR),
-		"repeat": nullable(result({"freq": _STR, "interval": _INT, "until": nullable(_STR)})),
-		"occurrence": nullable(_STR),
-		"due": nullable(_STR),
-		"snoozed": BOOLEAN,
-		"days_left": nullable(_INT),
-		"finished": BOOLEAN,
-		"last": nullable(DONE),
-		"remind_days": {"type": "array", "items": _INT},
-		"remind_time": _STR,
-		"time_zone": _STR,
-		"role": {"type": "string", "enum": ["owner", *collab.ROLES]},
-		"owner": nullable(PERSON),
-		"people": {"type": "array", "items": PERSON},
-		"updated_at": _STR,
-		"seq": _INT,
-		"draft": BOOLEAN,
-		"document": nullable(
-			result(
-				{
-					"id": _STR,
-					"available": BOOLEAN,
-					"name": _STR,
-					"content_type": nullable(_STR),
-					"size": _INT,
-					"parent_id": nullable(_STR),
-					"thumb": nullable(_STR),
-					"preview": nullable(_STR),
-				},
-				("id", "available"),
-			)
-		),
-	}
+ITEM = translatable(
+	result(
+		{
+			"id": _STR,
+			"title": _STR,
+			"notes": nullable(_STR),
+			"amount": nullable({"type": "number"}),
+			"currency": nullable(_STR),
+			"anchor": nullable(_STR),
+			"repeat": nullable(result({"freq": _STR, "interval": _INT, "until": nullable(_STR)})),
+			"occurrence": nullable(_STR),
+			"due": nullable(_STR),
+			"snoozed": BOOLEAN,
+			"days_left": nullable(_INT),
+			"finished": BOOLEAN,
+			"last": nullable(DONE),
+			"remind_days": {"type": "array", "items": _INT},
+			"remind_time": _STR,
+			"time_zone": _STR,
+			"role": {"type": "string", "enum": ["owner", *collab.ROLES]},
+			"owner": nullable(PERSON),
+			"people": {"type": "array", "items": PERSON},
+			"updated_at": _STR,
+			"seq": _INT,
+			"draft": BOOLEAN,
+			"document": nullable(
+				result(
+					{
+						"id": _STR,
+						"available": BOOLEAN,
+						"name": _STR,
+						"content_type": nullable(_STR),
+						"size": _INT,
+						"parent_id": nullable(_STR),
+						"thumb": nullable(_STR),
+						"preview": nullable(_STR),
+					},
+					("id", "available"),
+				)
+			),
+		}
+	)
 )
 DETAIL = {**ITEM, "properties": {**ITEM["properties"], "history": {"type": "array", "items": DONE}}}
 

@@ -6,6 +6,7 @@ import type { FlowEntry, FlowFile, FlowTask, Person } from '~/utils/types'
 const props = defineProps<{ task: FlowTask }>()
 const ICONS: Record<string, string> = { status: 'i-lucide-circle-dot', done: 'i-lucide-circle-check', reopened: 'i-lucide-rotate-ccw', assigned: 'i-lucide-user-plus', unassigned: 'i-lucide-user-minus' }
 const { t, locale } = useI18n()
+const { say } = useWords()
 const talk = useFlowActivity()
 const text = useFlowText()
 const moments = useMoments()
@@ -132,7 +133,8 @@ async function remove(e: FlowEntry) {
               <CollabAvatar :person="e.author" size="sm" aria-hidden="true" class="mt-0.5" />
               <div class="min-w-0 flex-1">
                 <p class="flex min-h-6 items-center gap-2 text-[13px]"><bdi class="truncate font-semibold text-(--ui-text-highlighted)">{{ name(e.author) }}</bdi><time :datetime="e.at" class="shrink-0 text-(--ui-text-muted)">{{ when(e.at) }}</time><UButton v-if="e.author.me" size="xs" color="neutral" variant="ghost" icon="i-lucide-trash-2" class="ms-auto opacity-0 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100" :aria-label="$t('flow.talk.delete')" @click="remove(e)" /></p>
-                <p v-if="e.text" class="w-fit max-w-full whitespace-pre-wrap rounded-2xl rounded-ss-md px-3 py-2 text-[14.5px] leading-snug text-(--ui-text-highlighted) [overflow-wrap:anywhere]" :class="e.author.me ? 'bg-(--app-tint)' : 'bg-(--ui-bg-elevated)'" dir="auto">{{ e.text }}</p>
+                <p v-if="e.text" class="w-fit max-w-full whitespace-pre-wrap rounded-2xl rounded-ss-md px-3 py-2 text-[14.5px] leading-snug text-(--ui-text-highlighted) [overflow-wrap:anywhere]" :class="e.author.me ? 'bg-(--app-tint)' : 'bg-(--ui-bg-elevated)'" dir="auto">{{ say(e, 'text') }}</p>
+                <Translation v-if="e.text" app="flow" kind="message" :row="e" field="text" :can-edit="!!e.author.me" class="mt-0.5" />
                 <div v-if="e.attachments.length" class="mt-1.5 flex flex-col gap-1.5"><FlowAttachment v-for="x in e.attachments" :key="x.id" :file="x" @open="viewing = x" /></div>
               </div>
             </li>

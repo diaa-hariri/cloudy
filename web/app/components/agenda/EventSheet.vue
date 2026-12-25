@@ -15,6 +15,7 @@ const props = defineProps<{ event?: AgendaEvent | null; draft?: (AgendaDraft & {
 const emit = defineEmits<{ saved: [AgendaEvent, boolean]; deleted: [AgendaEvent] }>()
 const open = defineModel<boolean>('open', { default: false })
 const { t } = useI18n()
+const { say } = useWords()
 const api = useApi()
 const toast = useToast()
 const errorText = useErrorText()
@@ -43,6 +44,9 @@ const form = reactive({
   people: [] as string[],
   reminders: [60] as number[],
 })
+// Title and notes are read in this person's language and sent back as they were written unless rewritten.
+const titleText = useWording(() => props.event, 'title', toRef(form, 'title'))
+const notesText = useWording(() => props.event, 'notes', toRef(form, 'notes'))
 const orderChoice = ref<'a' | 'b'>('a')
 const altDate = ref<string | null>(null)
 
@@ -66,18 +70,18 @@ watch(open, (v) => {
   const today = isoDay(new Date())
   linked.value = e?.document ?? null
   unlinked.value = false
+  titleText.fill()
+  notesText.fill()
   if (e) {
     // A draft may have no day or time yet.
     const timed = !e.all_day && !!e.start_local
     Object.assign(form, {
-      title: e.title,
       allDay: e.all_day,
       date: e.all_day ? e.start_date || '' : e.start_local?.slice(0, 10) || '',
       endDate: e.all_day ? e.end_date || '' : e.end_local?.slice(0, 10) || '',
       start: timed ? e.start_local.slice(11, 16) : e.draft && !e.all_day ? '' : '09:00',
       end: timed ? e.end_local.slice(11, 16) : e.draft && !e.all_day ? '' : '10:00',
       location: e.location || '',
-      notes: e.notes || '',
       people: e.people.map((p) => p.id),
       reminders: [...e.reminders],
     })
@@ -159,7 +163,7 @@ function checkConflicts() {
 }
 watch(() => [form.date, form.start, form.end, form.allDay, form.people.join()], checkConflicts)
 const conflictText = computed(() =>
-  conflicts.value.map((c) => (c.title ? t('agenda.conflictWith', { title: c.title, time: moments.instant(c.start_at) }) : t('agenda.conflictBusy', { time: moments.instant(c.start_at) }))),
+  conflicts.value.map((c) => (c.title ? t('agenda.conflictWith', { title: say(c, 'title'), time: moments.instant(c.start_at) }) : t('agenda.conflictBusy', { time: moments.instant(c.start_at) }))),
 )
 
 const valid = computed(() => {
@@ -176,9 +180,9 @@ function draftBody() {
   const timed = !form.allDay && form.date && form.start
   return {
     draft: true,
-    title: form.title.trim(),
+    title: titleText.written(),
     location: form.location.trim() || null,
-    notes: form.notes.trim() || null,
+    notes: notesText.written() || null,
     all_day: !timed && !!form.date,
     ...(timed
       ? { start_local: `${form.date}T${form.start}`, ...(form.end && minutesOf(form.end) > minutesOf(form.start) ? { end_local: `${form.date}T${form.end}` } : {}) }
@@ -189,9 +193,9 @@ function draftBody() {
 }
 function body() {
   return {
-    title: form.title.trim(),
+    title: titleText.written(),
     location: form.location.trim() || null,
-    notes: form.notes.trim() || null,
+    notes: notesText.written() || null,
     all_day: form.allDay,
     ...(form.allDay
       ? { start_date: form.date, end_date: form.endDate || form.date }
@@ -241,7 +245,7 @@ const otherZone = computed(() => (zone.value !== deviceZone() ? zone.value : nul
 </script>
 
 <template>
-  <USlideover v-model:open="open" :title="event ? (readOnly ? event.title : event.draft ? $t('scan.draftTitle') : $t('agenda.editTitle')) : $t('agenda.newTitle')" :ui="{ content: 'max-w-md' }">
+  <USlideover v-model:open="open" :title="event ? (readOnly ? say(event, 'title') : event.draft ? $t('scan.draftTitle') : $t('agenda.editTitle')) : $t('agenda.newTitle')" :ui="{ content: 'max-w-md' }">
     <template #body>
       <form id="agenda-event" class="flex flex-col gap-4" @submit.prevent="save">
         <p v-if="fromScan" class="flex gap-2 rounded-2xl bg-(--ui-bg-elevated) p-3 text-sm text-(--ui-text)"><UIcon name="i-lucide-scan-text" class="mt-0.5 size-4 shrink-0 text-(--cloudy-icon)" />{{ scan!.uncertain.length ? $t('scan.checkFields') : $t('scan.fromScan') }}</p>
@@ -260,7 +264,9 @@ const otherZone = computed(() => (zone.value !== deviceZone() ? zone.value : nul
         <p v-if="!event && draft?.ambiguous.includes('date')" class="rounded-2xl bg-(--tint-mem) p-3 text-sm font-medium text-(--fg-mem)">{{ $t('agenda.noDay') }}</p>
 
         <UFormField :label="$t('agenda.fieldTitle')" required :hint="check('title') ? $t('scan.check') : undefined" :ui="{ hint: 'text-(--fg-mem) font-medium' }">
-          <UInput v-model="form.title" class="w-full" :class="check('title') ? 'scan-check' : ''" maxlength="140" :disabled="readOnly" />
+          <p v-if="event && readOnly" class="text-[15px] text-(--ui-text-highlighted)" dir="auto">{{ say(event, 'title') }}</p>
+          <UInput v-else v-model="form.title" :dir="form.title ? 'auto' : undefined" class="w-full" :class="check('title') ? 'scan-check' : ''" maxlength="140" :disabled="readOnly" />
+          <Translation v-if="event" app="agenda" kind="event" :row="event" field="title" :can-edit="!readOnly" :edit="readOnly ? undefined : titleText" class="mt-1" />
         </UFormField>
         <USwitch v-model="form.allDay" :label="$t('agenda.allDay')" :disabled="readOnly" />
         <div class="grid grid-cols-2 gap-3">
@@ -324,7 +330,9 @@ const otherZone = computed(() => (zone.value !== deviceZone() ? zone.value : nul
           </div>
         </fieldset>
         <UFormField :label="$t('agenda.notes')">
-          <UTextarea v-model="form.notes" class="w-full" :rows="3" maxlength="2000" :disabled="readOnly" />
+          <p v-if="event?.notes && readOnly" class="whitespace-pre-wrap text-[15px] text-(--ui-text) [overflow-wrap:anywhere]" dir="auto">{{ say(event, 'notes') }}</p>
+          <UTextarea v-else v-model="form.notes" :dir="form.notes ? 'auto' : undefined" class="w-full" :rows="3" maxlength="2000" :disabled="readOnly" />
+          <Translation v-if="event" app="agenda" kind="event" :row="event" field="notes" :can-edit="!readOnly" :edit="readOnly ? undefined : notesText" class="mt-1" />
         </UFormField>
       </form>
     </template>

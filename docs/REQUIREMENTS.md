@@ -21,6 +21,7 @@ your library size, video share and number of users matter more than anything els
 | **Network scanners** | Integrated scanners (Administration › Scanners) | +1 core while scanning | up to +1.5 GB while scanning | Text recognition of scanned pages runs only during a scan (limit `CLOUDY_SCANNER_OCR_MEMORY`, 2 CPUs); idle otherwise. |
 | **Media-intensive** | Large libraries (100,000+ items), many videos, several users | 4+ cores | 8–16 GB | Raise `CLOUDY_MEDIA_CPUS`/`_MEMORY`, `CLOUDY_WORKER_REPLICAS` and the MariaDB buffer pool (`CLOUDY_DB_BUFFER_POOL`, `CLOUDY_DB_MEMORY`). Video previews are CPU-bound. |
 | **Intelligent features** | Smart search and text recognition (`./cloudy ml enable`) | 4+ cores | +3 GB (12 GB total recommended) | The two workers are limited to 2 GB and 1.5 GB by default. Indexing an existing library takes hours on CPU; new photos are indexed as they arrive. About 1 GB of models. |
+| **Translation** | Tasks, lists, appointments and reminders in each reader's language (`./cloudy translate enable`) | 4+ cores with AVX2 | 8 GB total | Uses about 1.3 GB of its own memory while it works, up to 3 GB with the cached model file; next to nothing when idle. 4 GB of disk. |
 
 Face recognition is not available in this release (no redistributable model; see THIRD-PARTY-NOTICES.md).
 

@@ -120,3 +120,22 @@ func TestDocPagesPublishesThePagesAndReportsTheCount(t *testing.T) {
 		t.Fatalf("not a PDF: %v", err)
 	}
 }
+
+// How a file was written: technical values and coarse marks, never the text of a tag.
+func TestParseLookKeepsNoTagText(t *testing.T) {
+	look, duration := ParseLook([]byte(`{"format":{"duration":"12.5","tags":{"major_brand":"mp42","minor_version":"1","compatible_brands":"isommp41mp42",` +
+		`"creation_time":"2026-01-01T00:00:00Z","title":"Saved from Instagram by Somebody"}},"streams":[` +
+		`{"codec_type":"audio","codec_name":"aac","profile":"LC","sample_rate":"44100","channels":2,"bit_rate":"128000"},` +
+		`{"codec_type":"video","codec_name":"h264","profile":"High","width":720,"height":1280,"avg_frame_rate":"30/1","bit_rate":"5750000","tags":{"handler_name":"Core Media Video"}}]}`))
+	want := Look{Brands: "mp42.1.isommp41mp42", Handler: "Core Media Video", Video: "h264 High", Audio: "aac LC 44100 2", Dated: true,
+		Width: 720, Height: 1280, Rate: 30, VideoBit: 5750000, AudioBit: 128000, Marks: "instagram"}
+	if look == nil || *look != want || duration != 12.5 {
+		t.Fatalf("look: %+v, %v", look, duration)
+	}
+	if look, _ := ParseLook([]byte(`{"streams":[{"codec_type":"audio"}]}`)); look != nil {
+		t.Fatal("no video track")
+	}
+	if got := LookTimes(10); len(got) != lookFrames || got[2] < 9 || got[2] >= 10 || len(LookTimes(1)) != 1 || len(LookTimes(0)) != 1 {
+		t.Fatalf("times: %v", got)
+	}
+}

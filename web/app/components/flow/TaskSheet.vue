@@ -7,22 +7,24 @@ import type { FlowTask, Person } from '~/utils/types'
 const props = defineProps<{ task: FlowTask }>()
 const emit = defineEmits<{ toggle: []; remove: []; close: []; statuses: [] }>()
 const { t } = useI18n()
+const { say } = useWords()
 const flow = useFlow()
 const toast = useToast()
 const text = useFlowText()
 const title = ref('')
+const wording = useWording(() => props.task, 'title', title)
 // What the person is typing is saved when the field is left, the task is closed or another one is opened.
 let editing: FlowTask | null = null
 function commit() {
-  if (!editing) return
+  if (!editing || !wording.touched) return
   const name = title.value.replace(/\s+/g, ' ').trim()
-  if (name && name !== editing.title) flow.patchTask(editing.id, { title: name })
-  editing = { ...editing, title: name || editing.title }
+  if (!name || name === editing.title) return wording.fill(wording.source)
+  wording.sent(name)
+  flow.patchTask(editing.id, { title: name })
 }
 watch(() => props.task, (now, before) => {
   if (before && before.id !== now.id) commit()
-  // Another device's change shows, unless this field is being written in.
-  if (now.id !== before?.id || title.value === (editing?.title ?? '')) title.value = now.title
+  if (now.id !== before?.id) wording.fill()
   editing = now
 }, { immediate: true })
 onBeforeUnmount(commit)
@@ -60,7 +62,7 @@ const dateItems = computed<DropdownMenuItem[][]>(() => [
 const priorityItems = computed<DropdownMenuItem[]>(() => [0, 1, 2].map((p) => choice(t(`flow.priority.${p}`), props.task.priority === p, () => flow.patchTask(props.task.id, { priority: p }))))
 const project = computed(() => flow.projects.value.find((p) => p.id === props.task.project) ?? null)
 const projectItems = computed<DropdownMenuItem[][]>(() => [
-  flow.projects.value.filter((p) => p.access === 'full' && !p.archived).map((p) => choice(p.name, props.task.project === p.id, () => flow.patchTask(props.task.id, { project: p.id }))),
+  flow.projects.value.filter((p) => p.access === 'full' && !p.archived).map((p) => choice(say(p, 'name'), props.task.project === p.id, () => flow.patchTask(props.task.id, { project: p.id }))),
   [choice(t('flow.none'), !project.value, () => flow.patchTask(props.task.id, { project: null }))],
 ])
 // Members of its project choose who does it, among themselves; only the person who wrote it can show it to others.
@@ -95,7 +97,10 @@ const pill = (on: boolean) => ['flow-pill', on ? 'bg-(--ui-primary) text-(--ui-t
 
 <template>
   <div class="flex flex-col gap-4">
-    <UTextarea v-model="title" :rows="1" autoresize :maxrows="6" maxlength="300" class="w-full" variant="none" :aria-label="$t('flow.taskTitle')" :dir="title ? 'auto' : undefined" :ui="{ base: 'px-0 font-title text-xl font-semibold text-(--ui-text-highlighted) focus-visible:ring-2 focus-visible:ring-(--app-accent) rounded-lg' }" @change="commit" @keydown.enter.prevent="($event.target as HTMLElement).blur()" />
+    <div>
+      <UTextarea v-model="title" :rows="1" autoresize :maxrows="6" maxlength="300" class="w-full" variant="none" :aria-label="$t('flow.taskTitle')" :dir="title ? 'auto' : undefined" :ui="{ base: 'px-0 font-title text-xl font-semibold text-(--ui-text-highlighted) focus-visible:ring-2 focus-visible:ring-(--app-accent) rounded-lg' }" @change="commit" @keydown.enter.prevent="($event.target as HTMLElement).blur()" />
+      <Translation app="flow" kind="task" :row="task" field="title" can-edit :edit="wording" />
+    </div>
     <p v-if="!task.mine && task.owner" class="-mt-2 flex items-center gap-2 text-[14px] text-(--ui-text-muted)"><CollabAvatar :person="task.owner" size="xs" aria-hidden="true" /><bdi>{{ $t('flow.from', { name: task.owner.name }) }}</bdi></p>
     <div class="-mt-2 flex flex-wrap items-center gap-2">
       <FlowStatusMenu :task="task" @edit="emit('statuses')" />
@@ -108,7 +113,7 @@ const pill = (on: boolean) => ['flow-pill', on ? 'bg-(--ui-primary) text-(--ui-t
       <FlowPickMenu :label="$t('flow.date')" icon="i-lucide-calendar" :value="task.scheduled_on ? text.day(task.scheduled_on) : $t('flow.noDate')" :items="dateItems" />
       <div v-if="picking" class="px-2.5 pb-2"><UInput ref="dateField" type="date" size="lg" :model-value="task.scheduled_on || ''" class="w-full" :aria-label="$t('flow.otherDate')" @change="(e: Event) => flow.patchTask(task.id, { scheduled_on: (e.target as HTMLInputElement).value || null })" @keydown.enter.prevent="picking = false" /></div>
       <FlowPickMenu :label="$t('flow.priorityLabel')" icon="i-lucide-flag" :value="$t(`flow.priority.${task.priority}`)" :items="priorityItems" />
-      <FlowPickMenu v-if="task.mine || project" :label="$t('flow.project')" icon="i-lucide-layout-grid" :value="project?.name ?? $t('flow.none')" :items="task.mine ? projectItems : undefined" />
+      <FlowPickMenu v-if="task.mine || project" :label="$t('flow.project')" icon="i-lucide-layout-grid" :value="project ? say(project, 'name') : $t('flow.none')" :items="task.mine ? projectItems : undefined" />
       <FlowPickMenu v-if="!resting && (sprintChoices.length || fixed)" :label="$t('flow.sprintLabel')" icon="i-cloudy-track" :value="inSprint ? (fixed ? text.sprintOf(inSprint) : sprintName(inSprint)) : fixed ? $t('flow.inOtherSprint') : $t('flow.none')" :items="fixed ? undefined : sprintItems" />
     </div>
     <div v-if="mayGive && people.length > 1" role="group" aria-labelledby="flow-who" aria-describedby="flow-who-hint">
@@ -129,13 +134,13 @@ const pill = (on: boolean) => ['flow-pill', on ? 'bg-(--ui-primary) text-(--ui-t
     <!-- Notes written before the conversation existed: kept, and still read here. -->
     <div v-if="task.note" role="group" aria-labelledby="flow-note">
       <h3 id="flow-note" class="flow-label mb-1!">{{ $t('flow.note') }}</h3>
-      <p class="max-h-40 overflow-y-auto whitespace-pre-wrap text-[14.5px] text-(--ui-text) [overflow-wrap:anywhere]" dir="auto" tabindex="0">{{ task.note }}</p>
+      <p class="max-h-40 overflow-y-auto whitespace-pre-wrap text-[14.5px] text-(--ui-text) [overflow-wrap:anywhere]" dir="auto" tabindex="0">{{ say(task, 'note') }}</p>
+      <Translation app="flow" kind="task" :row="task" field="note" :can-edit="task.mine" class="mt-1" />
     </div>
 
     <div class="flex gap-2">
       <UButton class="flex-1 justify-center" size="lg" color="neutral" :variant="task.done_at ? 'outline' : 'solid'" :icon="task.done_at ? 'i-lucide-rotate-ccw' : 'i-lucide-check'" @click="commit(); emit('toggle')">{{ task.done_at ? $t('flow.reopen') : $t('flow.markDone') }}</UButton>
       <UButton v-if="task.mine" size="lg" color="error" variant="soft" icon="i-lucide-trash-2" :aria-label="$t('flow.deleteTask')" @click="emit('remove')" />
-      <UButton class="max-xl:hidden" size="lg" color="neutral" variant="ghost" icon="i-lucide-x" :aria-label="$t('common.close')" @click="emit('close')" />
     </div>
     <FlowActivity :task="task" />
   </div>

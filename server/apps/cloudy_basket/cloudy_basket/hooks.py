@@ -35,3 +35,6 @@ scheduler_events = {
 cloudy_app_footprint = ["cloudy_basket.basket.footprint"]
 # Account deletion: the person's lists and items.
 cloudy_account_purge = ["cloudy_basket.basket.purge_account"]
+
+# Translated by Core, at the person's choice (D-216).
+cloudy_translation_sources = ["cloudy_basket.translated.SOURCES"]

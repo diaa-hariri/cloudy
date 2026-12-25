@@ -23,11 +23,12 @@ def after_migrate():
 	from cloudy_core import scanners
 
 	scanners.ensure_tables()
-	from cloudy_core import apps, collab, reminders
+	from cloudy_core import apps, collab, reminders, translation
 
 	apps.ensure_table()
 	collab.ensure_tables()
 	reminders.ensure_table()
+	translation.ensure_table()
 	# Location search: prefix lookups by name, nearest place by latitude band.
 	frappe.db.add_index("Cloudy Place", ["place_name"], index_name="cloudy_place_name")
 	frappe.db.add_index("Cloudy Place", ["ascii_name"], index_name="cloudy_place_ascii")

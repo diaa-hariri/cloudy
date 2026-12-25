@@ -36,3 +36,6 @@ cloudy_account_purge = ["cloudy_agenda.agenda.purge_account"]
 
 # Smart Scan (D-192): appointments already saved from the same document.
 cloudy_scan_duplicates = ["cloudy_agenda.agenda.scan_duplicates"]
+
+# Translated by Core, at the person's choice (D-216).
+cloudy_translation_sources = ["cloudy_agenda.translated.SOURCES"]

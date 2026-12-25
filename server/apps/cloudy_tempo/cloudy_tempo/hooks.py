@@ -37,3 +37,6 @@ cloudy_account_purge = ["cloudy_tempo.tempo.purge_account"]
 
 # Smart Scan (D-192): reminders already saved from the same document.
 cloudy_scan_duplicates = ["cloudy_tempo.tempo.scan_duplicates"]
+
+# Translated by Core, at the person's choice (D-216).
+cloudy_translation_sources = ["cloudy_tempo.translated.SOURCES"]

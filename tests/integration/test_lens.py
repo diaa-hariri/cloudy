@@ -49,6 +49,13 @@ def fixture(name: str) -> bytes:
 		return f.read()
 
 
+def as_whatsapp(data: bytes) -> bytes:
+	"""The same video with the header WhatsApp writes: its brands, no handler name (every offset stays)."""
+	size = int.from_bytes(data[:4], "big")
+	head = (24).to_bytes(4, "big") + b"ftypmp42" + bytes(4) + b"mp42isom"
+	return head + (size - 24).to_bytes(4, "big") + b"free" + bytes(size - 32) + data[size:].replace(b"VideoHandler", bytes(12))
+
+
 def mp4_video(data: bytes) -> dict:
 	"""The video track of an MP4: shown size and whether its matrix is upright (tkhd), its colour transfer
 	(colr nclx: 1 is BT.709, 18 HLG) and whether x264 encoded it (its SEI note)."""
@@ -426,6 +433,56 @@ class TestLibrary(Base):
 
 
 class TestWideColour(Base):
+	def test_avi_from_an_iphone(self):
+		"""iOS calls AVI `video/avi`: backed up like any video, once, and kept byte for byte (server 1.5.0)."""
+		client, address = self.person("avi")
+		data, source = fixture("legacy.avi"), "ios:AVI1.L0.001"
+		first = self.upload(client, "IMG_0042.AVI", "video/avi", data, source=source, taken_hint="2009-05-06T07:08:09Z")
+		v = self.processed(client, first["asset"]["id"])
+		self.assertEqual((v["kind"], v["content_type"], v["size"]), ("video", "video/x-msvideo", len(data)))
+		self.assertEqual(client.raw("GET", v["thumb"]).status_code, 200)
+		self.assertIn(v["id"], [a["id"] for a in client.get("/lens/recent").json()["items"]])
+		# Sent again (the item an older server refused, or an answer that was lost): the same asset.
+		for name in ("video/avi", "video/x-msvideo"):
+			again = client.post(
+				"/lens/uploads",
+				{"filename": "IMG_0042.AVI", "size": len(data), "content_type": name, "source": source, "sha256": hashlib.sha256(data).hexdigest()},
+			).json()
+			self.assertEqual((again["status"], again["asset"]["id"]), ("duplicate", v["id"]), name)
+		late = self.upload(client, "IMG_0042.AVI", "video/avi", data, with_sha=False, source=source)
+		self.assertEqual((late["status"], late["asset"]["id"]), ("duplicate", v["id"]))
+		s.fresh()
+		self.assertEqual(frappe.db.count("Lens Asset", {"owner_user": address}), 1)
+		# The original, with what a client needs to prove it is whole.
+		link = client.post(f"/lens/assets/{v['id']}/download", {}).json()
+		self.assertEqual((link["size"], link["sha256"]), (len(data), hashlib.sha256(data).hexdigest()))
+		got = client.raw("GET", link["url"])
+		self.assertEqual((got.content, got.headers["Content-Type"]), (data, "video/x-msvideo"))
+		half = client.raw("GET", link["url"], headers={"Range": f"bytes={len(data) // 2}-", "If-Match": got.headers["ETag"]})
+		self.assertEqual((half.status_code, half.content), (206, data[len(data) // 2 :]))
+		self.assertEqual(client.raw("GET", link["url"], headers={"Range": "bytes=0-9", "If-Match": '"other"'}).status_code, 412)
+		# Someone else neither sees nor fetches it.
+		other, _ = self.person("avi-other")
+		self.assertEqual(other.post(f"/lens/assets/{v['id']}/download", {}).status_code, 404)
+
+		# A codec nothing here can read: no picture, but the backup is accepted and the file is whole.
+		odd = data
+		for codec in (b"FMP4", b"XVID", b"DIVX", b"DX50", b"mp4v", b"MJPG"):
+			odd = odd.replace(codec, b"ZZZZ")
+		self.assertNotEqual(odd, data)
+		kept = self.upload(client, "old-camera.avi", "video/avi", odd)
+		deadline = time.monotonic() + PROCESS_TIMEOUT
+		while (d := client.get(f"/lens/assets/{kept['asset']['id']}").json())["processing"] in ("pending", "processing"):
+			self.assertLess(time.monotonic(), deadline, d)
+			time.sleep(1)
+		link = client.post(f"/lens/assets/{d['id']}/download", {}).json()
+		self.assertEqual(client.raw("GET", link["url"]).content, odd)
+
+		# The check on types is as strict as before.
+		for name in ("application/x-msdownload", "text/html", "video/avi-x", "application/avi"):
+			r = client.post("/lens/uploads", {"filename": "x.avi", "size": 10, "content_type": name})
+			self.assertEqual((r.status_code, r.json()["code"]), (415, "unsupported_media"), name)
+
 	def test_display_p3_photos_keep_their_colours(self):
 		"""D-181: a Display P3 photo (as iPhones write them) keeps its profile in its preview and thumbnail
 		(WebP ICCP chunk), so browsers show its real colours instead of a washed-out version."""
@@ -2695,10 +2752,84 @@ class TestOrganize(Base):
 		self.assertIn("apple_cam", marks[ids["recorded"]] or "", marks)
 		organize = __import__("cloudy_lens.organize", fromlist=["organize"])
 		organize.set_enabled(address, True)
-		decided, _ = organize.evaluate(address, list(ids.values()))
+		decided, rows = organize.evaluate(address, list(ids.values()))
+		while len(rows) < len(ids) and time.monotonic() < deadline + PROCESS_TIMEOUT * 2:
+			frappe.db.commit()  # what was asked of the workers: a video waits for a look at the file and its text (D-217)
+			time.sleep(2)
+			frappe.db.rollback()
+			decided, rows = organize.evaluate(address, list(ids.values()))
 		self.assertIn(ids["tiktok"], decided.sure["v_tiktok"], decided.why)
 		self.assertIn(ids["recorded"], decided.sure["v_personal"], decided.why)
 		self.assertIn(ids["screen"], decided.sure["screenshot"], decided.why)
+
+	def test_where_videos_come_from_with_the_workers(self):
+		"""The whole way: the media worker looks at the file and three of its frames, the text reader reads them, the
+		video is filed, an administrator's re-evaluation goes through pause and end, and the originals stay the same."""
+		from cloudy_lens import organize, recheck, sources
+
+		client, address = self.person("sources-live")
+		organize.set_enabled(address, True)
+		frappe.db.commit()
+		card, plain = fixture("reel-card.mp4"), fixture("reel-plain.mp4")
+		files = {
+			"card": ("IMG_0101.MP4", card),  # an ordinary iPhone name: only the closing card tells
+			"plain": ("IMG_0102.MP4", plain),
+			"whatsapp": ("IMG_0103.MP4", as_whatsapp(plain)),
+			"both": ("IMG_0104.MP4", as_whatsapp(card)),
+			"tiktok": ("IMG_0105.MP4", fixture("tiktok-mark.mp4")),
+			"named": ("SnapInsta.to_12.mp4", fixture("clip.mp4")),
+		}
+		ids = {k: asset_id(self.upload(client, n, "video/mp4", data)) for k, (n, data) in files.items()}
+
+		def wait(test, seconds, what):
+			deadline = time.monotonic() + seconds
+			while not test():
+				self.assertLess(time.monotonic(), deadline, what)
+				time.sleep(2)
+				frappe.db.rollback()
+
+		def looked():
+			organize.run(address)  # as the queue does after every answer of a worker
+			rows = sources.stored(list(ids.values()))
+			return len(rows) == len(ids) and all(r.look_state == "ready" and r.level for r in rows.values())
+
+		wait(looked, PROCESS_TIMEOUT * 4, "the workers answered")
+		got = {k: client.get(f"/lens/assets/{i}").json()["video_source"] for k, i in ids.items()}
+		places = {k: (v["origin"], v["via"]) for k, v in got.items()}
+		self.assertEqual(places["card"][0], "instagram", got)
+		self.assertEqual(places["plain"][0], None, got)
+		self.assertEqual(places["whatsapp"], (None, "whatsapp"), got)
+		self.assertEqual(places["both"], ("instagram", "whatsapp"), got)
+		self.assertEqual(places["tiktok"][0], "tiktok", got)
+		self.assertEqual(places["named"], ("instagram", "download"), got)
+		self.assertNotIn("synthetic", str(sources.stored([ids["card"]])[ids["card"]]), "text on screen is not kept")
+		reels = self.album_of(address, "v_instagram")
+		self.assertEqual(self.items(reels), {ids["card"], ids["both"], ids["named"]})
+
+		# The person's answer, then an administrator's re-evaluation of everything: the answer stays.
+		r = client.post("/lens/video-sources", {"ids": [ids["plain"]], "source": "instagram"})
+		self.assertEqual((r.status_code, r.json()["sources"][ids["plain"]]["by"]), (200, "person"), r.text)
+		self.assertEqual(client.get("/admin/lens/organizer").status_code, 403)
+		self.assertEqual(client.post("/admin/lens/organizer", {"user": address, "scope": "all"}).status_code, 403)
+		frappe.db.rollback()
+		recheck.start("Administrator", {"user": address, "scope": "all", "kind": "video"})
+		recheck.control("pause")
+		recheck.control("resume")
+		frappe.db.commit()
+
+		def ended():
+			recheck.run()
+			return not recheck.overview(address)["run"]
+
+		wait(ended, PROCESS_TIMEOUT * 2, "the re-evaluation ends")
+		last = recheck.overview(address)["last"]
+		self.assertEqual((last["state"], last["total"], last["done"]), ("done", len(ids), len(ids)))
+		# The WhatsApp copy of the video the person called Instagram may follow it: the same content, another way here.
+		answered = {ids["card"], ids["both"], ids["named"], ids["plain"]}
+		self.assertEqual(self.items(reels) - {ids["whatsapp"]}, answered)
+		for k, (_, data) in files.items():
+			original = client.raw("GET", client.get(f"/lens/assets/{ids[k]}/original").headers["Location"])
+			self.assertEqual(original.content, data, f"{k}: the original is untouched")
 
 	def test_import_ledger_adopts_the_external_classifier(self):
 		import json

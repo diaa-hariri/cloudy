@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from cloudy_core import collab
+from cloudy_core import collab, translation
 from cloudy_core.api.router import ApiRequest, ApiResponse, Route
 from cloudy_core.api.schema import BOOLEAN, nullable, obj, result, string
+from cloudy_core.api.translation import TEXT_VIEW, translatable
 
 from cloudy_basket import basket
 
@@ -19,37 +20,41 @@ ROLE = {"type": "string", "enum": list(collab.ROLES)}
 _STR = {"type": "string"}
 _INT = {"type": "integer"}
 PERSON = result({"id": _STR, "name": _STR, "initials": _STR})
-ITEM = result(
-	{
-		"id": _STR,
-		"name": _STR,
-		"quantity": nullable({"type": "number"}),
-		"unit": nullable(_STR),
-		"note": nullable(_STR),
-		"purchased": BOOLEAN,
-		"purchased_by": nullable(PERSON),
-		"purchased_at": nullable(_STR),
-		"added_by": nullable(PERSON),
-		"created_at": _STR,
-		"updated_at": _STR,
-		"seq": _INT,
-		"deleted": BOOLEAN,
-	},
-	("id", "seq", "deleted"),
+ITEM = translatable(
+	result(
+		{
+			"id": _STR,
+			"name": _STR,
+			"quantity": nullable({"type": "number"}),
+			"unit": nullable(_STR),
+			"note": nullable(_STR),
+			"purchased": BOOLEAN,
+			"purchased_by": nullable(PERSON),
+			"purchased_at": nullable(_STR),
+			"added_by": nullable(PERSON),
+			"created_at": _STR,
+			"updated_at": _STR,
+			"seq": _INT,
+			"deleted": BOOLEAN,
+		},
+		("id", "seq", "deleted"),
+	)
 )
-LIST = result(
-	{
-		"id": _STR,
-		"name": _STR,
-		"role": {"type": "string", "enum": ["owner", *collab.ROLES]},
-		"owner": nullable(PERSON),
-		"members": {"type": "array", "items": PERSON},
-		"remaining": _INT,
-		"purchased": _INT,
-		"shopping": nullable(result({"person": nullable(PERSON), "since": _STR})),
-		"updated_at": _STR,
-		"seq": _INT,
-	}
+LIST = translatable(
+	result(
+		{
+			"id": _STR,
+			"name": _STR,
+			"role": {"type": "string", "enum": ["owner", *collab.ROLES]},
+			"owner": nullable(PERSON),
+			"members": {"type": "array", "items": PERSON},
+			"remaining": _INT,
+			"purchased": _INT,
+			"shopping": nullable(result({"person": nullable(PERSON), "since": _STR})),
+			"updated_at": _STR,
+			"seq": _INT,
+		}
+	)
 )
 DETAIL = result({"list": LIST, "items": {"type": "array", "items": ITEM}, "full": BOOLEAN, "seq": _INT})
 
@@ -106,7 +111,8 @@ def clear_purchased(r: ApiRequest):
 
 
 def get_suggestions(r: ApiRequest):
-	return {"names": basket.suggestions(r.user, r.params["id"])}
+	names = basket.suggestions(r.user, r.params["id"])
+	return {"names": names, "i18n": translation.of_texts(r.user, APP, "item", "name", names)}
 
 
 def get_people(r: ApiRequest):
@@ -258,7 +264,13 @@ ROUTES = (
 		app=APP,
 		summary="Names often used on this list and not on it now",
 		errors=("not_found",),
-		response=result({"names": {"type": "array", "items": _STR}}),
+		response=result(
+			{
+				"names": {"type": "array", "items": _STR},
+				"i18n": {"type": "array", "items": nullable(TEXT_VIEW)},
+			},
+			("names",),
+		),
 	),
 	Route(
 		"GET",

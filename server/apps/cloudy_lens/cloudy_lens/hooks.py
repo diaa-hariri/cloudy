@@ -38,6 +38,7 @@ cloudy_apps = [
 			"smart_albums_v1",
 			"album_pins_v1",
 			"organize_v1",
+			"video_sources_v1",
 			"alternates_v1",
 			"match_v1",
 			"recipients_v1",
@@ -70,6 +71,7 @@ scheduler_events = {
 			"cloudy_lens.faces.resume_reviews",
 		],
 		"*/15 * * * *": ["cloudy_lens.organize.resume", "cloudy_lens.devicesync.resume"],
+		"*/3 * * * *": ["cloudy_lens.recheck.resume"],
 	},
 }
 
@@ -77,3 +79,6 @@ cloudy_share_targets = {"lens_asset": "cloudy_lens.links", "lens_album": "cloudy
 
 # Device evidence changed for items already backed up (devicesync.update_evidence): organisation runs soon.
 cloudy_lens_evidence_changed = ["cloudy_lens.organize.on_evidence_changed"]
+
+# The media worker looked at how a video was written (D-217).
+cloudy_looks_ready = ["cloudy_lens.sources.on_looks"]

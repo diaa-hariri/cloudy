@@ -24,8 +24,10 @@ function rename(s: FlowStatus, e: Event) {
   const field = e.target as HTMLInputElement
   const name = field.value.replace(/\s+/g, ' ').trim()
   const own = FLOW_STATUSES.includes(s.id)
-  if (name === text.status(s.id)) return
-  if (!name && !own) return void (field.value = text.status(s.id))
+  // Read in this language; left as it is, nothing is sent and the name stays as it was given.
+  const before = text.status(s.id)
+  if (name === before) return
+  if (!name && !own) return void (field.value = before)
   run((api) => api.patch<Answer>(`/flow/statuses/${s.id}`, { name: name || null })).then(() => (field.value = text.status(s.id)))
 }
 function move(n: number, by: number) {
@@ -43,6 +45,7 @@ function move(n: number, by: number) {
           <li v-for="(s, n) in list" :key="s.id" class="flex items-center gap-1.5">
             <FlowColorMenu :model-value="s.color" :disabled="busy" :label="$t('flow.statuses.colorOf', { name: text.status(s.id) })" @update:model-value="(c) => run((api) => api.patch<Answer>(`/flow/statuses/${s.id}`, { color: c }))" />
             <UInput :model-value="text.status(s.id)" class="min-w-0 flex-1" maxlength="60" dir="auto" :aria-label="$t('flow.statuses.nameOf', { name: text.status(s.id) })" @change="(e: Event) => rename(s, e)" />
+            <Translation app="flow" kind="status" :row="s" field="name" can-edit icon />
             <UButton color="neutral" variant="ghost" icon="i-lucide-chevron-up" :disabled="busy || !n" :aria-label="$t('flow.statuses.up', { name: text.status(s.id) })" @click="move(n, -1)" />
             <UButton color="neutral" variant="ghost" icon="i-lucide-chevron-down" :disabled="busy || n === list.length - 1" :aria-label="$t('flow.statuses.down', { name: text.status(s.id) })" @click="move(n, 1)" />
             <UButton color="neutral" variant="ghost" icon="i-lucide-trash-2" :disabled="busy || s.id === 'todo' || s.id === 'done'" :aria-label="$t('flow.statuses.remove', { name: text.status(s.id) })" @click="run((api) => api.del<Answer>(`/flow/statuses/${s.id}`))" />

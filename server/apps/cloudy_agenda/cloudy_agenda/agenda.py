@@ -33,7 +33,7 @@ import datetime as dt
 import uuid
 
 import frappe
-from cloudy_core import collab, reminders
+from cloudy_core import collab, reminders, translation
 from cloudy_core.api.router import ApiError
 from cloudy_core.apps import when_enabled
 from cloudy_core.collab import utc_iso, utcnow
@@ -127,7 +127,9 @@ def set_admin_view(actor: str, enabled: bool) -> dict:
 		)
 		from cloudy_core import audit
 
-		audit.record("agenda.admin_view_changed", actor=actor, subject="agenda", enabled=enabled, previous=before)
+		audit.record(
+			"agenda.admin_view_changed", actor=actor, subject="agenda", enabled=enabled, previous=before
+		)
 	return admin_view_setting()
 
 
@@ -295,7 +297,7 @@ def _views(rows: list[dict], user: str) -> list[dict]:
 		if role is None:  # only through the administrators' view (D-201)
 			role, r = "viewer", {**r, "_observed": True}
 		out.append(view(r, role, people, shared[r["id"]], docs.get(r.get("document"))))
-	return out
+	return translation.attach(APP, "event", out)
 
 
 def _visible(
@@ -322,9 +324,7 @@ def between(user: str, start: dt.datetime, end: dt.datetime) -> list[dict]:
 	if end <= start or (end - start).days > 62:
 		raise ApiError(400, "validation_error", "A range of at most 62 days", field="to")
 	return _views(
-		_visible(
-			user, "draft = 0 and start_at < %s and end_at > %s", (end, start), everyone=observer(user)
-		),
+		_visible(user, "draft = 0 and start_at < %s and end_at > %s", (end, start), everyone=observer(user)),
 		user,
 	)
 
@@ -493,7 +493,7 @@ def conflicts(
 				found[r["id"]] = r
 	# Only what the asking person may see is described.
 	visible = {r["id"] for r in _visible(user, "1 = 1", ())} if found else set()
-	return [
+	views = [
 		{
 			"id": r["id"],
 			"title": r["title"] if r["id"] in visible else None,
@@ -502,6 +502,7 @@ def conflicts(
 		}
 		for r in found.values()
 	]
+	return translation.attach(APP, "event", views)
 
 
 # --- writing ---------------------------------------------------------------------------------------------
@@ -654,6 +655,7 @@ def create(user: str, data: dict) -> dict:
 	if not draft:
 		_sync_people(event_id, user, people, user, title, utc_iso(row["start_at"]))
 	_schedule(row)
+	translation.refresh(APP, "event", [event_id])
 	_announce(row)
 	found = (
 		conflicts(user, row["start_at"], row["end_at"], [u for u, _r in people], event_id)
@@ -732,6 +734,7 @@ def update(user: str, event_id: str, data: dict) -> dict:
 	if people is not None and not draft:
 		_sync_people(event_id, row["owner_user"], people, user, row["title"], utc_iso(row["start_at"]))
 	_schedule(row)
+	translation.refresh(APP, "event", [event_id])
 	_announce(row, before)
 	found = (
 		conflicts(
@@ -791,7 +794,7 @@ def reminder_due(r) -> tuple | None:
 	if not collab.role_of(APP, row["id"], row["owner_user"], r.user):
 		return None
 	params = {
-		"title": row["title"],
+		"title": translation.said(r.user, APP, "event", row["id"], "title", row["title"]),
 		"start": utc_iso(row["start_at"]),
 		"zone": row["time_zone"],
 		"all_day": bool(row["all_day"]),
@@ -826,3 +829,4 @@ def purge_account(user: str) -> None:
 		reminders.clear(APP, event_id)
 	frappe.db.sql(f"delete from `{EVENTS}` where owner_user = %s", user)
 	frappe.db.sql(f"update `{EVENTS}` set updated_by = null where updated_by = %s", user)
+	translation.prune(APP)

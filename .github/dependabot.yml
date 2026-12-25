@@ -8,6 +8,7 @@ updates:
   - { package-ecosystem: docker, directory: /transfer, schedule: { interval: weekly } }
   - { package-ecosystem: docker, directory: /tools/faces, schedule: { interval: weekly } }
   - { package-ecosystem: docker, directory: /tools/scanner, schedule: { interval: weekly } }
+  - { package-ecosystem: docker, directory: /tools/translate, schedule: { interval: weekly } }
   - { package-ecosystem: docker, directory: /deploy/images/server, schedule: { interval: weekly } }
   - { package-ecosystem: docker, directory: /deploy/images/edge, schedule: { interval: weekly } }
   - { package-ecosystem: docker-compose, directory: /deploy/package, schedule: { interval: weekly } }

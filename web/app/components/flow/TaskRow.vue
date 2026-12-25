@@ -7,6 +7,7 @@ const props = defineProps<{ task: FlowTask; selected?: boolean; hideProject?: bo
 const emit = defineEmits<{ toggle: []; open: []; day: [] }>()
 const { projectMap, sprints, today, rests } = useFlow()
 const text = useFlowText()
+const { say } = useWords()
 const project = computed(() => {
   const p = props.task.project ? projectMap.value.get(props.task.project) : null
   return p && !p.deleted ? p : null
@@ -23,15 +24,15 @@ function toggle() {
 
 <template>
   <li class="flow-row flex items-start gap-1 rounded-2xl pe-2" :class="selected ? 'bg-(--app-tint)' : 'hover:bg-(--ui-bg-elevated)/60'">
-    <button type="button" class="flex size-12 shrink-0 items-center justify-center rounded-full" :aria-label="task.done_at ? $t('flow.reopenOf', { title: task.title }) : $t('flow.doneOf', { title: task.title })" @click="toggle">
+    <button type="button" class="flex size-12 shrink-0 items-center justify-center rounded-full" :aria-label="task.done_at ? $t('flow.reopenOf', { title: say(task, 'title') }) : $t('flow.doneOf', { title: say(task, 'title') })" @click="toggle">
       <span v-if="task.done_at" class="flex size-[22px] items-center justify-center rounded-full bg-(--cloudy-flow-work) text-(--ui-bg)" :class="ticked ? 'mi-cb' : ''"><UIcon name="i-lucide-check" class="size-3.5" /></span>
       <span v-else class="size-[22px] rounded-full border-2 border-(--ui-text-dimmed)" />
     </button>
     <button type="button" class="flex min-h-14 min-w-0 flex-1 flex-col justify-center py-2.5 text-start" @click="emit('open')">
-      <span class="text-[15.5px] font-medium leading-snug [overflow-wrap:anywhere]" :class="task.done_at ? 'text-(--ui-text-muted) line-through' : 'text-(--ui-text-highlighted)'"><bdi>{{ task.title }}</bdi></span>
+      <span class="text-[15.5px] font-medium leading-snug [overflow-wrap:anywhere]" :class="task.done_at ? 'text-(--ui-text-muted) line-through' : 'text-(--ui-text-highlighted)'"><bdi>{{ say(task, 'title') }}</bdi></span>
       <span class="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[13px] text-(--ui-text-muted) empty:hidden">
         <span v-if="task.owner" class="truncate font-medium text-(--ui-text)"><bdi>{{ $t('flow.from', { name: task.owner.name.split(' ')[0] }) }}</bdi></span>
-        <span v-if="project && !hideProject" class="inline-flex min-w-0 items-center gap-1.5"><span class="size-2 shrink-0 rounded-[3px]" :style="{ background: flowColor(project.color) }" aria-hidden="true" /><span class="truncate"><bdi>{{ project.name }}</bdi></span></span>
+        <span v-if="project && !hideProject" class="inline-flex min-w-0 items-center gap-1.5"><span class="size-2 shrink-0 rounded-[3px]" :style="{ background: flowColor(project.color) }" aria-hidden="true" /><span class="truncate"><bdi>{{ say(project, 'name') }}</bdi></span></span>
         <span v-if="task.scheduled_on" :class="late ? 'font-medium text-(--fg-err)' : task.scheduled_on === today && !task.done_at ? 'font-medium text-(--app-on-tint)' : ''">{{ text.day(task.scheduled_on) }}</span>
         <span v-if="task.priority" class="inline-flex items-center gap-1 font-semibold" :class="task.priority === 2 ? 'text-(--fg-err)' : 'text-(--cloudy-flow-sun-text)'"><UIcon name="i-lucide-flag" class="size-3.5" />{{ $t(`flow.priority.${task.priority}`) }}</span>
         <span v-if="task.status !== 'todo'" class="inline-flex min-w-0 items-center gap-1.5 font-medium text-(--ui-text)"><FlowStatusDot :id="task.status" /><bdi class="truncate">{{ text.status(task.status) }}</bdi></span>
@@ -42,7 +43,7 @@ function toggle() {
       </span>
     </button>
     <FlowPeople v-if="task.assignees.length" :people="task.assignees" class="h-14" />
-    <button v-if="!task.deleted && !rests(task)" type="button" class="flex size-12 shrink-0 items-center justify-center self-start mt-1 rounded-full" :class="isIn ? 'text-(--cloudy-flow-sun) hover:bg-(--cloudy-flow-sun-tint)' : 'text-(--ui-text-dimmed) hover:bg-(--ui-bg-elevated)'" :aria-label="$t('flow.dayOf', { title: task.title })" :aria-pressed="isIn" @click="emit('day')"><UIcon name="i-lucide-sun" class="size-5" /></button>
+    <button v-if="!task.deleted && !rests(task)" type="button" class="flex size-12 shrink-0 items-center justify-center self-start mt-1 rounded-full" :class="isIn ? 'text-(--cloudy-flow-sun) hover:bg-(--cloudy-flow-sun-tint)' : 'text-(--ui-text-dimmed) hover:bg-(--ui-bg-elevated)'" :aria-label="$t('flow.dayOf', { title: say(task, 'title') })" :aria-pressed="isIn" @click="emit('day')"><UIcon name="i-lucide-sun" class="size-5" /></button>
   </li>
 </template>
 

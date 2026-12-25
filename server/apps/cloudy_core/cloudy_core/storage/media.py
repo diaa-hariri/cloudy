@@ -135,7 +135,7 @@ def _claim(limit: int, lane: str, allowed: set[str], heartbeat: bool = False) ->
 		if not jobs and allowed & {"doctext", "docpages"}:  # PDFs read for apps (D-182, D-194)
 			from cloudy_core.storage import doctext
 
-			jobs = doctext.claim(now, allowed)
+			jobs = doctext.claim(now, allowed & {"doctext", "docpages"})
 		return jobs
 	if "derive" not in allowed:
 		return _claim_idle(now, allowed) if lane == "derive" else []
@@ -199,6 +199,10 @@ def _claim_idle(now, allowed: set[str]) -> list[dict]:
 		jobs = _claim_motion(now)
 	if not jobs and "meta" in allowed:
 		jobs = _claim_meta(now)
+	if not jobs and "looks" in allowed:  # where videos come from (D-217)
+		from cloudy_core.storage import doctext
+
+		jobs = doctext.claim(now, {"looks"})
 	if not jobs and "recolour" in allowed:  # last: a one-off refresh of older previews (D-181)
 		jobs = _claim_recolour(now)
 	return jobs
@@ -759,7 +763,7 @@ def release(job: str, task: str, worker: str = "", lane: str = "") -> None:
 	"""A worker gave a job back unprocessed (it does not implement the task or its contract): the job
 	waits for a compatible worker, and the attempt it was charged is returned. Nothing was written."""
 	workers.refused("media", worker, lane, task)
-	if task == "doctext":
+	if task in ("doctext", "docpages", "looks"):
 		from cloudy_core.storage import doctext
 
 		doctext.release(job)
@@ -783,7 +787,7 @@ def release(job: str, task: str, worker: str = "", lane: str = "") -> None:
 
 
 def failed(job: str, error: str, permanent: bool, task: str = "derive") -> None:
-	if task == "doctext":
+	if task in ("doctext", "docpages", "looks"):
 		from cloudy_core.storage import doctext
 
 		doctext.failed(job, permanent)

@@ -676,6 +676,7 @@ const strip = computed(() => {
               </dd>
             </div>
           </div>
+          <LensVideoSource v-if="detail && mine && current.kind === 'video' && view !== 'trash' && view !== 'locked'" :asset="current.id" :source="detail.video_source ?? null" />
           <div v-if="camera" class="flex gap-3">
             <UIcon name="i-lucide-camera" class="mt-0.5 size-4 shrink-0 text-(--ui-text-muted)" />
             <div>

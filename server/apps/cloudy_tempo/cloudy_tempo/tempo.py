@@ -25,7 +25,7 @@ import uuid
 from decimal import Decimal
 
 import frappe
-from cloudy_core import collab, reminders
+from cloudy_core import collab, reminders, translation
 from cloudy_core.api.router import ApiError
 from cloudy_core.apps import when_enabled
 from cloudy_core.collab import utc_iso, utcnow
@@ -336,7 +336,7 @@ def _views(rows: list[dict], user: str) -> list[dict]:
 				docs.get(r.get("document")),
 			)
 		)
-	return out
+	return translation.attach(APP, "item", out)
 
 
 def items_for(user: str, drafts: bool = False) -> dict:
@@ -426,6 +426,7 @@ def _touch(item_id: str, user: str, **sets) -> dict:
 	)
 	row = _row(item_id)
 	_schedule(row)
+	translation.refresh(APP, "item", [item_id])
 	_announce(row)
 	return row
 
@@ -481,6 +482,7 @@ def create(user: str, data: dict) -> dict:
 	)
 	row = _row(item_id)
 	_schedule(row)
+	translation.refresh(APP, "item", [item_id])
 	_announce(row)
 	return get(item_id, user)
 
@@ -655,7 +657,11 @@ def reminder_due(r) -> tuple | None:
 		return None  # completed, snoozed or rescheduled since
 	if not collab.role_of(APP, row["id"], row["owner_user"], r.user):
 		return None
-	params = {"title": row["title"], "due": due.isoformat(), "days": (due - today_in(row["time_zone"])).days}
+	params = {
+		"title": translation.said(r.user, APP, "item", row["id"], "title", row["title"]),
+		"due": due.isoformat(),
+		"days": (due - today_in(row["time_zone"])).days,
+	}
 	if row["amount"] is not None:
 		params.update(amount=str(row["amount"]), currency=row["currency"] or "")
 	return "tempo.item.reminder", params, f"/tempo?item={row['id']}"
@@ -711,3 +717,4 @@ def purge_account(user: str) -> None:
 	frappe.db.sql(f"delete from `{ITEMS}` where owner_user = %s", user)
 	frappe.db.sql(f"update `{ITEMS}` set updated_by = null where updated_by = %s", user)
 	frappe.db.sql(f"update `{OCCURRENCES}` set completed_by = null where completed_by = %s", user)
+	translation.prune(APP)

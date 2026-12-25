@@ -39,6 +39,12 @@ The update:
    database keeps running), installs new apps, runs the database migrations, starts everything and waits until
    Cloudy answers.
 
+## Updating from 1.4.0 to 1.5.0
+
+The commands above with `v=1.5.0`. One table is added and nothing changes in `.env`. Nobody notices a difference until you
+turn translation on: `sudo ./cloudy translate enable` ([CONFIGURATION.md](CONFIGURATION.md#translation)). A video that was
+refused before is sent again with "Retry" in the app's backup screen.
+
 ## Updating from 1.3.2 to 1.4.0
 
 The commands above with `v=1.4.0`. The update installs the new Flow app and creates its tables; no existing table changes

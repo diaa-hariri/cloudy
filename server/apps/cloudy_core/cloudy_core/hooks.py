@@ -24,6 +24,7 @@ cloudy_api_routes = [
 	"cloudy_core.api.oauth.ROUTES",
 	"cloudy_core.api.notifications.ROUTES",
 	"cloudy_core.api.scan.ROUTES",
+	"cloudy_core.api.translation.ROUTES",
 ]
 
 # Server-side boundary between Cloudy and generic Frappe (see cloudy_core.guard).
@@ -38,7 +39,12 @@ after_migrate = ["cloudy_core.install.after_migrate"]
 scheduler_events = {
 	"hourly": ["cloudy_core.maintenance.purge_expired_links", "cloudy_core.account_deletion.purge_due"],
 	"cron": {
-		"*/5 * * * *": ["cloudy_core.storage.engine.expire_uploads", "cloudy_core.docintel.service.expire"],
+		"*/5 * * * *": [
+			"cloudy_core.storage.engine.expire_uploads",
+			"cloudy_core.docintel.service.expire",
+			# Texts not translated yet, a few at a time (D-216).
+			"cloudy_core.translation.sweep",
+		],
 		# Agenda and Tempo reminders (D-190): due rows of apps that are on, deduplicated by key.
 		"* * * * *": ["cloudy_core.reminders.run"],
 	},

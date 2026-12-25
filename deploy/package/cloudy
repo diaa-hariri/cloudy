@@ -11,6 +11,7 @@
 #   update PACKAGE.tar.gz      update to a downloaded release package (backup first, then migrations)
 #   update --check             is a newer release published? (read-only; nothing is installed)
 #   ml enable | disable        optional smart search and text recognition (downloads verified models)
+#   translate enable | disable optional translation of tasks, lists, appointments and reminders (3.4 GB model)
 #   apns set KEY_FILE KEY_ID TEAM_ID [production|development] | apns off | apns status
 #                              optional push notifications to the iPhone app (needs the app publisher's key)
 #   places                     offline place names for Lens (GeoNames, CC BY 4.0)
@@ -28,7 +29,7 @@ cd "$HERE"
 REPO=diaa-hariri/cloudy
 SITE=cloudy.localhost
 STORAGE_AREAS=(staging objects derived tmp quarantine)
-APP_SERVICES=(web realtime worker scheduler transfer media office scanner scanner-ocr clip ocr edge caddy db-backup)
+APP_SERVICES=(web realtime worker scheduler transfer media office scanner scanner-ocr clip ocr translate edge caddy db-backup)
 SPOOL_VOLUME=cloudy_scanner-spool   # shared by the scanner services (external in compose.yaml)
 
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
@@ -146,6 +147,7 @@ configure() {
 		*) die "CLOUDY_HTTPS must be caddy, proxy or none" ;;
 	esac
 	[ "$(env_get CLOUDY_ML)" = 1 ] && profiles="${profiles:+$profiles,}ml"
+	[ "$(env_get CLOUDY_TRANSLATE)" = 1 ] && profiles="${profiles:+$profiles,}translate"
 	env_set CLOUDY_DOMAIN "$domain"
 	env_set COMPOSE_PROFILES "$profiles"
 }
@@ -550,7 +552,7 @@ cmd_post_update() {
 	init_volumes
 	init_secrets
 	say "stopping the application (the database keeps running)"
-	compose stop web realtime worker scheduler transfer media office scanner scanner-ocr clip ocr edge db-backup 2>/dev/null || true
+	compose stop web realtime worker scheduler transfer media office scanner scanner-ocr clip ocr translate edge db-backup 2>/dev/null || true
 	run_setup
 	compose up -d --no-build --remove-orphans
 	wait_ready 600
@@ -608,7 +610,40 @@ cmd_ml() {
 configure_profiles() {
 	local p=""; [ "$(env_get CLOUDY_HTTPS)" = caddy ] && p=https
 	[ "$(env_get CLOUDY_ML)" = 1 ] && p="${p:+$p,}ml"
+	[ "$(env_get CLOUDY_TRANSLATE)" = 1 ] && p="${p:+$p,}translate"
 	env_set COMPOSE_PROFILES "$p"
+}
+# Translation in Flow, Basket, Agenda and Tempo: everything stays on this server. Turning it on for people is a choice of
+# the administrator (Administration › Translation); `enable` turns it on for everyone.
+cmd_translate() {
+	need_root translate
+	load_env
+	case "${1:-}" in
+		enable)
+			local lock="$HERE/lib/models.lock" repo rev model file dir="$DATA_DIR/models/translate"
+			repo="$(sed -n 's/^TRANSLATE_MODEL_REPO=//p' "$lock")"; rev="$(sed -n 's/^TRANSLATE_MODEL_REV=//p' "$lock")"
+			model="$(sed -n 's/^TRANSLATE_MODEL="\(.*\)"$/\1/p' "$lock")"; file="${model% *}"
+			[ -n "$repo" ] && [ -n "$rev" ] && [ -n "$file" ] || die "could not read $lock"
+			[ "$(awk '/MemTotal/ { print int($2 / 1024) }' /proc/meminfo)" -ge 7000 ] || die "translation needs a server with 8 GB of memory"
+			if [ ! -f "$dir/$file" ] && [ "$(df -B1G --output=avail "$DATA_DIR" | tail -1)" -lt 8 ]; then die "less than 8 GB free in $DATA_DIR"; fi
+			[ "${CLOUDY_SKIP_PULL:-0}" = 1 ] || compose --profile translate pull --quiet translate
+			say "downloading and verifying the translation model (3.4 GB)"
+			fetch_verified "https://huggingface.co/$repo/resolve/$rev/$file" "$dir/$file" "${model#* }"
+			chmod -R a+rX "$DATA_DIR/models"
+			env_set CLOUDY_TRANSLATE 1; configure_profiles
+			compose up -d --no-build translate
+			translate_settings True
+			say "translation enabled; texts written before are translated in the background" ;;
+		disable)
+			translate_settings False
+			compose stop translate || true
+			env_set CLOUDY_TRANSLATE 0; configure_profiles
+			say "disabled: everyone reads the originals (model kept in $DATA_DIR/models/translate)" ;;
+		*) die "usage: translate enable | disable" ;;
+	esac
+}
+translate_settings() {
+	compose exec -T web bench --site "$SITE" execute cloudy_core.translation.save_settings --kwargs "{'changes': {'enabled': $1}}" >/dev/null
 }
 ml_settings() {
 	local m; for m in clip ocr; do
@@ -697,6 +732,7 @@ case "${1:-}" in
 	update) shift; cmd_update "$@" ;;
 	_post-update) shift; cmd_post_update "$@" ;;
 	ml) shift; cmd_ml "$@" ;;
+	translate) shift; cmd_translate "$@" ;;
 	apns) shift; cmd_apns "$@" ;;
 	places) cmd_places ;;
 	doctor) cmd_doctor ;;

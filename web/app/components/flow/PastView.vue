@@ -5,6 +5,7 @@ import type { FlowTask } from '~/utils/types'
 const props = defineProps<{ state: 'done' | 'deleted' }>()
 const emit = defineEmits<{ open: [FlowTask]; toggle: [FlowTask]; day: [FlowTask] }>()
 const { t } = useI18n()
+const { say } = useWords()
 const api = useApi()
 const toast = useToast()
 const errorText = useErrorText()
@@ -68,8 +69,8 @@ function act(row: FlowTask) {
       <FlowList v-if="state === 'done'" :tasks="list" :label="text.day(day)" @toggle="act" @open="(x) => emit('open', x)" @day="(x) => emit('day', x)" />
       <ul v-else class="rounded-[22px] border border-(--ui-border) bg-(--ui-bg) p-1.5" :aria-label="text.day(day)">
         <li v-for="r in list" :key="r.id" class="flex min-h-14 items-center gap-3 px-3">
-          <span class="min-w-0 flex-1 text-[15.5px] text-(--ui-text) [overflow-wrap:anywhere]"><bdi>{{ r.title }}</bdi></span>
-          <UButton color="neutral" variant="outline" size="sm" icon="i-lucide-rotate-ccw" :aria-label="$t('flow.restoreOf', { title: r.title })" @click="act(r)">{{ $t('flow.restore') }}</UButton>
+          <span class="min-w-0 flex-1 text-[15.5px] text-(--ui-text) [overflow-wrap:anywhere]"><bdi>{{ say(r, 'title') }}</bdi></span>
+          <UButton color="neutral" variant="outline" size="sm" icon="i-lucide-rotate-ccw" :aria-label="$t('flow.restoreOf', { title: say(r, 'title') })" @click="act(r)">{{ $t('flow.restore') }}</UButton>
         </li>
       </ul>
     </section>
