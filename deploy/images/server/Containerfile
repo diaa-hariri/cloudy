@@ -36,7 +36,7 @@ RUN env/bin/pip install --no-cache-dir -e apps/cloudy_core -e apps/cloudy_lens -
 	&& find apps -mindepth 2 -maxdepth 2 -name .git -type d -prune -exec rm -rf {} + \
 	&& rm -rf /home/frappe/.cache apps/frappe/node_modules/.cache
 
-FROM frappe/base:v16.63.1@sha256:713b8ff6afb14896e7f6d3da50c4ca0045f1b4cc1046ac98fc4e76a810bf9b6c
+FROM frappe/base:v16.67.1@sha256:261f353ab50cbe3323ddff30142ec248aa20a8c561a7a87585388032e3a9feea
 ARG CLOUDY_VERSION=0.0.0-dev
 ARG CLOUDY_SOURCE_COMMIT=unknown
 LABEL org.opencontainers.image.title="Cloudy Server" \
