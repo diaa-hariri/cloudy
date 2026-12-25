@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the seven Cloudy images from the source tree in the current directory (a git checkout); nothing is pushed.
+# Builds the eight Cloudy images (seven before 1.5.0) from the source tree in the current directory (a git checkout); nothing is pushed.
 #
 #   tests/release/build-images.sh VERSION PREFIX      -> PREFIX/cloudy-<name>:VERSION
 #
@@ -19,12 +19,17 @@ docker build "${labels[@]}" -f transfer/Dockerfile.media -t "$PREFIX/cloudy-medi
 docker build "${labels[@]}" -f transfer/Dockerfile.office -t "$PREFIX/cloudy-office:$VERSION" transfer
 docker build "${labels[@]}" -t "$PREFIX/cloudy-ml:$VERSION" tools/faces
 docker build "${labels[@]}" -t "$PREFIX/cloudy-scanner:$VERSION" tools/scanner
-docker build "${labels[@]}" -t "$PREFIX/cloudy-translate:$VERSION" tools/translate
+names=(server edge media office ml scanner)
+if [ -d tools/translate ]; then  # since 1.5.0
+	docker build "${labels[@]}" -t "$PREFIX/cloudy-translate:$VERSION" tools/translate
+	names+=(translate)
+fi
 # Distribution security updates on top of each image (cloudy-transfer is FROM scratch: nothing to update).
-for i in server edge media office ml scanner translate; do
+for i in "${names[@]}"; do
 	img="$PREFIX/cloudy-$i:$VERSION"; user="$(docker image inspect --format '{{.Config.User}}' "$img")"
 	docker build --pull=false --build-arg "BASE=$img" --build-arg "RUNAS=${user:-root}" -t "$img" -f deploy/images/os-updates/Containerfile deploy/images/os-updates
 done
+[ -d tools/translate ] || exit 0
 # The translation worker is optional and its model is not downloaded here: its own tests, and proof that the image starts.
 python3 -I -m unittest discover -s tests/translate -p 'test_*.py'
 docker run --rm --network none "$PREFIX/cloudy-translate:$VERSION" --version-json
