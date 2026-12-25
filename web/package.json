@@ -22,7 +22,7 @@
     "@protomaps/basemaps": "5.7.2",
     "@vueuse/core": "14.4.0",
     "justified-layout": "4.1.0",
-    "maplibre-gl": "6.21.0",
+    "maplibre-gl": "6.23.1",
     "nuxt": "4.7.1",
     "pdfjs-dist": "6.5.438",
     "pmtiles": "4.5.0",
