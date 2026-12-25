@@ -7,7 +7,7 @@
 # Pattern of frappe_docker's layered image: build on frappe/build, run on the smaller frappe/base of the
 # same Frappe version (same Python and Node installation paths, so the virtual environment stays valid).
 
-FROM frappe/build:v16.63.1@sha256:88dcc3e95b2a0df11ba10ba7462439b68a56e0ae4b1302eb4d59e4ae372ebe34 AS build
+FROM frappe/build:v16.67.1@sha256:c70e0185a8072219d34ed3e8f9161fcd296ab8e52d9dee0cd518e03ebb62ae08 AS build
 ARG FRAPPE_VERSION=v16.63.1
 USER frappe
 WORKDIR /home/frappe
