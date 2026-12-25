@@ -8,7 +8,7 @@ export function useSpace() {
     if (p === '/lens' || p.startsWith('/lens/')) return 'lens'
     if (p === '/drive' || p.startsWith('/drive/')) return 'drive'
     if (p === '/admin' || p.startsWith('/admin/')) return 'admin'
-    for (const id of ['basket', 'agenda', 'tempo'] as const) if (p === '/' + id || p.startsWith(`/${id}/`)) return id
+    for (const id of ['basket', 'agenda', 'tempo', 'flow'] as const) if (p === '/' + id || p.startsWith(`/${id}/`)) return id
     return 'home'
   })
 }

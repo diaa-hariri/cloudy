@@ -7,9 +7,9 @@
 set -euo pipefail
 
 SITE=cloudy.localhost
-# Order matters: Core first (the others require it). An installation from before 1.1.0 gets the new apps
-# installed here, before the migrations.
-APPS=(cloudy_core cloudy_lens cloudy_drive cloudy_basket cloudy_agenda cloudy_tempo)
+# Order matters: Core first (the others require it). An installation from before 1.1.0 or 1.4.0 gets the new
+# apps installed here, before the migrations.
+APPS=(cloudy_core cloudy_lens cloudy_drive cloudy_basket cloudy_agenda cloudy_tempo cloudy_flow)
 STATE=sites/.cloudy
 : "${CLOUDY_PUBLIC_URL:?CLOUDY_PUBLIC_URL is not set}"
 : "${CLOUDY_BACKEND_SCOPE:?CLOUDY_BACKEND_SCOPE is not set}"

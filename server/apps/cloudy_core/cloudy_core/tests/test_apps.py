@@ -96,11 +96,12 @@ class TestAppAccessFromUsers(AppStateCase):
 		return frappe.db.get_value("Cloudy Account", {"user": user}, "name")
 
 	def test_grant_and_revoke_each_app_keeping_lens_and_drive(self):
-		for a in ("basket", "agenda", "tempo"):
+		for a in ("basket", "agenda", "tempo", "flow"):
 			apps.set_enabled(self.admin, a, True)
 		before = call("GET", "session", as_user=self.member)[1]["apps"]
 		self.assertEqual(
-			before, {"lens": True, "drive": True, "basket": False, "agenda": False, "tempo": False}
+			before,
+			{"lens": True, "drive": True, "basket": False, "agenda": False, "tempo": False, "flow": False},
 		)
 		account = self._account(self.member)
 		status, body = call(
@@ -108,7 +109,8 @@ class TestAppAccessFromUsers(AppStateCase):
 		)
 		self.assertEqual(status, 200, body)
 		self.assertEqual(
-			body["apps"], {"lens": True, "drive": True, "basket": True, "agenda": False, "tempo": True}
+			body["apps"],
+			{"lens": True, "drive": True, "basket": True, "agenda": False, "tempo": True, "flow": False},
 		)
 		session = call("GET", "session", as_user=self.member)[1]
 		self.assertEqual((session["apps"]["basket"], session["apps"]["tempo"]), (True, True))
@@ -123,7 +125,10 @@ class TestAppAccessFromUsers(AppStateCase):
 		)
 		self.assertEqual(
 			(status, body["apps"]),
-			(200, {"lens": True, "drive": True, "basket": False, "agenda": False, "tempo": True}),
+			(
+				200,
+				{"lens": True, "drive": True, "basket": False, "agenda": False, "tempo": True, "flow": False},
+			),
 		)
 		self.assertEqual(call("GET", "basket/lists", as_user=self.member)[0], 403, "revoked: refused at once")
 

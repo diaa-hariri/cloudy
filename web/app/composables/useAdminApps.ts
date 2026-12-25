@@ -1,9 +1,9 @@
 import type { AppId, AppsMap } from '~/utils/types'
 
 // The apps an administrator can grant in Users and Invitations (D-190): every installed app, in the order these
-// pages always used (Drive, Lens), then Basket, Agenda, Tempo. The administrator's session lists each installed app
+// pages always used (Drive, Lens), then Basket, Agenda, Tempo, Flow. The administrator's session lists each installed app
 // in `app_states`, on or off; an app turned off for the server can still be granted (it applies once it is on).
-const ORDER: AppId[] = ['drive', 'lens', 'basket', 'agenda', 'tempo']
+const ORDER: AppId[] = ['drive', 'lens', 'basket', 'agenda', 'tempo', 'flow']
 
 export function useAdminApps() {
   const { session } = useSession()

@@ -13,7 +13,7 @@
 | Service | Image | Role |
 |---|---|---|
 | `edge` | `cloudy-edge` | Serves the web app (Nuxt, static), routes the API, uploads and realtime traffic, sets security headers, rate-limits sign-in. Plain HTTP; the only published port. |
-| `web` | `cloudy-server` | Frappe v16 with the Cloudy Core, Lens, Drive, Basket, Agenda and Tempo apps behind gunicorn. Trusts forwarded headers only from the edge's fixed address. |
+| `web` | `cloudy-server` | Frappe v16 with the Cloudy Core, Lens, Drive, Basket, Agenda, Tempo and Flow apps behind gunicorn. Trusts forwarded headers only from the edge's fixed address. |
 | `realtime` | `cloudy-server` | socket.io notifications; checks sessions with `web`. |
 | `worker`, `scheduler` | `cloudy-server` | Background jobs (thumbnail queue, indexing, clean-up, retention, reminders, optional push notifications). |
 | `transfer` | `cloudy-transfer` | Resumable uploads (tus) and downloads, authorised by short-lived tickets signed by Core; writes stored files and checks the storage volume before every write. |
@@ -47,7 +47,7 @@ the MariaDB root password reaches the one-off setup container on standard input 
 
 | Path | Content |
 |---|---|
-| `server/apps/cloudy_core`, `cloudy_lens`, `cloudy_drive`, `cloudy_basket`, `cloudy_agenda`, `cloudy_tempo` | Frappe apps (Python): API (`/api/cloudy/v1`, OpenAPI in `docs/api/openapi.json`), data model, jobs |
+| `server/apps/cloudy_core`, `cloudy_lens`, `cloudy_drive`, `cloudy_basket`, `cloudy_agenda`, `cloudy_tempo`, `cloudy_flow` | Frappe apps (Python): API (`/api/cloudy/v1`, OpenAPI in `docs/api/openapi.json`), data model, jobs |
 | `web/` | Web app (Nuxt 4, Vue, Nuxt UI) |
 | `transfer/` | Transfer service and media worker (Go) |
 | `tools/faces/` | ML workers (Python, ONNX Runtime) |

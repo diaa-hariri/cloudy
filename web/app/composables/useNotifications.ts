@@ -84,7 +84,7 @@ export function startRealtime() {
       socket.on('cloudy_apps_changed', () => {
         loadSession().catch(() => {})
       })
-      for (const event of ['basket_changed', 'agenda_changed', 'tempo_changed']) socket.on(event, (data: unknown) => emitAppEvent(event, data))
+      for (const event of ['basket_changed', 'agenda_changed', 'tempo_changed', 'flow_changed']) socket.on(event, (data: unknown) => emitAppEvent(event, data))
       socket.on('cloudy_notification', async (data: { unread?: number }) => {
         if (typeof data?.unread === 'number' && data.unread !== n.unread.value) {
           n.unread.value = data.unread

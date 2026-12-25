@@ -13,7 +13,7 @@ SITE=cloudy.localhost
 
 # The sites directory is a bind mount: keep the image-provided files current (they change with each release).
 prepare_sites() {
-	printf '%s\n' frappe cloudy_core cloudy_lens cloudy_drive cloudy_basket cloudy_agenda cloudy_tempo > sites/apps.txt
+	printf '%s\n' frappe cloudy_core cloudy_lens cloudy_drive cloudy_basket cloudy_agenda cloudy_tempo cloudy_flow > sites/apps.txt
 	[ -L sites/assets ] && [ "$(readlink sites/assets)" = ../built-assets ] || { rm -rf sites/assets; ln -s ../built-assets sites/assets; }
 	[ -s sites/common_site_config.json ] || echo '{}' > sites/common_site_config.json
 }

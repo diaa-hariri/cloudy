@@ -65,15 +65,18 @@ def request(blob: str) -> str | None:
 
 
 def _type_and_name(blob: str) -> tuple[str | None, str | None]:
-	"""Type and original name from the oldest reference (all references share the bytes)."""
+	"""Type and original name from the oldest reference (all references share the bytes). A file only an app's item
+	uses (Flow) has no type here: it stays out of the photo library's folders."""
+	from cloudy_core.storage.engine import SCOPED_APPS
+
 	ref = frappe.db.sql(
-		"""select content_type, filename from `tabCloudy Object Ref` where `blob` = %s
-		order by creation asc limit 1""",
-		blob,
+		"""select content_type, filename, app from `tabCloudy Object Ref` where `blob` = %s
+		order by app in %s, creation asc limit 1""",
+		(blob, SCOPED_APPS),
 		as_dict=True,
 	)
 	if ref:
-		return ref[0].content_type, ref[0].filename
+		return None if ref[0].app in SCOPED_APPS else ref[0].content_type, ref[0].filename
 	up = frappe.db.get_value("Cloudy Blob", blob, "upload")
 	if up:
 		return frappe.db.get_value("Cloudy Upload Session", up, ["content_type", "filename"]) or (None, None)

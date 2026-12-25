@@ -59,7 +59,7 @@ for (const [n, i] of cases) if (arabicPlural(n, 6) !== i) fail(`arabicPlural(${n
 for (const [n, i] of [[0, 0], [1, 0], [2, 1], [1.5, 0]]) if (frenchPlural(n, 2) !== i) fail(`frenchPlural(${n}, 2) should be form ${i}`)
 
 // 4. Arabic product names
-for (const [k, v] of Object.entries(L.ar)) if (/\b(Cloudy|Lens|Drive|Basket|Agenda|Tempo)\b/.test(v)) fail(`ar: ${k} uses a Latin product name: ${v.slice(0, 80)}`)
+for (const [k, v] of Object.entries(L.ar)) if (/\b(Cloudy|Lens|Drive|Basket|Agenda|Tempo|Flow)\b/.test(v)) fail(`ar: ${k} uses a Latin product name: ${v.slice(0, 80)}`)
 
 // 5. French typography
 for (const [k, v] of Object.entries(L.fr)) {

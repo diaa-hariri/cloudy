@@ -1,4 +1,4 @@
-// Quick entry for Basket, Agenda and Tempo (D-190, design 03-interactions-et-saisie): a sentence typed as one
+// Quick entry for Basket, Agenda, Tempo and Flow (D-190, D-206, design 03-interactions-et-saisie): a sentence typed as one
 // speaks becomes structured fields, by simple rules, on the device. No AI and nothing sent anywhere; what is not
 // recognised stays in the title. English, French and Arabic are read whatever the interface language. The same
 // rules exist in the iPhone app and both are checked against tests/quick-entry/vectors.json.
@@ -134,30 +134,40 @@ function parseItem(part: string): BasketItem | null {
 
 // --- dates and times (Agenda and Tempo) -----------------------------------------------------------------------
 
+type DateKind = 'relative' | 'calendar' | 'numeric' | 'nth' | 'weekday'
 interface Found { date: Date | null; rest: string; order?: boolean }
+interface DateMatch { date: Date; rest: string; order: boolean; kind: DateKind; start: number; end: number }
 
 /** Relative words, weekdays, "8 janvier (2027)", "January 8", "8/1(/2027)", "le 1er". */
 function findDate(text: string, now: Date, lang: string, futureOnly: boolean): Found {
+  for (const m of dateMatches(text, now, lang, futureOnly)) return m
+  return { date: null, rest: text }
+}
+
+/** Every reading of a date in the text, the most reliable first (Agenda and Tempo take the first one). */
+function* dateMatches(text: string, now: Date, lang: string, futureOnly: boolean): Generator<DateMatch> {
   const t0 = today(now)
   const f = fold(text)
-  const take = (m: RegExpMatchArray, date: Date | null, order = false): Found => ({
+  const take = (m: RegExpMatchArray, date: Date, kind: DateKind, order = false): DateMatch => ({
     date,
     rest: tidy(text.slice(0, m.index!) + ' ' + text.slice(m.index! + m[0].length)),
     order,
+    kind,
+    start: m.index!,
+    end: m.index! + m[0].length,
   })
-  let m: RegExpMatchArray | null
   // after tomorrow before tomorrow: "après-demain" contains "demain".
-  if ((m = f.match(/(?<![\p{L}])(?:apres[- ]demain|the day after tomorrow|day after tomorrow|بعد غد)(?![\p{L}])/u))) return take(m, addDays(t0, 2))
-  if ((m = f.match(/(?<![\p{L}])(?:demain|tomorrow|غدا|غدًا|غداً|بكرة)(?![\p{L}])/u))) return take(m, addDays(t0, 1))
-  if ((m = f.match(/(?<![\p{L}])(?:aujourd'hui|aujourd’hui|aujourdhui|today|tonight|ce soir|اليوم|الليلة)(?![\p{L}])/u))) return take(m, t0)
+  for (const m of f.matchAll(/(?<![\p{L}])(?:apres[- ]demain|the day after tomorrow|day after tomorrow|بعد غد|بعد بكرا|بعد بكرة)(?![\p{L}])/gu)) yield take(m, addDays(t0, 2), 'relative')
+  for (const m of f.matchAll(/(?<![\p{L}])(?:demain|tomorrow|غدا|غدًا|غداً|بكرة|بكرا|بكره)(?![\p{L}])/gu)) yield take(m, addDays(t0, 1), 'relative')
+  for (const m of f.matchAll(/(?<![\p{L}])(?:aujourd'hui|aujourd’hui|aujourdhui|today|tonight|this (?:morning|afternoon|evening)|ce soir|ce matin|cet apres-midi|مساء اليوم|هذا المساء|اليوم|الليلة)(?![\p{L}])/gu)) yield take(m, t0, 'relative')
   // "in 3 weeks", "dans 3 semaines", "بعد 3 أسابيع"
-  if ((m = f.match(/(?<![\p{L}])(?:in|dans|بعد)\s+(\d+)\s*(days?|jours?|weeks?|semaines?|months?|mois|أيام|يوم|أسابيع|أسبوع|أشهر|شهر)(?![\p{L}])/u))) {
+  for (const m of f.matchAll(/(?<![\p{L}])(?:in|dans|بعد)\s+(\d+)\s*(days?|jours?|weeks?|semaines?|months?|mois|أيام|يوم|أسابيع|أسبوع|أشهر|شهر)(?![\p{L}])/gu)) {
     const n = Number(m[1])
     const u = m[2]!
     const d = /^(day|jour|أيام|يوم)/.test(u) ? addDays(t0, n) : /^(week|semaine|أسابيع|أسبوع)/.test(u) ? addDays(t0, 7 * n) : new Date(t0.getFullYear(), t0.getMonth() + n, t0.getDate())
-    return take(m, d)
+    yield take(m, d, 'relative')
   }
-  if ((m = f.match(/(?<![\p{L}])(?:fin du mois|end of (?:the )?month|نهاية الشهر)(?![\p{L}])/u))) return take(m, new Date(t0.getFullYear(), t0.getMonth() + 1, 0))
+  for (const m of f.matchAll(/(?<![\p{L}])(?:fin du mois|end of (?:the )?month|نهاية الشهر)(?![\p{L}])/gu)) yield take(m, new Date(t0.getFullYear(), t0.getMonth() + 1, 0), 'relative')
   // "8 janvier 2027", "1er février", "le 12 mars"
   const year = (y: string | undefined) => (y ? Number(y.length === 2 ? '20' + y : y) : null)
   const resolve = (d: number, mo: number, y: number | null) => {
@@ -168,16 +178,16 @@ function findDate(text: string, now: Date, lang: string, futureOnly: boolean): F
   }
   // A year directly followed by a currency is an amount ("2400 CHF"), never a year.
   const notAmount = String.raw`(?!\s*(?:chf|eur|usd|gbp|€|\$|£|fr\.?|francs?|euros?|dollars?))`
-  if ((m = f.match(new RegExp(String.raw`(?<![\p{L}\d])(?:le\s+|the\s+)?(\d{1,2})(?:er|st|nd|rd|th)?\s+(?:de\s+)?(${MONTH_RE})\.?(?:\s+(\d{4})${notAmount})?(?![\p{L}])`, 'u')))) {
+  for (const m of f.matchAll(new RegExp(String.raw`(?<![\p{L}\d])(?:le\s+|the\s+)?(\d{1,2})(?:er|st|nd|rd|th)?\s+(?:de\s+)?(${MONTH_RE})\.?(?:\s+(\d{4})${notAmount})?(?![\p{L}])`, 'gu'))) {
     const v = resolve(Number(m[1]), MONTHS[m[2]!]!, year(m[3]))
-    if (v) return take(m, v)
+    if (v) yield take(m, v, 'calendar')
   }
-  if ((m = f.match(new RegExp(String.raw`(?<![\p{L}])(${MONTH_RE})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4})${notAmount})?(?![\p{L}\d])`, 'u')))) {
+  for (const m of f.matchAll(new RegExp(String.raw`(?<![\p{L}])(${MONTH_RE})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4})${notAmount})?(?![\p{L}\d])`, 'gu'))) {
     const v = resolve(Number(m[2]), MONTHS[m[1]!]!, year(m[3]))
-    if (v) return take(m, v)
+    if (v) yield take(m, v, 'calendar')
   }
   // Numeric: day/month in French and Arabic; in English month/day unless one side is above 12.
-  if ((m = f.match(/(?<![\d/.])(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2}|\d{4}))?(?![\d/.])/))) {
+  for (const m of f.matchAll(/(?<![\d/.])(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2}|\d{4}))?(?![\d/.])/gu)) {
     const a = Number(m[1])
     const b = Number(m[2])
     let d = a
@@ -190,10 +200,10 @@ function findDate(text: string, now: Date, lang: string, futureOnly: boolean): F
       } else if (a <= 12 && b > 12) [d, mo] = [b, a]
     }
     const v = mo >= 1 && mo <= 12 ? resolve(d, mo - 1, year(m[3])) : null
-    if (v) return take(m, v, order)
+    if (v) yield take(m, v, 'numeric', order)
   }
   // "le 1er", "le 15" (this month, or next month when it has passed)
-  if ((m = f.match(/(?<![\p{L}])(?:le|the|on the)\s+(\d{1,2})(?:er|st|nd|rd|th)?(?![\p{L}\d:h])/u))) {
+  for (const m of f.matchAll(/(?<![\p{L}])(?:le|the|on the)\s+(\d{1,2})(?:er|st|nd|rd|th)?(?![\p{L}\d:h])/gu)) {
     const n = Number(m[1])
     let v = day(t0.getFullYear(), t0.getMonth(), n)
     if (!v || v < t0) {
@@ -201,15 +211,14 @@ function findDate(text: string, now: Date, lang: string, futureOnly: boolean): F
       // The 31st in a 30-day month is its last day, as in the Tempo series.
       v = day(next.getFullYear(), next.getMonth(), n) ?? new Date(next.getFullYear(), next.getMonth() + 1, 0)
     }
-    return take(m, v)
+    yield take(m, v, 'nth')
   }
-  if ((m = f.match(new RegExp(String.raw`(?<![\p{L}])(?:(?:next|prochain|يوم)\s+)?(${WEEKDAY_RE})\.?(?:\s+(?:prochain|next|القادم))?(?![\p{L}])`, 'u')))) {
+  for (const m of f.matchAll(new RegExp(String.raw`(?<![\p{L}])(?:(?:next|prochain|يوم)\s+)?(${WEEKDAY_RE})\.?(?:\s+(?:prochain|next|القادم))?(?![\p{L}])`, 'gu'))) {
     const target = WEEKDAYS[m[1]!]!
     let diff = (target - t0.getDay() + 7) % 7
     if (diff === 0 && futureOnly) diff = 7
-    return take(m, addDays(t0, diff))
+    yield take(m, addDays(t0, diff), 'weekday')
   }
-  return { date: null, rest: text }
 }
 
 /** "14h", "14 h 30", "14:30", "2pm", "2:30 pm", "à 9h15", "at 2pm", "الساعة 14:00". */
@@ -374,4 +383,121 @@ export function parseTempo(input: string, opts: { now: Date; lang: string }): Te
     currency,
     remindDays,
   }
+}
+
+// --- Flow -----------------------------------------------------------------------------------------------------
+
+export type FlowPart = 'date' | 'project' | 'priority'
+export interface FlowProject { id: string; name: string }
+export interface FlowDraft {
+  title: string
+  date: string | null
+  /** An existing project; a project is never created from a sentence. */
+  project: string | null
+  /** 0 normal, 1 high, 2 urgent. */
+  priority: 0 | 1 | 2
+  /** A reading that is only offered, its words still in the title: a date that may be something else ("3/4",
+   * "the Sunday market"), or an unknown "#name". */
+  maybeDate: string | null
+  maybeProject: string | null
+}
+
+const CUT = '\u0001' // where a recognised part was taken out, so the words around it are not read as neighbours
+// A weekday or "the 3" directly followed by one of these is a date; followed by another word it describes that word.
+const FOLLOWS = /^(?:le|la|les|l['’]|un|une|des|du|de|au|aux|a|à|avec|pour|chez|avant|et|the|an|to|at|for|with|and|by|from|in|my|mon|ma|mes|مع|في|من|إلى|الى|و)(?![\p{L}])/u
+const BEFORE_DATE = /(?:^|\s)(?:pour le|avant le|d['’]ici|pour|avant|le|ce|for|by|before|on|this|قبل|في)$/i
+const DESCRIBES = /(?:^|\s)(?:du|de|des|la|les|un|une|the|a|an|of|my|your|every|each|chaque|كل)$/
+
+function flowDate(text: string, opts: { now: Date; lang: string }): { sure: DateMatch | null; maybe: DateMatch | null } {
+  let maybe: DateMatch | null = null
+  const t0 = today(opts.now)
+  const all: DateMatch[] = [...dateMatches(westernDigits(text), opts.now, opts.lang, true)]
+  // "Next week" is its Monday. Flow only: an appointment needs its real day.
+  for (const m of fold(text).matchAll(/(?<![\p{L}])(?:next week|(?:la )?semaine prochaine|(?:الأسبوع|الاسبوع) (?:القادم|المقبل|الجاي))(?![\p{L}])/gu))
+    all.push({ date: addDays(t0, (8 - t0.getDay()) % 7 || 7), rest: '', order: false, kind: 'relative', start: m.index, end: m.index + m[0].length })
+  for (const d of all) {
+    const before = fold(text.slice(0, d.start)).trimEnd()
+    const after = fold(text.slice(d.end))
+    const next = after.trimStart()
+    const alone = !next || /^[\u0001,;:.!?،]/.test(next)
+    let sure = !/^['’]/.test(after) // "tomorrow's meeting"
+    if (d.kind === 'weekday') sure &&= !DESCRIBES.test(before) && (alone || FOLLOWS.test(next))
+    if (d.kind === 'nth') sure &&= alone || FOLLOWS.test(next)
+    if (d.kind === 'numeric') sure &&= !d.order && (/\d[/.]\d+[/.]\d/.test(westernDigits(text.slice(d.start, d.end))) || BEFORE_DATE.test(before))
+    if (sure) return { sure: d, maybe: null }
+    maybe ??= d
+  }
+  return { sure: null, maybe }
+}
+
+const compact = (s: string) => fold(s).replace(/[^\p{L}\d]/gu, '')
+
+/** "Préparer le nouveau menu pour Harvest Food vendredi" → Préparer le nouveau menu · Harvest Food · Friday.
+ * `ignore`: parts the person removed; their words stay in the title. */
+export function parseFlow(input: string, opts: { now: Date; lang: string; projects: FlowProject[]; ignore?: FlowPart[] }): FlowDraft {
+  const whole = input.normalize('NFC').replaceAll(CUT, ' ')
+  let text = whole
+  const out: FlowDraft = { title: '', date: null, project: null, priority: 0, maybeDate: null, maybeProject: null }
+  const skip = new Set(opts.ignore)
+  const cut = (start: number, end: number) => {
+    text = `${text.slice(0, start)} ${CUT} ${text.slice(end)}`
+  }
+
+  if (!skip.has('project')) {
+    // "#flowershop", "#flower": the only project it can mean.
+    const tag = text.match(/(?<![^\s\u0001])#([\p{L}\d][\p{L}\d_-]*)/u)
+    if (tag) {
+      const key = compact(tag[1]!)
+      const exact = opts.projects.filter((p) => compact(p.name) === key)
+      const found = exact.length ? exact : opts.projects.filter((p) => compact(p.name).startsWith(key) || p.name.split(/\s+/).some((w) => compact(w).startsWith(key)))
+      if (found.length === 1) {
+        out.project = found[0]!.id
+        cut(tag.index!, tag.index! + tag[0].length)
+      } else if (!found.length) out.maybeProject = tag[1]!
+    }
+    for (const p of [...opts.projects].sort((a, b) => b.name.length - a.name.length)) {
+      if (out.project) break
+      const name = fold(p.name.normalize('NFC').trim()).split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)).join(String.raw`\s+`)
+      if (!name) continue
+      const m = fold(text).match(new RegExp(String.raw`(?<![\p{L}\d])((?:(?:pour|for)\s+(?:(?:le projet|the project|project)\s+)?|(?:dans le projet|in the project|in project|لمشروع|في مشروع|مشروع)\s+|لـ?\s*))?(${name})(?![\p{L}\d])(\s*:)?`, 'u'))
+      if (!m) continue
+      const at = m.index! + (m[1]?.length ?? 0)
+      const written = text.slice(at, at + m[2]!.length)
+      // "for Cloudy" and "Cloudy: …" say where it goes; a bare name is part of the title and stays there, and
+      // "personal insurance" is not the project Personal.
+      if (m[1] || (m[3] && !text.slice(0, m.index!).trim())) cut(m.index!, m.index! + m[0].length)
+      else if (!/\s/.test(p.name.trim()) && /^\p{Lu}/u.test(p.name.trim()) && !/^\p{Lu}/u.test(written)) continue
+      out.project = p.id
+    }
+  }
+
+  const urgent = () => {
+    if (skip.has('priority') || out.priority) return
+    const f = fold(text)
+    let m = f.match(/(?<![^\s\u0001])!!(?![^\s\u0001])/)
+      || f.match(/(?<![\p{L}])(?:urgente?|عاجل)[\s\u0001]*$/u) || f.match(/^\s*(?:urgente?|عاجل)\s*[:!,،]/u)
+    if (m) out.priority = 2
+    // "!" between words; at the end it is punctuation ("Bravo !"). "important" only after another recognised part or
+    // a comma: "the important document" keeps its word.
+    else if ((m = f.match(/(?<![^\s\u0001])!(?=\s+[^\s\u0001])/) || f.match(/(?<=[\u0001,;،]\s*)(?:importante?|prioritaire|مهم)[\s\u0001]*$/u))) out.priority = 1
+    if (m) cut(m.index!, m.index! + m[0].length)
+  }
+  urgent()
+  if (!skip.has('date')) {
+    const d = flowDate(text, opts)
+    if (d.sure) {
+      out.date = iso(d.sure.date)
+      const before = text.slice(0, d.sure.start).trimEnd()
+      cut(before.length - (before.match(BEFORE_DATE)?.[0].length ?? 0), d.sure.end)
+      if (text.startsWith(' ')) text = text.trimStart()
+    } else if (d.maybe) out.maybeDate = iso(d.maybe.date)
+  }
+  urgent()
+
+  const clean = (s: string) => tidy(s.replaceAll(CUT, ' ')).replace(/\s+([,;.!?،])/g, '$1')
+  const title = clean(text)
+  // Only a date or a project: the words are the task.
+  if (!title) return { title: tidy(whole), date: null, project: null, priority: 0, maybeDate: null, maybeProject: null }
+  out.title = /^.\p{Lu}/u.test(title) ? title : capitalise(title)
+  return out
 }

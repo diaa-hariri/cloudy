@@ -55,6 +55,13 @@ const groups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => {
       page(`${t('drive.nav.trash')} · ${t('apps.drive.name')}`, 'i-lucide-trash-2', '/drive/trash'),
     )
   }
+  if (s?.apps.flow) {
+    pages.push(
+      page(`${t('flow.nav.day')} · ${t('apps.flow.name')}`, 'i-lucide-sun', '/flow'),
+      page(`${t('flow.nav.sprints')} · ${t('apps.flow.name')}`, 'i-cloudy-track', '/flow?view=sprints'),
+      page(`${t('flow.nav.projects')} · ${t('apps.flow.name')}`, 'i-lucide-layout-grid', '/flow?view=projects'),
+    )
+  }
   pages.push(page(t('nav.account'), 'i-lucide-settings', '/account'))
   if (s?.admin) pages.push(page(t('nav.admin'), 'i-lucide-shield', '/admin'))
   out.push({ id: 'pages', label: t('shell.palette.pages'), items: pages })

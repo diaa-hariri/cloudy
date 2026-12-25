@@ -33,6 +33,7 @@ export function useSession() {
     try {
       await api.post('/auth/logout')
     } finally {
+      for (const forget of onSignOut) forget()
       session.value = null
     }
   }

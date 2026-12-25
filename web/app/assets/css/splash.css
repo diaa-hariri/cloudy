@@ -1,4 +1,4 @@
-/* Animated Cloudy, Lens, Drive, Basket, Agenda and Tempo logos (design packages, "logo-anime.css"): 1.9 s. The keyframes
+/* Animated Cloudy, Lens, Drive, Basket, Agenda, Tempo and Flow logos (design packages, "logo-anime.css"): 1.9 s. The keyframes
    and curves are the design's own. Each element waits for --splash-delay: the start-up splash sets it to
    0.3 s, so a load that finishes sooner never shows the logo (design: "only if loading takes more than about
    300 ms"); the space switch splash mounts after that wait and uses 0 s. Reduced motion (system or account)
@@ -32,12 +32,14 @@ html[data-boot-space="drive"] .cloudy-splash[data-boot] .splash-mark[data-space=
 html[data-boot-space="basket"] .cloudy-splash[data-boot] .splash-mark[data-space="basket"],
 html[data-boot-space="agenda"] .cloudy-splash[data-boot] .splash-mark[data-space="agenda"],
 html[data-boot-space="tempo"] .cloudy-splash[data-boot] .splash-mark[data-space="tempo"],
+html[data-boot-space="flow"] .cloudy-splash[data-boot] .splash-mark[data-space="flow"],
 .cloudy-splash[data-space="cloudy"] .splash-mark[data-space="cloudy"],
 .cloudy-splash[data-space="lens"] .splash-mark[data-space="lens"],
 .cloudy-splash[data-space="drive"] .splash-mark[data-space="drive"],
 .cloudy-splash[data-space="basket"] .splash-mark[data-space="basket"],
 .cloudy-splash[data-space="agenda"] .splash-mark[data-space="agenda"],
-.cloudy-splash[data-space="tempo"] .splash-mark[data-space="tempo"] { display: contents; }
+.cloudy-splash[data-space="tempo"] .splash-mark[data-space="tempo"],
+.cloudy-splash[data-space="flow"] .splash-mark[data-space="flow"] { display: contents; }
 
 :is(.cloudy-splash, .cloudy-mark) .k { transform-box: fill-box; transform-origin: center; }
 :is(.cloudy-splash, .cloudy-mark) .s-tile { transform-box: view-box; transform-origin: 75px 25px; animation: s-tile 1.9s cubic-bezier(.2,.8,.2,1) var(--splash-delay) both; }
@@ -100,6 +102,18 @@ html[data-boot-space="tempo"] .cloudy-splash[data-boot] .splash-mark[data-space=
 @keyframes s-t-st { 0%, 50% { transform: scale(1.9,1.9); opacity: 0 } 54% { opacity: 1 } 86%, 100% { transform: none; opacity: 1 } }
 @keyframes s-t-sb { 0%, 54% { transform: scaleY(0) } 86%, 100% { transform: none } }
 @keyframes s-t-sm { 0%, 54% { opacity: 0 } 58%, 80% { opacity: 1 } 86%, 100% { opacity: 0 } }
+/* Flow (design package cloudy-flow-design): the boxes arrive one after the other, two are ticked, the last one waits. */
+.cloudy-splash :is(.f-b1, .f-b2, .f-b3) { transform-box: fill-box; transform-origin: center; }
+.cloudy-splash .f-b1 { animation: s-f-b1 1.9s cubic-bezier(.2,.8,.2,1) var(--splash-delay) both; }
+.cloudy-splash .f-b2 { animation: s-f-b2 1.9s cubic-bezier(.2,.8,.2,1) var(--splash-delay) both; }
+.cloudy-splash .f-b3 { animation: s-f-b3 1.9s cubic-bezier(.2,.8,.2,1) var(--splash-delay) both; }
+.cloudy-splash .f-k1 { stroke-dasharray: 100; animation: s-f-k1 1.9s cubic-bezier(.65,0,.35,1) var(--splash-delay) both; }
+.cloudy-splash .f-k2 { stroke-dasharray: 100; animation: s-f-k2 1.9s cubic-bezier(.65,0,.35,1) var(--splash-delay) both; }
+@keyframes s-f-b1 { 0%, 38% { transform: scale(.4); opacity: 0 } 48% { transform: scale(1.08); opacity: 1 } 54%, 100% { transform: none; opacity: 1 } }
+@keyframes s-f-b2 { 0%, 46% { transform: scale(.4); opacity: 0 } 56% { transform: scale(1.08); opacity: 1 } 62%, 100% { transform: none; opacity: 1 } }
+@keyframes s-f-b3 { 0%, 54% { transform: scale(.4); opacity: 0 } 64% { transform: scale(1.08); opacity: 1 } 70%, 100% { transform: none; opacity: 1 } }
+@keyframes s-f-k1 { 0%, 52% { stroke-dashoffset: 100 } 64%, 100% { stroke-dashoffset: 0 } }
+@keyframes s-f-k2 { 0%, 60% { stroke-dashoffset: 100 } 72%, 100% { stroke-dashoffset: 0 } }
 
 /* The same Lens logo, small, inside a gallery section that is still loading (components/lens/LoadingMark):
    it appears after 0.4 s, so quick loads never show it. */

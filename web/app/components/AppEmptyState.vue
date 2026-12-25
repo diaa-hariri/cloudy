@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// The application-level empty state shared by Lens, Drive, Basket, Agenda and Tempo: the app's own logo, a heading
+// The application-level empty state shared by Lens, Drive, Basket, Agenda, Tempo and Flow: the app's own logo, a heading
 // and a sentence, centred in the content area (Basket's layout is the reference). Contextual empty states (a folder,
 // a search, an album, a filter) keep their own icons and do not use this.
-defineProps<{ app: 'lens' | 'drive' | 'basket' | 'agenda' | 'tempo'; title: string; body?: string }>()
+defineProps<{ app: 'lens' | 'drive' | 'basket' | 'agenda' | 'tempo' | 'flow'; title: string; body?: string }>()
 </script>
 
 <template>

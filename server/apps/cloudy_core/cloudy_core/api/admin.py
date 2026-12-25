@@ -21,7 +21,7 @@ from cloudy_core.settings import get_settings
 from cloudy_core.timeutil import to_iso, to_system
 
 # Access to every app an account can be given (D-189); ids of apps not installed are ignored.
-USER_APPS_FIELD = obj({a: BOOLEAN for a in ("lens", "drive", "basket", "agenda", "tempo")})
+USER_APPS_FIELD = obj({a: BOOLEAN for a in ("lens", "drive", "basket", "agenda", "tempo", "flow")})
 # Server defaults for new accounts: Lens and Drive only (the other apps are always granted explicitly).
 APPS_FIELD = obj({"lens": BOOLEAN, "drive": BOOLEAN})
 PAGE_QUERY = {

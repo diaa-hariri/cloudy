@@ -19,18 +19,15 @@ onMounted(() => {
 const brand = computed(() => (props.space === 'home' || props.space === 'admin' ? 'cloudy' : props.space))
 const accent = computed(() => ({
   lens: 'var(--cloudy-lens-fill)', drive: 'var(--cloudy-drive-fill)', basket: 'var(--cloudy-basket)', agenda: 'var(--cloudy-agenda)',
-  tempo: 'var(--cloudy-tempo)', home: 'var(--cloudy-accent)', admin: 'var(--cloudy-accent)',
+  tempo: 'var(--cloudy-tempo)', flow: 'var(--cloudy-flow)', home: 'var(--cloudy-accent)', admin: 'var(--cloudy-accent)',
 })[props.space])
 
 const spaces = computed(() => [
-  { id: 'home', to: '/', label: t('shell.home'), icon: '/brand/cloudy-small.svg' },
+  { id: 'home', to: '/', label: t('shell.home'), icon: '/brand/cloudy.svg' },
   ...APP_ORDER
     .filter((id) => session.value?.apps[id])
-    .map((id) => ({ id, to: '/' + id, label: t(`apps.${id}.name`), icon: `/brand/${id}-small.svg` })),
+    .map((id) => ({ id, to: '/' + id, label: t(`apps.${id}.name`), icon: `/brand/${id}.svg` })),
 ])
-// Up to three entries side by side; beyond, icon above a short label so six still fit 280 px (design 04).
-const stacked = computed(() => spaces.value.length > 3)
-
 const active = (item: NavItem) => isActive(item, route.path)
 
 // Items in groups: a new group starts at every item that names a section.
@@ -86,22 +83,7 @@ const card = computed(() => {
       </UTooltip>
     </div>
 
-    <nav v-if="spaces.length > 1" class="flex gap-1 rounded-[14px] bg-(--ui-bg-elevated) p-1" :aria-label="$t('shell.spaces')">
-      <NuxtLink
-        v-for="s in spaces"
-        :key="s.id"
-        :to="s.to"
-        class="flex min-w-0 flex-1 items-center justify-center rounded-[10px] font-medium transition-colors"
-        :class="[
-          stacked ? 'flex-col gap-0.5 px-0 py-1.5 text-[10px] tracking-[-0.01em]' : 'gap-1.5 px-2 py-1.5 text-[13px]',
-          space === s.id ? 'bg-(--ui-bg) text-(--ui-text-highlighted) shadow-sm' : 'text-(--ui-text-muted) hover:text-(--ui-text-highlighted)',
-        ]"
-        :aria-current="space === s.id ? 'page' : undefined"
-      >
-        <img :src="s.icon" alt="" width="18" height="18" class="size-[18px] shrink-0">
-        <span class="max-w-full truncate">{{ s.label }}</span>
-      </NuxtLink>
-    </nav>
+    <ShellAppStrip v-if="spaces.length > 1" :items="spaces" :current="space" />
 
     <nav class="-mx-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-1" :aria-label="title">
       <div v-for="(g, gi) in groups" :key="gi" class="flex flex-col gap-0.5">

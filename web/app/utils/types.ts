@@ -1,8 +1,8 @@
 import type { LinkedDocument } from '~/utils/scanprefill'
 /** Apps of the registry (D-189). Lens and Drive exist everywhere; the others only where installed. */
-export type AppId = 'lens' | 'drive' | 'basket' | 'agenda' | 'tempo'
+export type AppId = 'lens' | 'drive' | 'basket' | 'agenda' | 'tempo' | 'flow'
 export type CoreAppId = 'lens' | 'drive'
-export const APP_ORDER: AppId[] = ['lens', 'drive', 'basket', 'agenda', 'tempo']
+export const APP_ORDER: AppId[] = ['lens', 'drive', 'basket', 'agenda', 'tempo', 'flow']
 /** Per app: usable by this person (`apps`) or turned on for the server (`app_states`). Absent: not installed. */
 export type AppsMap = Partial<Record<AppId, boolean>>
 export type Theme = 'system' | 'light' | 'dark'
@@ -107,6 +107,8 @@ export interface Usage {
   by_app: {
     lens: number
     drive: number
+    /** Files of Flow's conversations; absent on older servers. */
+    flow?: number
     other: number
     trash?: { lens: number; drive: number }
     kinds?: { lens: { photos: number; videos: number }; drive: { documents: number; media: number } }
@@ -146,7 +148,7 @@ export interface StorageSummary {
     /** Items added up before deduplication, and what storing duplicates once saves; null when not computed. */
     logical_bytes: number | null
     saved_bytes: number | null
-    apps: Record<'lens' | 'drive', { stored_bytes: number; logical_bytes: number | null; trash_bytes: number }>
+    apps: Record<'lens' | 'drive' | 'flow', { stored_bytes: number; logical_bytes: number | null; trash_bytes: number }>
     other_bytes: number
     split_available: boolean
   }
@@ -1031,3 +1033,106 @@ export interface TempoItem {
   draft?: boolean
   document?: LinkedDocument | null
 }
+
+// --- Flow (D-206) ----------------------------------------------------------------------------------------
+export type FlowColor = 'orange' | 'blue' | 'violet' | 'teal' | 'yellow' | 'pink' | 'cyan' | 'slate'
+export interface FlowTask {
+  id: string
+  /** Written by this person; otherwise given to them by `owner`. */
+  mine: boolean
+  owner: Person | null
+  /** Who does it, the owner among them or not; nobody chosen: its owner. */
+  assignees: Person[]
+  /** In an open sprint this person does not see. */
+  in_other_sprint: boolean
+  title: string
+  note: string | null
+  project: string | null
+  sprint: string | null
+  scheduled_on: string | null
+  /** The day the person put it in My Day by hand; never the task's date. */
+  day_on: string | null
+  priority: number
+  /** Where the work stands ("done": completed), and the status a completed task returns to when it is reopened. */
+  status: string
+  open_status: string
+  /** How much was written about it, and the number of the latest entry of its activity. */
+  messages: number
+  activity: number
+  done_at: string | null
+  created_at: string
+  updated_at: string
+  seq: number
+  deleted: boolean
+}
+/** Without a name: one of the first six, named in the interface language. */
+export interface FlowStatus { id: string; name: string | null; color: FlowColor }
+export interface FlowFile {
+  id: string
+  filename: string
+  content_type: string
+  size: number
+  width: number | null
+  height: number | null
+  thumb: string | null
+  preview: string | null
+  /** An office document's PDF rendition. */
+  doc: string | null
+  preparing: boolean
+}
+export interface FlowEntry {
+  id: string
+  kind: 'message' | 'status' | 'done' | 'reopened' | 'assigned' | 'unassigned'
+  author: Person
+  text: string | null
+  at: string
+  seq: number
+  status: string | null
+  status_name: string | null
+  people: Person[]
+  attachments: FlowFile[]
+}
+export interface FlowProject {
+  id: string
+  name: string
+  color: FlowColor
+  archived: boolean
+  /** Its owner and members see all of it; somebody given one of its tasks only sees those. */
+  access: 'full' | 'limited'
+  mine: boolean
+  /** This person changes it and its members. */
+  manage: boolean
+  owner: Person | null
+  /** The owner first; empty while nobody was added. */
+  members: Person[]
+  created_at: string
+  seq: number
+  deleted: boolean
+}
+export interface FlowSprint {
+  id: string
+  /** Whose work it is, and who prepared it, when that is somebody else. */
+  person: Person | null
+  by: Person | null
+  /** This person changes, starts and ends it. */
+  manage: boolean
+  number: number
+  name: string | null
+  starts_on: string
+  ends_on: string
+  time_zone: string
+  ends_at: string
+  state: 'draft' | 'active' | 'ended'
+  closed_at: string | null
+  closed_by: 'auto' | 'manual' | null
+  total: number | null
+  done: number | null
+  seq: number
+  deleted: boolean
+}
+/** An open sprint that keeps a project from being archived; `sprint` is null for one this person does not see. */
+export interface FlowHolding { sprint: FlowSprint | null; person: Person | null; state: 'draft' | 'active'; tasks: number }
+export interface FlowChanges { tasks: FlowTask[]; projects: FlowProject[]; sprints: FlowSprint[]; statuses: FlowStatus[]; full: boolean; seq: number }
+export interface FlowResultTask { id: string; title: string; project_name: string | null; project_color: FlowColor | null; done: boolean; done_at: string | null; open: boolean }
+export interface FlowResult { sprint: FlowSprint; tasks: FlowResultTask[] }
+export interface FlowSummary { open: number; done: number; earlier: number }

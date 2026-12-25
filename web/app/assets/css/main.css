@@ -111,6 +111,10 @@
   --cloudy-basket: #e0780a; --cloudy-basket-tint: #fff3dc; --cloudy-basket-on-tint: #9a4a00;
   --cloudy-agenda: #d2306b; --cloudy-agenda-tint: #ffe8f0; --cloudy-agenda-on-tint: #a0174b;
   --cloudy-tempo: #5a3ed6; --cloudy-tempo-tint: #efeaff; --cloudy-tempo-on-tint: #4b2fc2;
+  --cloudy-flow: #2f8a3a; --cloudy-flow-tint: #ecf8da; --cloudy-flow-on-tint: #22702f;
+  /* Flow's sprint track (work, elapsed time, empty lane) and My Day's sun; -text: the readable shade for words. */
+  --cloudy-flow-work: #4fa83f; --cloudy-flow-time: #9aa0b8; --cloudy-flow-lane: #e3e6ee;
+  --cloudy-flow-sun: #f2ae00; --cloudy-flow-sun-tint: #fff4dc; --cloudy-flow-sun-text: #8a4e00;
   --cloudy-late: #b13a17; --cloudy-late-tint: #fff0e8; /* Tempo: overdue only, never a brand colour */
 }
 
@@ -118,6 +122,9 @@
   --cloudy-basket: #ffb547; --cloudy-basket-tint: #3a2a12; --cloudy-basket-on-tint: #ffc977;
   --cloudy-agenda: #ff7fae; --cloudy-agenda-tint: #3a1826; --cloudy-agenda-on-tint: #ff9ec1;
   --cloudy-tempo: #a994ff; --cloudy-tempo-tint: #241d47; --cloudy-tempo-on-tint: #c9bbff;
+  --cloudy-flow: #a6e35a; --cloudy-flow-tint: #22331a; --cloudy-flow-on-tint: #bdeb85;
+  --cloudy-flow-work: #8fd14f; --cloudy-flow-time: #5e6585; --cloudy-flow-lane: #232842;
+  --cloudy-flow-sun: #ffc24d; --cloudy-flow-sun-tint: #3a2e12; --cloudy-flow-sun-text: #ffc266;
   --cloudy-late: #ff9c80; --cloudy-late-tint: #3a2219;
   --ui-primary: #f2f3f8;
   --ui-secondary: var(--ui-color-primary-300);
@@ -213,10 +220,20 @@ html.lens-scrubbed::-webkit-scrollbar {
   }
 }
 
-/* The current app's accent, for components shared by Basket, Agenda and Tempo. */
+/* The current app's accent, for components shared by Basket, Agenda, Tempo and Flow. */
 [data-app='basket'] { --app-accent: var(--cloudy-basket); --app-tint: var(--cloudy-basket-tint); --app-on-tint: var(--cloudy-basket-on-tint); }
 [data-app='agenda'] { --app-accent: var(--cloudy-agenda); --app-tint: var(--cloudy-agenda-tint); --app-on-tint: var(--cloudy-agenda-on-tint); }
 [data-app='tempo'] { --app-accent: var(--cloudy-tempo); --app-tint: var(--cloudy-tempo-tint); --app-on-tint: var(--cloudy-tempo-on-tint); }
+[data-app='flow'] { --app-accent: var(--cloudy-flow); --app-tint: var(--cloudy-flow-tint); --app-on-tint: var(--cloudy-flow-on-tint); }
+/* Flow: project colours, and a darker shade behind white initials. */
+[data-app='flow'] {
+  --flow-orange: #e8613c; --flow-blue: #3f7cf0; --flow-violet: #8a5cf6; --flow-teal: #14a38b;
+  --flow-yellow: #d9a400; --flow-pink: #e0457b; --flow-cyan: #0e9dc4; --flow-slate: #6b7088;
+}
+.flow-initial { display: inline-flex; flex: none; align-items: center; justify-content: center; font-weight: 700; color: #fff; }
+.flow-initial.orange { background: #c4451f; } .flow-initial.blue { background: #2f68d8; } .flow-initial.violet { background: #7a48ee; }
+.flow-initial.teal { background: #0e7c6a; } .flow-initial.yellow { background: #e0b020; color: #2b2000; } .flow-initial.pink { background: #c92f64; }
+.flow-initial.cyan { background: #0a7896; } .flow-initial.slate { background: #5e6379; }
 
 /* Basket, Agenda, Tempo (D-190): success gestures from the design package (02-animations), each echoing its logo. */
 .mi-rise { animation: mi-rise 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) both; }

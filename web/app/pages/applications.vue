@@ -14,7 +14,7 @@ const toast = useToast()
 const errorText = useErrorText()
 const f = useFormat()
 
-const NEW: AppId[] = ['basket', 'agenda', 'tempo']
+const NEW: AppId[] = ['basket', 'agenda', 'tempo', 'flow']
 const launcher = ref<LauncherApps | null>(null)
 const details = ref<Record<string, AdminApp>>({})
 const needsTwoFactor = ref(false)

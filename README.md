@@ -9,8 +9,8 @@ Cloudy is an independent, personal, non-commercial, self-hosted cloud. You insta
 machine you control; it keeps your photos, videos and documents in your own storage, with your own accounts,
 and nothing is sent to anyone else. There is no hosted Cloudy service and no subscription.
 
-> **Status: v1.3.2.** Security correction, and corrections for Lens in phone browsers, the photo viewer and the
-> emergency sign-in page (see the [release notes](docs/releases/v1.3.2.md)). Cloudy is used and tested, but it is maintained by one
+> **Status: v1.4.0.** Adds Cloudy Flow, an app for tasks, shared projects and sprints
+> (see the [release notes](docs/releases/v1.4.0.md)). Cloudy is used and tested, but it is maintained by one
 > person: keep independent backups.
 
 ![Cloudy Lens](docs/images/lens-photos-light-1440.webp)
@@ -32,6 +32,9 @@ due dates. Administrators choose which apps are available. **Smart Scan** reads 
 (on the iPhone, or on your server) and proposes the appointment, the reminder or a readable file name; no
 external AI service is involved.
 
+**Cloudy Flow**: tasks and projects. Your day, projects shared with people of your Cloudy, sprints, and a conversation
+with files next to each task. Off until an administrator turns it on; used on the web.
+
 **Cloudy Core**: accounts and security. Invitations or administrator-created accounts, two-factor authentication
 (required for administrators), devices and sessions, storage quotas, an audit log, and a sign-in for native apps
 (OAuth 2.0 with PKCE). Web interface in English, French and Arabic.
@@ -43,8 +46,8 @@ external AI service is involved.
 ## How it works
 
 Each installation is independent: its own address, database, storage, accounts, security settings and backups.
-Cloudy Server is a set of containers started by Docker Compose: Cloudy Core, Lens, Drive, Basket, Agenda and
-Tempo (Frappe v16 apps), MariaDB, Valkey, a transfer service for uploads and downloads (Go, tus), isolated workers
+Cloudy Server is a set of containers started by Docker Compose: Cloudy Core, Lens, Drive, Basket, Agenda,
+Tempo and Flow (Frappe v16 apps), MariaDB, Valkey, a transfer service for uploads and downloads (Go, tus), isolated workers
 for thumbnails, video and document previews, the integrated scanner services (idle until enabled), an edge
 serving the web app, and optional HTTPS with automatic certificates (Caddy).
 Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -66,10 +69,10 @@ On a server with Docker installed, as root:
 
 ```bash
 mkdir -p /opt/cloudy && cd /opt/cloudy
-curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.3.2/cloudy-server-v1.3.2.tar.gz
-curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.3.2/cloudy-server-v1.3.2.tar.gz.sha256
-sha256sum -c cloudy-server-v1.3.2.tar.gz.sha256
-tar -xzf cloudy-server-v1.3.2.tar.gz && cd cloudy-server
+curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.4.0/cloudy-server-v1.4.0.tar.gz
+curl -fsSLO https://github.com/diaa-hariri/cloudy/releases/download/v1.4.0/cloudy-server-v1.4.0.tar.gz.sha256
+sha256sum -c cloudy-server-v1.4.0.tar.gz.sha256
+tar -xzf cloudy-server-v1.4.0.tar.gz && cd cloudy-server
 less cloudy                 # read what you are about to run
 sudo ./cloudy install
 ```

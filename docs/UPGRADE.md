@@ -39,6 +39,13 @@ The update:
    database keeps running), installs new apps, runs the database migrations, starts everything and waits until
    Cloudy answers.
 
+## Updating from 1.3.2 to 1.4.0
+
+The commands above with `v=1.4.0`. The update installs the new Flow app and creates its tables; no existing table changes
+its columns, and nothing is new in `.env`. Flow stays off until an administrator turns it on in
+**Administration › Applications** and chooses who can use it. Updating from an older version straight to 1.4.0 works the
+same way and includes the steps below.
+
 ## Updating from 1.3.0 to 1.3.2
 
 The commands above with `v=1.3.2`. A security correction and web corrections: no database change and

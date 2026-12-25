@@ -182,11 +182,12 @@ class TestUploadLifecycle(StorageCase):
 				"by_app": {
 					"lens": 0,
 					"drive": 1000,
+					"flow": 0,
 					"other": 0,
 					"trash": {"lens": 0, "drive": 0},
 					"kinds": {"lens": {"photos": 0, "videos": 0}, "drive": {"documents": 1000, "media": 0}},
 					# Engine-level ref without a Drive file: no Drive version to count before deduplication.
-					"logical": {"lens": 0, "drive": 0},
+					"logical": {"lens": 0, "drive": 0, "flow": 0},
 				},
 				"cleanup": {
 					"bytes": 0,

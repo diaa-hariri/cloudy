@@ -21,6 +21,8 @@ export interface UploadItem {
   parentId: string
   // Lens uploads: the library (and optionally an album) instead of a folder.
   lens: { album: string | null } | null
+  // A file for a task's conversation: the task, and the id the file keeps when it is sent again. Shown there only.
+  flow: { task: string; id: string } | null
   state: UploadState
   sent: number
   error: string | null
@@ -38,7 +40,8 @@ interface ConflictPrompt {
 }
 
 export function useUploads() {
-  const items = useState<UploadItem[]>('uploads', () => [])
+  const all = useState<UploadItem[]>('uploads', () => [])
+  const items = computed(() => all.value.filter((i) => !i.flow))
   const prompt = useState<ConflictPrompt | null>('upload-conflict', () => null)
   const remembered = useState<ConflictChoice | null>('upload-choice', () => null)
   const api = useApi()
@@ -55,7 +58,8 @@ export function useUploads() {
 
   function add(files: File[], parentId: string, names?: string[], lensTarget?: { album: string | null }) {
     files.forEach((file, i) =>
-      items.value.push({
+      all.value.push({
+        flow: null,
         id: crypto.randomUUID(),
         file,
         name: names?.[i] ?? file.name,
@@ -75,9 +79,36 @@ export function useUploads() {
     pump()
   }
 
+  /** Sends a file of a task's conversation; resolves once the server has it. */
+  function sendToFlow(file: File, task: string, id: string): Promise<void> {
+    let item = all.value.find((i) => i.flow?.id === id)
+    if (!item) {
+      all.value.push({ id, file: markRaw(file), name: file.name, parentId: '', lens: null, flow: { task, id }, asset: null, duplicate: false, state: 'queued', sent: 0, error: null, uploadId: null, token: null, node: null, choice: null })
+      item = all.value.find((i) => i.id === id)!
+    } else if (item.state === 'failed') item.state = 'queued'
+    pump()
+    return new Promise((resolve, reject) => {
+      const stop = watch(() => item.state, (state) => {
+        if (state === 'done') resolve()
+        else if (state === 'failed' || state === 'cancelled') reject((item as UploadItem & { reason?: unknown }).reason)
+        else return
+        nextTick(() => stop())
+      }, { immediate: true })
+    })
+  }
+  function dropFlow(id: string) {
+    const item = all.value.find((i) => i.flow?.id === id)
+    if (item) cancel(item)
+    all.value = all.value.filter((i) => i.flow?.id !== id)
+  }
+  const flowProgress = (id: string) => {
+    const item = all.value.find((i) => i.flow?.id === id)
+    return item ? Math.round((item.sent / item.file.size) * 100) : 0
+  }
+
   function pump() {
-    const running = items.value.filter((i) => i.state === 'uploading').length
-    for (const item of items.value.filter((i) => i.state === 'queued').slice(0, Math.max(0, PARALLEL - running))) {
+    const running = all.value.filter((i) => i.state === 'uploading').length
+    for (const item of all.value.filter((i) => i.state === 'queued').slice(0, Math.max(0, PARALLEL - running))) {
       item.state = 'uploading'
       run(item).finally(pump)
     }
@@ -119,6 +150,7 @@ export function useUploads() {
 
   async function ticket(item: UploadItem): Promise<{ status: string; upload_id?: string; ticket?: string; node?: DriveNode; asset?: LensAsset; duplicate?: boolean } | null> {
     if (item.lens) return lensTicket(item)
+    if (item.flow) return api.post('/flow/tasks/' + item.flow.task + '/attachments', { id: item.flow.id, filename: item.name, size: item.file.size, content_type: mediaType(item.file) || 'application/octet-stream' })
     const body: Record<string, unknown> = {
       parent_id: item.parentId,
       name: item.name,
@@ -143,6 +175,7 @@ export function useUploads() {
 
   async function run(item: UploadItem) {
     item.error = null
+    const resumed = !!item.uploadId
     try {
       if (!item.uploadId) {
         const answer = await ticket(item)
@@ -180,6 +213,7 @@ export function useUploads() {
         }
       }
       if (item.state !== 'uploading') return
+      if (item.flow) return finish(item)
       if (item.lens) {
         const result = await api.get<{ state: string; asset: LensAsset | null; duplicate: boolean }>(`/lens/uploads/${item.uploadId}`)
         item.asset = result.asset
@@ -190,6 +224,14 @@ export function useUploads() {
       finish(item)
     } catch (e) {
       if (item.state !== 'uploading') return
+      if (item.flow) {
+        ;(item as UploadItem & { reason?: unknown }).reason = e
+        if (isProblem(e) && e.status >= 400 && e.status < 500) {
+          item.uploadId = null // ended meanwhile: asked for again with the same id. Otherwise it resumes.
+          item.sent = 0
+          if (resumed) return run(item)
+        }
+      }
       item.state = 'failed'
       item.error = errorText(e, {
         quota_exceeded: t('drive.upload.quota'),
@@ -206,6 +248,7 @@ export function useUploads() {
   function finish(item: UploadItem) {
     item.state = 'done'
     item.sent = item.file.size
+    if (item.flow) return
     if (item.lens) lens.changed()
     else drive.changed()
   }
@@ -286,11 +329,11 @@ export function useUploads() {
   }
 
   function clear() {
-    items.value = items.value.filter((i) => ['queued', 'uploading', 'paused', 'failed'].includes(i.state))
+    all.value = all.value.filter((i) => i.flow || ['queued', 'uploading', 'paused', 'failed'].includes(i.state))
     if (!items.value.length) remembered.value = null
   }
 
-  return { items, active, totals, prompt, add, addToLens, answer, pause, resume, cancel, clear }
+  return { items, active, totals, prompt, add, addToLens, answer, pause, resume, cancel, clear, sendToFlow, dropFlow, flowProgress }
 }
 
 // Browsers leave the type empty for some formats (HEIC on most desktops); the extension decides then.

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+// The question at sign-out is a second root: the caller's class (hidden on wide screens) goes to the menu itself.
+defineOptions({ inheritAttrs: false })
 import type { Account, Theme } from '~/utils/types'
 
 // The account card at the bottom of the sidebar and its menu (design 07-menu-compte): theme, settings,
@@ -41,15 +43,19 @@ function showHelp() {
   help.value = true
 }
 
-async function leave() {
+const asking = ref(false)
+const unsent = unsentChanges
+async function leave(sure = false) {
   open.value = false
+  asking.value = !sure && unsentChanges.value > 0
+  if (asking.value) return
   await signOut()
   await navigateTo({ path: '/signin', query: { signed_out: '1' } })
 }
 </script>
 
 <template>
-  <UPopover v-if="session" v-model:open="open" :content="compact ? { side: 'bottom', align: 'end', sideOffset: 8 } : { side: 'top', align: 'start', sideOffset: 8 }" :ui="{ content: 'w-[296px] rounded-[20px] p-2 shadow-[var(--cloudy-shadow-sheet)]' }">
+  <UPopover v-if="session" v-bind="$attrs" v-model:open="open" :content="compact ? { side: 'bottom', align: 'end', sideOffset: 8 } : { side: 'top', align: 'start', sideOffset: 8 }" :ui="{ content: 'w-[296px] rounded-[20px] p-2 shadow-[var(--cloudy-shadow-sheet)]' }">
     <button
       v-if="compact"
       type="button"
@@ -109,9 +115,16 @@ async function leave() {
         </button>
       </nav>
       <USeparator class="my-2" />
-      <button type="button" class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-start text-[15px] text-(--ui-error) hover:bg-(--ui-bg-elevated)" @click="leave">
+      <button type="button" class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-start text-[15px] text-(--ui-error) hover:bg-(--ui-bg-elevated)" @click="leave()">
         <UIcon name="i-lucide-log-out" class="size-5" />{{ $t('nav.signOut') }}
       </button>
     </template>
   </UPopover>
+  <!-- Flow changes that never reached the server would be lost with the session (D-206). -->
+  <UModal v-model:open="asking" :title="$t('flow.signOutTitle')" :description="$t('flow.signOutBody', { count: unsent }, unsent)">
+    <template #footer>
+      <UButton color="neutral" @click="asking = false">{{ $t('flow.staySignedIn') }}</UButton>
+      <UButton color="error" variant="soft" @click="asking = false; leave(true)">{{ $t('flow.signOutAnyway') }}</UButton>
+    </template>
+  </UModal>
 </template>

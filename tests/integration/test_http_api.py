@@ -19,7 +19,7 @@ import support as s
 from support import PASSWORD, Client, problem, without_request_id
 
 # Apps added in D-190: never granted without being asked for, so off for every account in these tests.
-NEW_APPS_OFF = {"basket": False, "agenda": False, "tempo": False}
+NEW_APPS_OFF = {"basket": False, "agenda": False, "tempo": False, "flow": False}
 
 
 def setUpModule():
@@ -57,7 +57,7 @@ class TestDiscoveryAndHealth(Base):
 		self.assertEqual(body["service"], "cloudy")
 		self.assertEqual(body["api"]["base"], "/api/cloudy/v1")
 		# Lens and Drive first; Basket, Agenda and Tempo follow, off unless an administrator turned them on (D-189).
-		self.assertEqual([a["id"] for a in body["apps"]], ["lens", "drive", "basket", "agenda", "tempo"])
+		self.assertEqual([a["id"] for a in body["apps"]], ["lens", "drive", "basket", "agenda", "tempo", "flow"])
 		self.assertTrue(body["auth"]["oauth"]["enabled"])
 		self.assertEqual(body["auth"]["oauth"]["code_challenge_methods"], ["S256"])
 		self.assertIsInstance(body["capabilities"]["storage"]["ready"], bool)

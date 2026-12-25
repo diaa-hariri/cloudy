@@ -2,7 +2,7 @@
 import type { Space } from '~/utils/types'
 
 // The top bar's search for the current space: Lens has its full search (filters panel, "/" and ⌘K);
-// Drive searches names and opens /drive/search; Home and Administration open the command palette, which
+// Drive searches names and opens /drive/search; Flow filters its tasks (in memory: addresses are logged); Home and Administration open the command palette, which
 // searches photos and files and jumps to any page.
 defineProps<{ space: Space }>()
 const route = useRoute()
@@ -13,6 +13,11 @@ const driveInput = ref<{ inputRef?: HTMLInputElement } | null>(null)
 watch(() => route.fullPath, () => {
   if (route.path === '/drive/search') driveQuery.value = String(route.query.q || '')
 })
+const words = flowSearch
+const flowInput = ref<{ inputRef?: HTMLInputElement } | null>(null)
+function searchFlow() {
+  if (words.value.trim() && route.query.view !== 'all') navigateTo('/flow?view=all')
+}
 const mac = ref(false)
 onMounted(() => (mac.value = usesAppleKeys()))
 
@@ -26,6 +31,7 @@ defineShortcuts({
     handler: () => {
       if (route.path.startsWith('/lens')) return // Lens's own field handles it
       if (route.path.startsWith('/drive')) driveInput.value?.inputRef?.focus()
+      else if (route.path === '/flow') flowInput.value?.inputRef?.focus()
       else palette.value = true
     },
   },
@@ -49,6 +55,11 @@ defineShortcuts({
         <template #trailing>
           <UKbd class="hidden md:inline-flex">{{ mac ? '⌘' : 'Ctrl' }} K</UKbd>
         </template>
+      </UInput>
+    </form>
+    <form v-else-if="space === 'flow'" role="search" class="w-full" @submit.prevent="searchFlow">
+      <UInput ref="flowInput" v-model="words" icon="i-lucide-search" size="xl" :placeholder="t('flow.search')" :aria-label="t('flow.search')" class="w-full" :ui="{ base: 'rounded-[14px] bg-(--ui-bg)' }" @update:model-value="searchFlow">
+        <template #trailing><UKbd class="hidden md:inline-flex">{{ mac ? '⌘' : 'Ctrl' }} K</UKbd></template>
       </UInput>
     </form>
     <button

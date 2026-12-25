@@ -73,6 +73,7 @@ const segments = computed(() => {
     out.push({ key: 'docs', label: t('storage.driveDocs'), sub: t('storage.driveDocsSub'), bytes: k?.drive.documents || 0, color: '#0E9C80' })
     out.push({ key: 'media', label: t('storage.driveMedia'), sub: t('storage.driveMediaSub'), bytes: k?.drive.media || 0, color: '#4A5CF0' })
   }
+  if (b.flow) out.push({ key: 'flow', label: t('storage.flowFiles'), sub: t('storage.flowFilesSub'), bytes: b.flow, color: '#4FA63C' })
   if (hasLens.value || b.trash?.lens) out.push({ key: 'lensTrash', label: t('storage.lensTrash'), sub: t('storage.trashSub'), bytes: b.trash?.lens || 0, color: '#B49AA0' })
   if (hasDrive.value || b.trash?.drive) out.push({ key: 'driveTrash', label: t('storage.driveTrash'), sub: t('storage.trashSub'), bytes: b.trash?.drive || 0, color: '#9AA0B4' })
   // Files deleted before the current deletion policy still count until garbage collection takes them.

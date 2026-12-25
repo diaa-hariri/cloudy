@@ -17,7 +17,7 @@ your library size, video share and number of users matter more than anything els
 
 | Profile | Use | CPU | Memory | Notes |
 |---|---|---|---|---|
-| **Basic** | Lens, Drive, Basket, Agenda and Tempo for a household, photo and document previews | 2 cores | 4 GB (minimum), 8 GB comfortable | All services together use about 650 MB at rest (the idle scanner services about 25 MB of it); uploads, thumbnails and previews add up to about 2.5 GB while working (media is limited to 2 GB). |
+| **Basic** | Lens, Drive, Basket, Agenda, Tempo and Flow for a household, photo and document previews | 2 cores | 4 GB (minimum), 8 GB comfortable | All services together use about 650 MB at rest (the idle scanner services about 25 MB of it); uploads, thumbnails and previews add up to about 2.5 GB while working (media is limited to 2 GB). |
 | **Network scanners** | Integrated scanners (Administration › Scanners) | +1 core while scanning | up to +1.5 GB while scanning | Text recognition of scanned pages runs only during a scan (limit `CLOUDY_SCANNER_OCR_MEMORY`, 2 CPUs); idle otherwise. |
 | **Media-intensive** | Large libraries (100,000+ items), many videos, several users | 4+ cores | 8–16 GB | Raise `CLOUDY_MEDIA_CPUS`/`_MEMORY`, `CLOUDY_WORKER_REPLICAS` and the MariaDB buffer pool (`CLOUDY_DB_BUFFER_POOL`, `CLOUDY_DB_MEMORY`). Video previews are CPU-bound. |
 | **Intelligent features** | Smart search and text recognition (`./cloudy ml enable`) | 4+ cores | +3 GB (12 GB total recommended) | The two workers are limited to 2 GB and 1.5 GB by default. Indexing an existing library takes hours on CPU; new photos are indexed as they arrive. About 1 GB of models. |

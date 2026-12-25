@@ -74,6 +74,9 @@ def transactional(fn):
 ACTIVE_SESSION_STATES = ("ticketed", "open")
 LIVE_BLOB_STATES = ("committed", "gc_candidate")
 APPS = ("lens", "drive")
+# Apps whose files belong to one of their items (Flow: a task's conversation). Even the person who sent such a file
+# only reaches it through the app, which checks the item: never through the general reference routes (D-208).
+SCOPED_APPS = ("flow",)
 
 
 # --- locking helpers ----------------------------------------------------------------------------------
@@ -235,7 +238,7 @@ def summary(user: str, usage_now: dict, admin: bool) -> dict:
 				"logical_bytes": None if unavailable else cint(logical.get(app)),
 				"trash_bytes": cint((by_app.get("trash") or {}).get(app)),
 			}
-			for app in ("lens", "drive")
+			for app in (*APPS, *SCOPED_APPS)
 		},
 		"other_bytes": cint(by_app.get("other")),
 		"split_available": not unavailable,
@@ -338,6 +341,7 @@ def unavailable_usage_by_app() -> dict:
 	return {
 		"lens": 0,
 		"drive": 0,
+		"flow": 0,
 		"other": 0,
 		"trash": {"lens": 0, "drive": 0},
 		"kinds": {"lens": {"photos": 0, "videos": 0}, "drive": {"documents": 0, "media": 0}},
@@ -398,6 +402,7 @@ def usage_by_app(user: str) -> dict:
 				case
 					when max(r.app = 'lens' and t.ref is null) then 'lens'
 					when max(r.app = 'drive' and t.ref is null) then 'drive'
+					when max(r.app = 'flow') then 'flow'
 					when max(r.app = 'lens') then 'lens_trash'
 					when max(r.app = 'drive') then 'drive_trash'
 					else 'other'
@@ -416,7 +421,7 @@ def usage_by_app(user: str) -> dict:
 		) x group by x.owner_app, x.kind""",
 		{"user": user},
 	)
-	total = {"lens": 0, "drive": 0, "lens_trash": 0, "drive_trash": 0, "other": 0}
+	total = {"lens": 0, "drive": 0, "flow": 0, "lens_trash": 0, "drive_trash": 0, "other": 0}
 	kinds = {"lens": {"photos": 0, "videos": 0}, "drive": {"documents": 0, "media": 0}}
 	for owner_app, kind, size in rows:
 		size = cint(size)
@@ -437,6 +442,7 @@ def usage_by_app(user: str) -> dict:
 		# Each app's share includes its trash (trash counts until it is emptied or expires).
 		"lens": total["lens"] + total["lens_trash"],
 		"drive": total["drive"] + total["drive_trash"],
+		"flow": total["flow"],
 		"other": total["other"],
 		"trash": {"lens": total["lens_trash"], "drive": total["drive_trash"]},
 		"kinds": kinds,
@@ -782,14 +788,15 @@ def _recount(blob_name: str) -> int:
 	return count
 
 
-def get_ref(user: str, ref_id: str):
+def get_ref(user: str, ref_id: str, scoped: bool = False):
+	"""The person's own reference. `scoped`: also one that belongs to an app's item (internal use)."""
 	ref = frappe.db.get_value(
 		"Cloudy Object Ref",
 		{"name": ref_id, "user": user},
 		["name", "blob", "app", "filename", "content_type", "size", "creation", "source"],
 		as_dict=True,
 	)
-	if not ref:
+	if not ref or (ref.app in SCOPED_APPS and not scoped):
 		raise ApiError(404, "not_found", "Not found")  # also for other users' references (no oracle)
 	return ref
 
@@ -823,7 +830,7 @@ def drop_ref(user: str, ref_id: str, release: bool = False) -> None:
 	released in this transaction and the collector deletes its bytes and derived files at its next
 	pass, with no grace period or quarantine (D-150). Without it (account deletion, internal drops)
 	the file waits `gc_grace_hours` as before."""
-	ref = get_ref(user, ref_id)
+	ref = get_ref(user, ref_id, scoped=True)
 	_lock_account(user)
 	blob = _lock("Cloudy Blob", ref.blob, "name, user, size")
 	if not blob:
@@ -998,7 +1005,13 @@ def intent(upload_id: str, size: int, sha256: str, server_hashed: bool) -> dict:
 			"user": session["user"],
 			"object_key": key,
 			"storage_path": layout.target_rel(
-				key, session["user"], session["content_type"], session["filename"], upload=upload_id
+				key,
+				session["user"],
+				None
+				if session["app"] in SCOPED_APPS
+				else session["content_type"],  # never in the photo library
+				session["filename"],
+				upload=upload_id,
 			),
 			"size": size,
 			"sha256": sha256,
@@ -1558,7 +1571,7 @@ def check_access(
 	seconds): the reference is live and readable by the user, and the link's device, session epoch and
 	session are still valid, so signing out, revoking a device, deleting or unsharing end the link."""
 	row = frappe.db.sql(
-		"""select r.user, b.state, b.object_key from `tabCloudy Object Ref` r
+		"""select r.user, r.app, b.state, b.object_key from `tabCloudy Object Ref` r
 		join `tabCloudy Blob` b on b.name = r.blob where r.name = %s""",
 		ref_id,
 		as_dict=True,
@@ -1570,7 +1583,7 @@ def check_access(
 
 		if device or not links.covers(link, ref_id, user):
 			raise ApiError(403, "download_revoked", "Access revoked")
-	elif row[0].user != user and not ref_readable_by(ref_id, user):
+	elif (row[0].user != user or row[0].app in SCOPED_APPS) and not ref_readable_by(ref_id, user):
 		raise ApiError(404, "not_found", "Not found")
 	problem = upload_problem(
 		{

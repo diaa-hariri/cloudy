@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AgendaEvent, BasketList, TempoItem } from '~/utils/types'
+import type { AgendaEvent, BasketList, FlowSummary, TempoItem } from '~/utils/types'
 
 // Home's "Today" (D-190, design 04-accueil): one line per new app the account can use and that is on —
 // the next appointment, what is due or late, what is left to buy. Nothing when none of them is usable, so a
@@ -8,14 +8,15 @@ const { t } = useI18n()
 const { session } = useSession()
 const api = useApi()
 const moments = useMoments()
-const usable = (id: 'basket' | 'agenda' | 'tempo') => !!session.value?.apps[id] && session.value?.app_states?.[id] !== false
-const lines = ref<{ app: 'basket' | 'agenda' | 'tempo'; text: string; to: string; alert?: boolean }[] | null>(null)
+const usable = (id: 'basket' | 'agenda' | 'tempo' | 'flow') => !!session.value?.apps[id] && session.value?.app_states?.[id] !== false
+const lines = ref<{ app: 'basket' | 'agenda' | 'tempo' | 'flow'; text: string; to: string; alert?: boolean }[] | null>(null)
 
 async function load() {
-  const [ag, tp, bk] = await Promise.allSettled([
+  const [ag, tp, bk, fl] = await Promise.allSettled([
     usable('agenda') ? api.get<{ events: AgendaEvent[] }>('/agenda/upcoming?limit=10') : Promise.resolve(null),
     usable('tempo') ? api.get<{ items: TempoItem[] }>('/tempo/items') : Promise.resolve(null),
     usable('basket') ? api.get<{ lists: BasketList[] }>('/basket/lists') : Promise.resolve(null),
+    usable('flow') ? api.get<FlowSummary>(`/flow/summary?day=${isoDay(new Date())}`) : Promise.resolve(null),
   ])
   const out: NonNullable<typeof lines.value> = []
   if (usable('agenda') && ag.status === 'fulfilled' && ag.value) {
@@ -56,6 +57,14 @@ async function load() {
       to: shopping ? `/basket?list=${shopping.id}` : withItems[0] ? `/basket?list=${withItems[0].id}` : '/basket',
     })
   }
+  if (usable('flow') && fl.status === 'fulfilled' && fl.value) {
+    const { open, done, earlier } = fl.value
+    out.push({
+      app: 'flow',
+      text: [open ? t('today.flowOpen', { count: open }, open) : done ? t('today.flowDone') : '', earlier ? t('flow.earlier', { count: earlier }, earlier) : ''].filter(Boolean).join(' · ') || t('flow.nothingToday'),
+      to: '/flow',
+    })
+  }
   lines.value = out
 }
 // Wall-clock "YYYY-MM-DDTHH:MM" of an instant on this device.
@@ -63,9 +72,9 @@ function toLocal(iso: string) {
   const d = new Date(iso)
   return `${isoDay(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
-const any = computed(() => usable('agenda') || usable('tempo') || usable('basket'))
+const any = computed(() => usable('agenda') || usable('tempo') || usable('basket') || usable('flow'))
 watch(any, (v) => v && load(), { immediate: true })
-const ORDER = ['agenda', 'tempo', 'basket'] as const
+const ORDER = ['agenda', 'tempo', 'flow', 'basket'] as const
 const sorted = computed(() => [...(lines.value || [])].sort((a, b) => ORDER.indexOf(a.app) - ORDER.indexOf(b.app)))
 </script>
 

@@ -61,8 +61,9 @@ const parts = computed(() => {
   return [
     { key: 'lens', label: t('home.split', { app: t('apps.lens.name'), size: f.bytes(u.by_app.lens) }), bytes: u.by_app.lens, color: 'var(--cloudy-lens-gradient)', dot: 'var(--cloudy-lens-fill)' },
     { key: 'drive', label: t('home.split', { app: t('apps.drive.name'), size: f.bytes(u.by_app.drive) }), bytes: u.by_app.drive, color: 'var(--cloudy-drive-fill)', dot: 'var(--cloudy-drive-fill)' },
+    { key: 'flow', label: t('home.split', { app: t('apps.flow.name'), size: f.bytes(u.by_app.flow || 0) }), bytes: u.by_app.flow || 0, color: 'var(--cloudy-flow-work)', dot: 'var(--cloudy-flow-work)' },
     { key: 'other', label: t('home.waiting', { size: f.bytes(u.by_app.other) }), bytes: u.by_app.other, color: 'var(--ui-border-accented)', dot: 'var(--ui-border-accented)' },
-  ].filter((p) => p.bytes > 0 || p.key !== 'other')
+  ].filter((p) => p.bytes > 0 || p.key === 'lens' || p.key === 'drive')
 })
 const total = computed(() => parts.value.reduce((a, p) => a + p.bytes, 0))
 // Under each app: what it holds (design: "46 photos", "5 dossiers").

@@ -3,6 +3,22 @@
 All notable changes to Cloudy Server. Versions follow [Semantic Versioning](https://semver.org); during the
 0.x preview a minor version may contain breaking changes, always stated here and in the release notes.
 
+## [1.4.0] - 2026-12-25
+
+Adds Cloudy Flow. The API only gains endpoints and fields; no existing table changes its columns. Update with
+`./cloudy update`; see [docs/releases/v1.4.0.md](docs/releases/v1.4.0.md).
+
+### Added
+- **Cloudy Flow**, an app for tasks and projects: My Day, dates and priorities recognised while typing (English, French,
+  Arabic), projects with members, tasks given to one or several people, sprints with a kept result, and a conversation
+  with files for each task. Off until an administrator turns it on, like the other apps.
+- Archiving a project puts all its tasks to rest without deleting or completing them; restoring brings them back. A project
+  with tasks in a sprint that is prepared or running cannot be archived.
+- An app switcher in the sidebar of the web app on wide screens.
+
+### Fixed
+- Hints in empty fields had too little contrast in the light and dark themes.
+
 ## [1.3.2] - 2026-12-24
 
 Security release; includes everything in 1.3.1. No database or API change. Everyone should update with

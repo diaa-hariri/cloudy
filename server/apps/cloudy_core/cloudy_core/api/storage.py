@@ -198,7 +198,7 @@ def usage(request: ApiRequest):
 
 
 def list_refs(request: ApiRequest):
-	filters = {"user": request.user}
+	filters = {"user": request.user, "app": ["not in", engine.SCOPED_APPS]}
 	if request.query.get("app"):
 		filters["app"] = request.query["app"]
 	limit = min(max(cint(request.query.get("limit")) or 100, 1), 500)
@@ -217,6 +217,7 @@ def get_ref(request: ApiRequest):
 
 
 def delete_ref(request: ApiRequest):
+	engine.get_ref(request.user, request.params["id"])
 	engine.delete_ref(request.user, request.params["id"])
 	return ApiResponse(None, 204)
 

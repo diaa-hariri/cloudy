@@ -50,7 +50,10 @@ export default defineNuxtConfig({
   icon: {
     // Icons are compiled into the bundle; the app never asks an icon API.
     provider: 'none',
+    // Drawn for Cloudy: Flow's sprint track (design "Flow").
+    customCollections: [{ prefix: 'cloudy', dir: './app/assets/icons' }],
     clientBundle: {
+      includeCustomCollections: true,
       scan: true,
       // Defaults used inside Nuxt UI components (not visible to the source scan).
       icons: [

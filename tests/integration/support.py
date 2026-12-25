@@ -184,9 +184,12 @@ def cleanup():
 	users = frappe.get_all("User", filters={"name": ["like", f"%@{DOMAIN}"]}, pluck="name")
 	# Basket, Agenda, Tempo and the shared Core tables (D-190): their own account-purge hooks.
 	for path in frappe.get_hooks("cloudy_account_purge"):
-		if path.split(".")[0] in ("cloudy_basket", "cloudy_agenda", "cloudy_tempo") or path.startswith(
-			("cloudy_core.collab.", "cloudy_core.reminders.")
-		):
+		if path.split(".")[0] in (
+			"cloudy_basket",
+			"cloudy_agenda",
+			"cloudy_tempo",
+			"cloudy_flow",
+		) or path.startswith(("cloudy_core.collab.", "cloudy_core.reminders.")):
 			for user in users:
 				frappe.get_attr(path)(user)
 	if users and frappe.db.table_exists("Drive Node"):

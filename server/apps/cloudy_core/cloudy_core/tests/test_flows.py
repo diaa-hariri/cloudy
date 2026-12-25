@@ -92,7 +92,7 @@ class TestInvitationFlow(FlowCase):
 		_, raw = self.invite(email, apps={"lens": False, "drive": True})
 		self.assertEqual(
 			call("POST", "auth/invitations/check", {"token": raw})[1]["apps"],
-			{"lens": False, "drive": True, "basket": False, "agenda": False, "tempo": False},
+			{"lens": False, "drive": True, "basket": False, "agenda": False, "tempo": False, "flow": False},
 		)
 		status, body = call(
 			"POST", "auth/invitations/accept", {"token": raw, "full_name": "In Vitee", "password": PASSWORD}
@@ -102,7 +102,17 @@ class TestInvitationFlow(FlowCase):
 		# Exactly what was invited; apps added later (Basket, Agenda, Tempo) are never granted automatically.
 		self.assertEqual(
 			(access["apps"], access["admin"]),
-			({"lens": False, "drive": True, "basket": False, "agenda": False, "tempo": False}, False),
+			(
+				{
+					"lens": False,
+					"drive": True,
+					"basket": False,
+					"agenda": False,
+					"tempo": False,
+					"flow": False,
+				},
+				False,
+			),
 		)
 		self.assertTrue(accounts.get_account(email).email_verified)
 		self.assertEqual(
@@ -121,7 +131,7 @@ class TestInvitationFlow(FlowCase):
 		call("POST", "auth/invitations/accept", {"token": raw, "full_name": "In Vitee", "password": PASSWORD})
 		self.assertEqual(
 			accounts.access(email, effective=False)["apps"],  # granted roles; the apps may be off
-			{"lens": True, "drive": False, "basket": True, "agenda": False, "tempo": True},
+			{"lens": True, "drive": False, "basket": True, "agenda": False, "tempo": True, "flow": False},
 		)
 
 	def test_invitation_from_before_the_new_apps_still_works(self):
@@ -131,7 +141,7 @@ class TestInvitationFlow(FlowCase):
 		frappe.db.set_value("Cloudy Invitation", doc.name, "grant_apps", None)
 		self.assertEqual(
 			call("POST", "auth/invitations/check", {"token": raw})[1]["apps"],
-			{"lens": True, "drive": True, "basket": False, "agenda": False, "tempo": False},
+			{"lens": True, "drive": True, "basket": False, "agenda": False, "tempo": False, "flow": False},
 		)
 		status, _ = call(
 			"POST", "auth/invitations/accept", {"token": raw, "full_name": "Old Invite", "password": PASSWORD}
@@ -139,7 +149,7 @@ class TestInvitationFlow(FlowCase):
 		self.assertEqual(status, 201)
 		self.assertEqual(
 			accounts.access(email, effective=False)["apps"],
-			{"lens": True, "drive": True, "basket": False, "agenda": False, "tempo": False},
+			{"lens": True, "drive": True, "basket": False, "agenda": False, "tempo": False, "flow": False},
 		)
 
 	def test_only_administrators_invite_with_apps(self):
